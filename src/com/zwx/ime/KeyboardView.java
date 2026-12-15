@@ -465,12 +465,12 @@ public class KeyboardView extends View{
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
             effectiveNine()?
-            new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SPACE",spaceLabel,"4.7"},{"LANG","中/英","1.8"}}:
+            new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SEP","'","0.8"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.8"}}:
             english?
             // English 26 bottom (screenshot): 符/123/abc/空格（麦克风）/，/中英/换行
             // abc toggles English word association (underline = on)
-            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SPACE",spaceLabel,"3.3"},{"，","，","0.9"},{"LANG","中/英","1.2"},{"ENTER","换行","1.1"}}:
-            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
+            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"2.6"},{"，","，","0.9"},{"LANG","中/英","1.2"},{"ENTER","换行","1.1"}}:
+            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"3.2"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
         // unit from actual key count + weights: the old fixed
         // (avail-4 gaps)/10 pushed the 7-key English row past the
         // right screen edge (enter key clipped, left side slack)

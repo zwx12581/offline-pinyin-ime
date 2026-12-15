@@ -223,7 +223,7 @@ public class Engine {
         for(int i=0;i<py.length();i++)out.add(py.substring(0,i)+py.substring(i+1));
         out.remove(py);return new ArrayList<>(out);
     }
-    public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);}
+    public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);cache9Code=null;cache9Best=null;}
     private volatile Map<String,List<Object[]>> bigramNext=Collections.emptyMap();
     public void loadBigram(InputStream gz)throws IOException{
         Map<String,Double> m=new HashMap<>();
@@ -234,7 +234,7 @@ public class Engine {
             m.put(p[0]+"\u0001"+p[1],v);
             nxt.computeIfAbsent(p[0],k->new ArrayList<>()).add(new Object[]{p[1],v});
         }}
-        r.close();bigram=m;bigramNext=nxt;
+        r.close();bigram=m;bigramNext=nxt;cache9Code=null;cache9Best=null;
     }
     // function-word context rules: prevChar -> boosted chars for a syllable
     private static final Map<String,String> CTX=new HashMap<>();
@@ -260,7 +260,7 @@ public class Engine {
         for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
-        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;}
+        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;cache9Code=null;cache9Best=null;strokeCodeByChar=null;}
         ready=true;
     }
 
@@ -455,8 +455,8 @@ public class Engine {
         Entry e=byWord.get(word);
         return e==null?null:e.py;
     }
-    public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);}
-    public void learn(String w){userCount.merge(w,1,Integer::sum);}
+    public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);cache9Code=null;cache9Best=null;}
+    public void learn(String w){userCount.merge(w,1,Integer::sum);cache9Code=null;cache9Best=null;}
     public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
 
     private double score(Entry e,String prev){
@@ -523,8 +523,30 @@ public class Engine {
         for(Entry e:decodeBestEntries(py,prev))out.add(e.word);
         return out;
     }
+    /** Manual separator boundaries in the separator-stripped string. */
+    private static Set<Integer> separatorBoundaries(String s){
+        Set<Integer> out=new HashSet<>();int off=0;
+        for(char c:s.toCharArray()){if(c=='\'')out.add(off);else off++;}
+        return out;
+    }
+    /** Entry placed at offset i respects forced syllable boundaries:
+     *  a word may cross a separator only where its own syllable
+     *  boundary aligns (西安 xi'an crosses, 先 xian does not). */
+    private static boolean entryAligns(Entry e,int i,Set<Integer> bounds){
+        if(bounds.isEmpty())return true;
+        Set<Integer> sylBounds=new HashSet<>();int off=0;
+        for(int k=0;k<e.syl.length-1;k++){off+=e.syl[k].length();sylBounds.add(off);}
+        for(int b:bounds)
+            if(b>i&&b<i+e.py.length()&&!sylBounds.contains(b-i))return false;
+        return true;
+    }
     public List<Entry> decodeBestEntries(String py,String prev){
         if(!ready||py==null||py.isEmpty())return Collections.emptyList();
+        // Word-lattice Viterbi: segmentation and word choice in ONE
+        // DP over all paths (no greedy, full backtracking via dp[]).
+        // Manual separator ' forces a syllable boundary in the lattice.
+        Set<Integer> bounds=separatorBoundaries(py);
+        if(!bounds.isEmpty())py=py.replace("'","");
         int n=py.length();
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
         int[] back=new int[n+1]; Entry[] bw=new Entry[n+1]; String[] ctx=new String[n+1]; ctx[0]=prev==null?"":prev;
@@ -538,12 +560,13 @@ public class Engine {
                 int lim=Math.min(es.size(),24);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
+                    if(!entryAligns(e,i,bounds))continue;
                     // Strong segment penalty (was -0.95): inside a
                     // sentence a word/long syllable must not be carved
                     // into common single characters (ping'an displayed
                     // pin'gan, wan'an as wa'nan) just because the pieces
                     // are frequent. Fuzzy must never beat exact.
-                    double sc=dp[i]+score(e,curPrev)-4.2-0.25*e.syl.length-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0);
+                    double sc=dp[i]+score(e,curPrev)-4.2-0.25*e.syl.length-(e.py.length()==1?2.6:0)-(fuzzyEntries.contains(e)?3.2:0); // single-letter syllable heavily penalised
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
                 }
             }
@@ -561,6 +584,27 @@ public class Engine {
     }
     public List<Cand> candidatesC(String py,String prev,int limit){
         if(!ready||py==null||py.isEmpty())return new ArrayList<>();
+        if(py.indexOf('\'')>=0){
+            // forced-boundary input: whole-sentence candidate from
+            // chunk decodes first, then first-chunk candidates
+            // (consumed includes the separator when chunk is done)
+            LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
+            List<Entry> best=decodeBestEntries(py,prev);
+            if(!best.isEmpty()){
+                StringBuilder sb=new StringBuilder();
+                for(Entry e:best)sb.append(e.word);
+                out.put(sb.toString(),new Cand(sb.toString(),py.length()));
+            }
+            int sep=py.indexOf('\'');
+            String first=py.substring(0,sep);
+            if(!first.isEmpty())
+                for(Cand c:candidatesC(first,prev,limit)){
+                    int consumed=c.consumed>=first.length()?sep+1:c.consumed;
+                    out.putIfAbsent(c.text,new Cand(c.text,consumed));
+                    if(out.size()>=limit)break;
+                }
+            return new ArrayList<>(out.values());
+        }
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         List<String> best=decodeBest(py,prev);
         if(!best.isEmpty()) cand.put(String.join("",best),new Cand(String.join("",best),py.length()));
@@ -630,7 +674,7 @@ public class Engine {
         // ba must give 把/吧/八/爸, not initials matches 不爱/变暗.
         if(py.length()>=2&&!LEGAL.contains(py)){
             List<Entry> ini=initialsIndex().get(py);
-            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-2.2,py.length()});}
+            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-3.6,py.length()});} // jianpin below full pinyin
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         for(Object[] o:scored){
@@ -659,7 +703,8 @@ public class Engine {
     public static String digitCode(String py){
         StringBuilder sb=new StringBuilder();
         for(char c:py.toCharArray()){
-            if(c>='a'&&c<='c')sb.append('2'); else if(c<='f')sb.append('3');
+            if(c=='\'')sb.append('\'');
+            else if(c>='a'&&c<='c')sb.append('2'); else if(c<='f')sb.append('3');
             else if(c<='i')sb.append('4'); else if(c<='l')sb.append('5');
             else if(c<='o')sb.append('6'); else if(c<='s')sb.append('7');
             else if(c<='v')sb.append('8'); else sb.append('9');
@@ -689,8 +734,11 @@ public class Engine {
      *  cross its boundaries. */
     public synchronized List<Entry> decodeBest9(String code,String prev,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return Collections.emptyList();
+        Set<Integer> bounds=separatorBoundaries(code);
+        if(!bounds.isEmpty()){code=code.replace("'","");forced=null;}
         boolean hasForced=forced!=null&&!forced.isEmpty();
-        if(!hasForced&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null){lastDecode9Score=cache9Score;return cache9Best;}
+        boolean noCache=hasForced||!bounds.isEmpty();
+        if(!noCache&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null){lastDecode9Score=cache9Score;return cache9Best;}
         ensureByCode();
         int n=code.length();
         // A code that IS one whole legal syllable (94264=zhang/xiang,
@@ -701,7 +749,7 @@ public class Engine {
         // a hard constraint, not a weight. Split-phrase readings stay
         // available lower in the candidate list. Forced spans that
         // only cover part of the code disable the constraint.
-        boolean singleSylCode=LEGAL_CODES.contains(code)
+        boolean singleSylCode=bounds.isEmpty()&&LEGAL_CODES.contains(code)
             &&(!hasForced||(forced.size()==1&&forced.containsKey(0)
                             &&forced.get(0).length()==n));
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
@@ -718,25 +766,26 @@ public class Engine {
                 int lim=forcedSyl!=null?es.size():Math.min(es.size(),24);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
+                    if(!entryAligns(e,i,bounds))continue;
                     if(singleSylCode&&e.syl.length!=1)continue;
                     if(forcedSyl!=null&&!(e.syl.length==1&&e.syl[0].equals(forcedSyl)))continue;
                     // Strong segment + per-syllable penalty: inside a
                     // sentence a long syllable/word (zhang, shuang)
                     // must not be carved into common-char pieces
                     // (xia'ni) just because the pieces are frequent.
-                    double sc=dp[i]+score(e,ctx[i])-13.0-1.0*e.syl.length-(e.py.length()==1?1.4:0);
+                    double sc=dp[i]+score(e,ctx[i])-13.0-1.0*e.syl.length-(e.py.length()==1?2.6:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
         }
         lastDecode9Score=dp[n];
         if(dp[n]<=-1e17){
-            if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();cache9Score=dp[n];}
+            if(!noCache){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();cache9Score=dp[n];}
             return Collections.emptyList();
         }
         LinkedList<Entry> out=new LinkedList<>();
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
-        if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;cache9Score=dp[n];}
+        if(!noCache){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;cache9Score=dp[n];}
         return out;
     }
     /** Transition i->j must not cross a forced syllable span, and a
@@ -785,6 +834,24 @@ public class Engine {
     }
     public List<Cand> candidates9C(String code,String prev,int limit,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return new ArrayList<>();
+        if(code.indexOf('\'')>=0){
+            LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
+            StringBuilder whole=new StringBuilder();
+            List<Entry> part=decodeBest9(code,prev,null);
+            boolean ok=!part.isEmpty();
+            for(Entry e:part)whole.append(e.word);
+            if(ok&&whole.length()>0)
+                out.put(whole.toString(),new Cand(whole.toString(),code.length()));
+            int sep=code.indexOf('\'');
+            String first=code.substring(0,sep);
+            if(!first.isEmpty())
+                for(Cand c:candidates9C(first,prev,limit,null)){
+                    int consumed=c.consumed>=first.length()?sep+1:c.consumed;
+                    out.putIfAbsent(c.text,new Cand(c.text,consumed));
+                    if(out.size()>=limit)break;
+                }
+            return new ArrayList<>(out.values());
+        }
         ensureByCode();
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         // best whole-sentence decode first (long continuous 9-key input)
@@ -841,7 +908,7 @@ public class Engine {
                 if(!en.getKey().startsWith(code))break;
                 if(en.getKey().length()>code.length()){
                     Entry e=en.getValue().get(0);
-                    scored.add(new Object[]{e.word,score(e,prev)-3.5,code.length()});
+                    scored.add(new Object[]{e.word,score(e,prev)-5.5,code.length()}); // 9-key jianpin association: well below full-code candidates
                     if(++added>300) break;
                 }
             }
@@ -859,9 +926,30 @@ public class Engine {
      *  a syllable prefix (zhan on the way to zhang) also stays one
      *  segment instead of splitting into zha'n. Segment score favours
      *  longer, common syllables and fewer segments. */
-    public String segmentDisplay(String py){
+    public String segmentDisplay(String py){return segmentDisplay(py,null);}
+    /** prevDisp = bubble segmentation shown for the previous
+     *  keystroke. STABILITY RULE (v2.6.6 field bug): syllables the
+     *  user already saw completed must not be re-carved to absorb
+     *  the still-being-typed tail (wojint showed wo'ji'nv, mingt
+     *  showed ni'niu, wananz showed wa'nan'z). Boundaries already
+     *  displayed earn a bonus, and so does a boundary at the end of
+     *  the previous input when its last syllable was complete and
+     *  the new letters cannot still grow that syllable (jin+t:
+     *  "jint" starts no legal syllable, so jin is finished;
+     *  fa+ng: "fang" is a legal syllable, so no forced boundary). */
+    public String segmentDisplay(String py,String prevDisp){
         if(py==null||py.isEmpty())return "";
         if(!ready)return py;
+        if(py.indexOf('\'')>=0){
+            // manual separator: segment each chunk, keep the forced
+            // boundary visible (xi'an stays xi'an, never xian)
+            List<String> parts=new ArrayList<>();
+            for(String chunk:py.split("'",-1))
+                if(!chunk.isEmpty())parts.add(segmentDisplay(chunk,null));
+            return String.join("'",parts);
+        }
+        Set<Integer> prevBounds=prevBoundaries(py,prevDisp,false);
+        int prevLen=prevDisp==null?0:prevDisp.replace("'","").length();
         // Bubble segmentation must agree with the whole-sentence
         // decoder (word-aware): the old syllable-only DP shifted
         // boundaries (ping'an -> pin'gan, wan'an -> wa'nan,
@@ -873,29 +961,110 @@ public class Engine {
             for(Entry e:dec)syl.addAll(Arrays.asList(e.syl));
             if(String.join("",syl).equals(py))decDisp=String.join("'",syl);
         }
-        String dpDisp=segmentDisplayDP(py);
+        String dpDisp=segmentDisplayDP(py,prevBounds,prevLen);
         if(decDisp==null)return dpDisp;
-        // While the last syllable is incomplete the word decoder
-        // splits it (tia -> ti'a, yon -> yo'n); the syllable DP keeps
-        // the tail whole. Fewer segments wins; on a tie the word
-        // decoder's boundaries (ping'an) win.
-        if(dpDisp!=null&&dpDisp.split("'").length<decDisp.split("'").length)
-            return dpDisp;
-        return decDisp;
+        if(dpDisp==null)return decDisp;
+        // Score BOTH segmentations (syllable frequency + lexicon
+        // word evidence + displayed-boundary stability) instead of
+        // the old fewer-segments rule, which picked wa'nan (2 segs)
+        // over wan'an'zao... shifted boundaries whenever the decoder
+        // merged across a syllable edge. Incomplete tail kept whole
+        // (tia, not ti'a) falls out of the tail score.
+        return scoreDisp(py,dpDisp,prevBounds,prevLen)>=scoreDisp(py,decDisp,prevBounds,prevLen)
+            ?dpDisp:decDisp;
     }
-    private String segmentDisplayDP(String py){
+    /** Boundary offsets (in composing chars) worth preserving from
+     *  the previous bubble display. nine=true: prevDisp syllable
+     *  lengths map 1:1 onto digit-code offsets. */
+    private Set<Integer> prevBoundaries(String cur,String prevDisp,boolean nine){
+        Set<Integer> out=new HashSet<>();
+        if(prevDisp==null||prevDisp.isEmpty()||cur==null)return out;
+        String[] parts=prevDisp.split("'");
+        int prevLen=0;for(String p:parts)prevLen+=p.length();
+        if(prevLen==0||prevLen>cur.length()+6)return out;
+        int off=0;
+        for(int i=0;i<parts.length-1;i++){off+=parts[i].length();if(off<cur.length())out.add(off);}
+        // boundary at previous end: previous last syllable complete
+        // and new input cannot grow it into a longer syllable
+        if(prevLen<cur.length()){
+            String last=parts[parts.length-1];
+            boolean growable=false;
+            if(nine){
+                // code from prevLen on could extend last syllable?
+                String tailCode=cur.substring(prevLen);
+                for(String sy:LEGAL)
+                    if(sy.length()>last.length()&&digitCode(sy).startsWith(digitCode(last)+tailCode)){growable=true;break;}
+                if(LEGAL.contains(last)&&!growable)out.add(prevLen);
+            }else{
+                String grown=cur.substring(prevLen-last.length());
+                if(isSyllablePrefix(grown)||LEGAL.contains(grown))growable=true;
+                if(LEGAL.contains(last)&&!growable)out.add(prevLen);
+            }
+        }
+        return out;
+    }
+    /** Lexicon word bonus: a span of 2+ displayed syllables that is
+     *  a real word with exactly those syllables （平安 ping'an,
+     *  晚安 wan'an, 长安 chang'an) beats shifted boundaries. */
+    private double wordBonus(String py,String[] syls,int[] starts){
+        double bonus=0;
+        for(int a=0;a<syls.length;a++){
+            StringBuilder concat=new StringBuilder();
+            for(int b=a;b<Math.min(syls.length,a+4);b++){
+                concat.append(syls[b]);
+                if(b==a)continue;
+                List<Entry> es=byPy.get(concat.toString());
+                if(es==null)continue;
+                for(int t=0;t<Math.min(es.size(),8);t++){
+                    Entry e=es.get(t);
+                    if(e.syl.length==b-a+1&&Arrays.equals(e.syl,Arrays.copyOfRange(syls,a,b+1))){
+                        // scaled by word frequency: 天气/晚安 strong,
+                        // 提案/暗器 weak (must not split tian -> ti'an)
+                        bonus+=Math.max(0,Math.min(5.5,12.0+e.score));break;
+                    }
+                }
+            }
+        }
+        return bonus;
+    }
+    private double scoreDisp(String py,String disp,Set<Integer> prevBounds,int prevLen){
+        String[] syls=disp.split("'");
+        int[] starts=new int[syls.length];
+        double sc=0;int off=0;
+        for(int i=0;i<syls.length;i++){
+            starts[i]=off;
+            String seg=syls[i];
+            if(LEGAL.contains(seg))sc+=2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-5.0;
+            else if(i==syls.length-1&&seg.length()>=2&&isSyllablePrefix(seg))sc+=2.0*seg.length()-5.5;
+            else if(i==syls.length-1&&seg.length()==1)sc+=-3.0; // new syllable just started
+            else sc+=-9.0; // non-syllable segment in the middle: heavily wrong
+            off+=seg.length();
+            if(i<syls.length-1&&prevBounds.contains(off))sc+=2.0; // stability
+            else if(i<syls.length-1&&off<prevLen)sc-=2.0; // new boundary inside a shown syllable
+        }
+        if(off!=py.length())sc-=20.0;
+        sc+=wordBonus(py,syls,starts);
+        return sc;
+    }
+    private String segmentDisplayDP(String py){return segmentDisplayDP(py,Collections.emptySet(),0);}
+    private String segmentDisplayDP(String py,Set<Integer> prevBounds,int prevLen){
         int n=py.length();
         double[] dp=new double[n+1];Arrays.fill(dp,-1e18);dp[0]=0;
         int[] back=new int[n+1];
         for(int i=0;i<n;i++){
             if(dp[i]<=-1e17)continue;
+            double boundBonus=(i>0&&prevBounds.contains(i))?2.0
+                :(i>0&&i<prevLen?-2.0:0); // splitting a shown syllable
             for(int j=i+1;j<=Math.min(n,i+6);j++){
                 String seg=py.substring(i,j);
                 double sc;
                 if(LEGAL.contains(seg))
-                    sc=dp[i]+2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-5.0;
+                    sc=dp[i]+boundBonus+2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-5.0
+                       +wordSpanBonus(py,i,j);
                 else if(j==n&&seg.length()>=2&&isSyllablePrefix(seg))
-                    sc=dp[i]+2.0*seg.length()-5.5; // incomplete tail, kept whole (tia, not ti'a)
+                    sc=dp[i]+boundBonus+2.0*seg.length()-5.5; // incomplete tail, kept whole (tia, not ti'a)
+                else if(j==n&&seg.length()==1)
+                    sc=dp[i]+boundBonus-3.0; // first letter of next syllable: jin't, not ji'nv
                 else continue;
                 if(sc>dp[j]){dp[j]=sc;back[j]=i;}
             }
@@ -912,6 +1081,24 @@ public class Engine {
         LinkedList<String> parts=new LinkedList<>();
         for(int j=n;j>0;j=back[j])parts.addFirst(py.substring(back[j],j));
         return String.join("'",parts);
+    }
+    /** Bonus when py[i:j] ends a lexicon word whose previous
+     *  syllable boundary is exactly i (word-aware DP transition). */
+    private double wordSpanBonus(String py,int i,int j){
+        if(i==0)return 0;
+        for(int k=Math.max(0,i-12);k<i;k++){
+            List<Entry> es=byPy.get(py.substring(k,j));
+            if(es==null)continue;
+            for(int t=0;t<Math.min(es.size(),8);t++){
+                Entry e=es.get(t);
+                if(e.syl.length<2)continue;
+                int off=k;boolean boundary=false;
+                for(int s=0;s<e.syl.length-1;s++){off+=e.syl[s].length();if(off==i)boundary=true;}
+                if(boundary&&off+e.syl[e.syl.length-1].length()==j)
+                    return Math.max(0,Math.min(5.5,12.0+e.score));
+            }
+        }
+        return 0;
     }
     private boolean isSyllablePrefix(String seg){
         for(String sy:LEGAL)if(sy.length()>seg.length()&&sy.startsWith(seg))return true;
@@ -944,8 +1131,32 @@ public class Engine {
         return bs;
     }
     public String bestPy9(String code,String prev,Map<Integer,String> forced){
+        return bestPy9(code,prev,forced,null);
+    }
+    public String bestPy9(String code,String prev,Map<Integer,String> forced,String prevDisp){
         if(!ready||code==null||code.isEmpty())return "";
         ensureByCode();
+        if(code.indexOf('\'')>=0){
+            // display = optimal lattice path syllables, separator
+            // kept at its forced boundary (xi'an, not yi'an)
+            Set<Integer> bounds=separatorBoundaries(code);
+            List<Entry> dec=decodeBest9(code,prev,null);
+            if(!dec.isEmpty()){
+                List<String> parts=new ArrayList<>();int off=0;
+                for(Entry e:dec)for(String sy:e.syl){
+                    parts.add(sy);off+=sy.length();
+                    if(bounds.contains(off)&&off<code.replace("'","").length())
+                        parts.add("\u0001");
+                }
+                return String.join("'",parts).replace("'\u0001'","'");
+            }
+            List<String> parts=new ArrayList<>();
+            for(String chunk:code.split("'",-1))
+                if(!chunk.isEmpty())parts.add(bestPy9(chunk,prev,null,null));
+            return String.join("'",parts);
+        }
+        Set<Integer> prevBounds=prevBoundaries(code,prevDisp,true);
+        int prevLen9=prevDisp==null?0:prevDisp.replace("'","").length();
         // One whole legal syllable typed alone (ang/cui/jiong/chua/
         // rua/nve...) must display as ONE segment. The tail-aware
         // logic below split these into a'ni, bu'h, jin'ni, bi'ta
@@ -958,56 +1169,29 @@ public class Engine {
             String bs=bestSameCodeSyllable(code);
             if(bs!=null)return bs;
         }
-        // Display segmentation DP over digit codes: every segment
-        // must be ONE legal syllable (or the still-being-typed tail
-        // kept whole). The sentence decoder below carves rare
-        // syllables into common pieces (jing'ma -> ji'ni'ma,
-        // ang'de -> bo'he'd, cui'de -> bu'he'd) because piece scores
-        // sum higher; the bubble must show the syllables the user
-        // typed, so display segmentation is syllable-level, while
-        // candidates still come from the sentence decoder. Decoder
-        // syllables get a bonus so same-code readings follow context
-        // (zhang'da not xiang'da when the candidate is 长大）.
+        // Display pinyin = syllables of the FIRST candidate (the
+        // word-lattice optimal path over the digit code directly;
+        // digits are never expanded into letter combinations).
+        // No separate display segmentation is assembled, so the
+        // bubble always matches the candidate the user sees
+        // (64426 -> ni'hao). One exception: while the last syllable
+        // is still being typed, the lattice may re-carve a finished
+        // syllable to absorb the tail (wojint -> wo'ji'nv); when the
+        // previous display ended on a completed syllable that the
+        // new digits cannot grow, fall through to prefix+tail below.
+        boolean tailTriggered=false;
         {
             List<Entry> dec=decodeBest9(code,prev,forced);
-            Map<Integer,String> decSyl=new HashMap<>();
-            int off=0;
-            for(Entry e:dec)for(String sy:e.syl){decSyl.put(off,sy);off+=sy.length();}
-            int n=code.length();
-            double[] dp=new double[n+1];Arrays.fill(dp,-1e18);dp[0]=0;
-            int[] back=new int[n+1];String[] segAt=new String[n+1];
-            for(int i=0;i<n;i++){
-                if(dp[i]<=-1e17)continue;
-                for(int j=i+1;j<=Math.min(n,i+6);j++){
-                    if(forced!=null&&!forcedSpanOk(forced,i,j))continue;
-                    String segCode=code.substring(i,j);
-                    String disp=null;double sc;
-                    String f=forced!=null?forced.get(i):null;
-                    if(f!=null&&j-i==f.length()){
-                        disp=f;sc=dp[i]+2.2*(j-i)-6.0;
-                    }else if(LEGAL_CODES.contains(segCode)){
-                        disp=decSyl.get(i);
-                        if(disp==null||digitCode(disp).length()!=j-i||!digitCode(disp).equals(segCode))
-                            disp=bestSameCodeSyllable(segCode);
-                        if(disp==null)continue;
-                        sc=dp[i]+1.2*(j-i)+Math.max(-8,sylScore(disp))*0.35-8.5
-                           +(disp.equals(decSyl.get(i))?3.0:0);
-                    }else if(j==n&&j-i>=2){
-                        String comp=tailCompletion(segCode);
-                        if(comp==null)continue;
-                        disp=comp.substring(0,j-i);
-                        sc=dp[i]+2.2*(j-i)-6.5;
-                    }else if(j==n&&j-i==1){
-                        disp=keyLetter(code.charAt(i));
-                        sc=dp[i]-8.0;
-                    }else continue;
-                    if(sc>dp[j]){dp[j]=sc;back[j]=i;segAt[j]=disp;}
+            if(!dec.isEmpty()){
+                List<String> syl=new ArrayList<>();Set<Integer> decBounds=new HashSet<>();
+                int off=0;
+                for(Entry e:dec)for(String sy:e.syl){syl.add(sy);off+=sy.length();decBounds.add(off);}
+                if(off==code.length()){
+                    if(prevLen9>0&&prevLen9<code.length()
+                       &&prevBounds.contains(prevLen9)&&!decBounds.contains(prevLen9))
+                        tailTriggered=true;
+                    else return String.join("'",syl);
                 }
-            }
-            if(dp[n]>-1e17){
-                LinkedList<String> parts=new LinkedList<>();
-                for(int j=n;j>0;j=back[j])parts.addFirst(segAt[j]);
-                return String.join("'",parts);
             }
         }
         List<Entry> best=decodeBest9(code,prev,forced);
@@ -1050,6 +1234,8 @@ public class Engine {
                     bestTailSyl.add(completeTail?comp:comp.substring(0,tailLen));
                 }
             }
+            if(tailTriggered&&bestTailSyl!=null)
+                return String.join("'",bestTailSyl);
             // margin: a complete last syllable (nizaiganma) must not
             // be re-read as prefix+tail (ni'zai'gan'm)
             if(bestTailSyl!=null&&bestTailScore>fullScore-1.0)
@@ -1250,6 +1436,64 @@ public class Engine {
         List<String> out=new ArrayList<>();
         for(Object[] o:scored){out.add((String)o[0]);if(out.size()>=limit)break;}
         return out;
+    }
+    /** Single characters with exactly this reading, common first
+     *  （候选展开页左侧拼音列点选筛选）. */
+    public List<String> charsForSyllable(String syl,int limit){
+        List<String> out=new ArrayList<>();
+        if(syl==null)return out;
+        List<Entry> es=byPy.get(syl);
+        if(es==null)return out;
+        List<Entry> singles=new ArrayList<>();
+        for(Entry e:es)if(e.syl.length==1&&e.word.length()==1)singles.add(e);
+        singles.sort((a,b)->Double.compare(score(b,""),score(a,"")));
+        for(Entry e:singles){if(!out.contains(e.word))out.add(e.word);if(out.size()>=limit)break;}
+        return out;
+    }
+    /** Two-syllable words syl+next (expand page: tapping a syllable
+     *  also offers words continuing into the next syllable). */
+    public List<String> wordsForSyllablePair(String syl,String next,int limit){
+        List<String> out=new ArrayList<>();
+        if(syl==null||next==null)return out;
+        List<Entry> es=byPy.get(syl+next);
+        if(es==null)return out;
+        List<Entry> ws=new ArrayList<>();
+        for(Entry e:es)if(e.syl.length==2&&e.syl[0].equals(syl)&&e.syl[1].equals(next))ws.add(e);
+        ws.sort((a,b)->Double.compare(score(b,""),score(a,"")));
+        for(Entry e:ws){if(!out.contains(e.word))out.add(e.word);if(out.size()>=limit)break;}
+        return out;
+    }
+    /** Left pinyin column of the candidate expand page (Baidu-style:
+     *  min / nin / mi / ni ...): same-code alternatives for the
+     *  current syllable plus its legal prefix syllables and their
+     *  same-code alternatives, longest first, all real syllables. */
+    public List<String> pinyinColumnOptions(String syl){
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        if(syl==null||syl.isEmpty()||!ready)return new ArrayList<>();
+        out.addAll(syllableOptions(syl));
+        for(int len=syl.length()-1;len>=2;len--){
+            String pre=syl.substring(0,len);
+            if(LEGAL.contains(pre))out.addAll(syllableOptions(pre));
+        }
+        List<String> r=new ArrayList<>(out);
+        r.sort((a,b)->a.length()!=b.length()?b.length()-a.length()
+                                            :Double.compare(sylScore(b),sylScore(a)));
+        // current syllable first
+        r.remove(syl);r.add(0,syl);
+        return r.size()>40?r.subList(0,40):r;
+    }
+    private volatile Map<String,String> strokeCodeByChar=null;
+    /** Stroke code (1-5 digits) of a character, for the expand
+     *  page's 笔画 tab filtering. Null if unknown. */
+    public String strokeCodeOf(String ch){
+        if(strokeTable==null||ch==null||ch.isEmpty())return null;
+        if(strokeCodeByChar==null){
+            Map<String,String> m=new HashMap<>();
+            for(Map.Entry<String,List<String>> en:strokeTable.entrySet())
+                for(String w:en.getValue())if(w.length()==1)m.putIfAbsent(w,en.getKey());
+            strokeCodeByChar=m;
+        }
+        return strokeCodeByChar.get(ch);
     }
     /** Left-column options for the FIRST (next unconfirmed) character
      *  of the composing sentence, ranked by how likely each syllable
