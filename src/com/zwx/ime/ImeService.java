@@ -242,6 +242,28 @@ public class ImeService extends InputMethodService{
     }
     private Voice voice;
     private final Handler ui=new Handler(Looper.getMainLooper());
+    // ---- handwriting auto-commit (v2.6.4) ----
+    // Stop writing for hwAutoDelayMs (default 2s, settings-adjustable,
+    // default ON) and the top handwriting candidate is committed to
+    // the input box and the pad cleared, ready for the next character.
+    // Any new stroke, manual candidate pick, rewrite/undo, leaving
+    // handwriting mode, or switching input field cancels/resets it.
+    private List<String> handCands=new ArrayList<>();
+    private final Runnable hwAutoTask=()->{
+        try{
+            if(!handMode||hw==null||!hw.hasStrokes()||handCands.isEmpty())return;
+            if(!Prefs.hwAutoCommit(this))return;
+            String top=handCands.get(0);
+            handCands=new ArrayList<>();
+            commit(top);hw.clear();feedback();
+        }catch(Throwable t){logError("hwAutoCommit",t);}
+    };
+    private void cancelHwAuto(){ui.removeCallbacks(hwAutoTask);}
+    private void scheduleHwAuto(){
+        cancelHwAuto();
+        if(handMode&&!handCands.isEmpty()&&Prefs.hwAutoCommit(this))
+            ui.postDelayed(hwAutoTask,Prefs.hwAutoDelayMs(this));
+    }
     private List<String> currentCands=new ArrayList<>();
     private List<Engine.Cand> currentCandObjs=new ArrayList<>();
     // composing string currentCandObjs were computed for. Space /
@@ -433,7 +455,7 @@ public class ImeService extends InputMethodService{
                 if(i<0||i>=currentCandObjs.size())return;
                 Engine.Cand c=currentCandObjs.get(i);
                 if(reselectSeg!=null)applyReselect(c);
-                else if(handMode){commit(c.text);hw.clear();}else pick(c);
+                else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(c.text);hw.clear();}else pick(c);
             }
             public void onTool(String act){try{ImeService.this.onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
             public void onExpand(){try{ImeService.this.onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
@@ -502,8 +524,25 @@ public class ImeService extends InputMethodService{
             }
         };
         root.addView(kb);
+        // Handwriting candidate bar: kb (which draws the normal
+        // candidate row) is hidden in hand mode, so without this
+        // the recognized candidates were invisible/unpickable.
+        android.widget.HorizontalScrollView hwScroll=new android.widget.HorizontalScrollView(this);
+        hwScroll.setHorizontalScrollBarEnabled(false);
+        hwScroll.setVisibility(View.GONE);hwScroll.setTag("hwCandScroll");
+        LinearLayout hwCandBar=new LinearLayout(this);
+        hwCandBar.setOrientation(LinearLayout.HORIZONTAL);hwCandBar.setTag("hwCandBar");
+        hwScroll.addView(hwCandBar);
+        root.addView(hwScroll,new LinearLayout.LayoutParams(-1,dp(48)));
         hw=new HandwritingView(this);hw.dark=dark;hw.setVisibility(View.GONE);
-        hw.listener=cands->showCandidates(cands,true);
+        hw.listener=new HandwritingView.Listener(){
+            public void onCandidates(List<String> cands){
+                handCands=new ArrayList<>(cands);
+                showCandidates(cands,true);updateHwCandBar();
+                scheduleHwAuto(); // empty list -> cancel only
+            }
+            public void onStrokeStart(){cancelHwAuto();}
+        };
         root.addView(hw);
         LinearLayout hwBar=new LinearLayout(this);hwBar.setOrientation(LinearLayout.HORIZONTAL);
         hwBar.setVisibility(View.GONE);hwBar.setTag("hwBar");
@@ -514,9 +553,9 @@ public class ImeService extends InputMethodService{
                     case "返回键盘": setHandMode(false);break;
                     case "重写": hw.clear();break;
                     case "退一笔": hw.undo();break;
-                    case "空格": commit(" ");break;
-                    case "删除": deleteOne();break;
-                    case "回车": enter();break;
+                    case "空格": cancelHwAuto();commit(" ");break;
+                    case "删除": cancelHwAuto();deleteOne();break;
+                    case "回车": cancelHwAuto();enter();break;
                 }
             });
             hwBar.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));
@@ -539,10 +578,34 @@ public class ImeService extends InputMethodService{
         try{Prefs.sp(this).edit().putString("lastCrash",
             System.currentTimeMillis()+" "+where+": "+t).apply();}catch(Exception ignored){}
     }
+    private void updateHwCandBar(){
+        if(root==null)return;
+        LinearLayout bar=(LinearLayout)root.findViewWithTag("hwCandBar");
+        if(bar==null)return;
+        bar.removeAllViews();
+        boolean dark=Prefs.dark(this);
+        for(String cand:handCands){
+            TextView tv=sans(new TextView(this));
+            tv.setText(cand);tv.setTextSize(20);tv.setSingleLine(true);
+            tv.setIncludeFontPadding(false);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(dp(14),0,dp(14),0);
+            tv.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+            tv.setOnClickListener(v->{
+                cancelHwAuto();handCands=new ArrayList<>();
+                commit(cand);hw.clear();feedback();
+            });
+            bar.addView(tv,new LinearLayout.LayoutParams(-2,dp(48)));
+        }
+    }
     private void setHandMode(boolean on){
+        cancelHwAuto();handCands=new ArrayList<>();
         handMode=on;hidePanel();
         kb.setVisibility(on?View.GONE:View.VISIBLE);
         hw.setVisibility(on?View.VISIBLE:View.GONE);
+        View cs=root.findViewWithTag("hwCandScroll");
+        if(cs!=null)cs.setVisibility(on?View.VISIBLE:View.GONE);
+        if(on)updateHwCandBar();
         View bar=root.findViewWithTag("hwBar");
         if(bar!=null)bar.setVisibility(on?View.VISIBLE:View.GONE);
         if(on){if(composing.length()>0)commitAllComposing();setComp("手写输入（离线识别）");showCandidates(Collections.emptyList(),true);}
@@ -882,7 +945,7 @@ public class ImeService extends InputMethodService{
         card.setOnClickListener(v->{}); // consume taps inside the card
         String[][] items={
             {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
-            {"笔画","STROKE"},{"手写","HAND"},{"语音转文字","VOICE"},{"高度调节","HEIGHT"}};
+            {"笔画","STROKE"},{"手写","HAND"},{"高度调节","HEIGHT"}};
         for(int i=0;i<items.length;i++){
             String[] it=items[i];
             boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english&&!handMode)
@@ -904,7 +967,6 @@ public class ImeService extends InputMethodService{
                     case "WUBI": if(handMode)setHandMode(false);setInputKind(1,false);break;
                     case "STROKE": if(handMode)setHandMode(false);setInputKind(2,false);break;
                     case "HAND": setHandMode(true);break;
-                    case "VOICE": startVoice();break;
                     case "HEIGHT": showHeightOverlay();break;
                 }
             });
@@ -1018,6 +1080,7 @@ public class ImeService extends InputMethodService{
         refreshCandidates();
     }
     private void panelExpand(){
+        cancelHwAuto();
         panelBox.addView(panelTitle("全部候选（点选上屏）"));
         List<Engine.Cand> all=currentCandObjs;
         if(composing.length()>0)all=freshCands(60);
@@ -1032,7 +1095,7 @@ public class ImeService extends InputMethodService{
             TextView tv=sans(new TextView(this));tv.setText(c.text);tv.setTextSize(18);
             tv.setPadding(dp(10),dp(5),dp(10),dp(5));
             tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
-            tv.setOnClickListener(v->{hidePanel();if(reselectSeg!=null)applyReselect(c);else pick(c);});
+            tv.setOnClickListener(v->{hidePanel();if(reselectSeg!=null)applyReselect(c);else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(c.text);hw.clear();}else pick(c);});
             tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),
                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
             int w=tv.getMeasuredWidth();
@@ -1431,6 +1494,7 @@ public class ImeService extends InputMethodService{
     }
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
+        cancelHwAuto();
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;
         recentSegs.clear();cancelReselect(false);
         hideLayoutDropdown();

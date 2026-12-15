@@ -10,7 +10,9 @@ import java.util.zip.GZIPInputStream;
  *  Score = stroke-count match + resampled point distance per stroke (order-aware,
  *  with order-free fallback). No network, no model download. */
 public class HandwritingView extends View{
-    public interface Listener{ void onCandidates(List<String> cands); }
+    public interface Listener{ void onCandidates(List<String> cands);
+        /** A new stroke began: cancel any pending auto-commit. */
+        default void onStrokeStart(){} }
     public Listener listener;
     public boolean dark=false;
     private final List<List<PointF>> strokes=new ArrayList<>();
@@ -43,6 +45,7 @@ public class HandwritingView extends View{
             r.close();
         }catch(Exception e){}
     }
+    public boolean hasStrokes(){return !strokes.isEmpty();}
     public void clear(){strokes.clear();invalidate(); if(listener!=null)listener.onCandidates(Collections.emptyList());}
     public void undo(){if(!strokes.isEmpty())strokes.remove(strokes.size()-1);invalidate();recognize();}
     protected void onMeasure(int w,int h){
@@ -70,9 +73,10 @@ public class HandwritingView extends View{
     }
     public boolean onTouchEvent(MotionEvent e){
         switch(e.getAction()){
-            case MotionEvent.ACTION_DOWN: cur=new ArrayList<>(); cur.add(new PointF(e.getX(),e.getY())); break;
+            case MotionEvent.ACTION_DOWN: if(listener!=null)listener.onStrokeStart(); cur=new ArrayList<>(); cur.add(new PointF(e.getX(),e.getY())); break;
             case MotionEvent.ACTION_MOVE: if(cur!=null)cur.add(new PointF(e.getX(),e.getY())); break;
             case MotionEvent.ACTION_UP: if(cur!=null){strokes.add(cur);cur=null;recognize();} break;
+            case MotionEvent.ACTION_CANCEL: cur=null; if(!strokes.isEmpty())recognize(); else if(listener!=null)listener.onCandidates(Collections.emptyList()); break;
         }
         invalidate(); return true;
     }

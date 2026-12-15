@@ -10,6 +10,13 @@ public class Prefs{
     }
     /** Network switch: default ON (user-approved), but a manual choice always wins.
      *  ON alone makes zero requests; only tapping "检查模型更新" downloads. */
+    /** Handwriting auto-commit: stop writing for this long and the
+     *  top candidate is committed automatically. Default ON, 2s. */
+    public static boolean hwAutoCommit(Context c){return sp(c).getBoolean("hwAutoCommit",true);}
+    public static int hwAutoDelayMs(Context c){
+        int ms=sp(c).getInt("hwAutoDelayMs",2000);
+        return Math.max(500,Math.min(4000,ms));
+    }
     public static boolean netEnabled(Context c){
         SharedPreferences s=sp(c);
         return s.contains("net")?s.getBoolean("net",true):true;

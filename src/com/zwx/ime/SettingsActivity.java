@@ -182,10 +182,32 @@ public class SettingsActivity extends Activity{
         assocSw.setChecked(sp.getBoolean("assoc",true));
         assocSw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("assoc",c).apply());
         root.addView(assocSw);
+        // handwriting auto-commit (v2.6.4): default ON, 2 seconds
+        root.addView(label("手写自动上屏"));
+        Switch hwAuto=new Switch(this);
+        hwAuto.setText("写好停笔自动上屏首选字（不用再点候选）");
+        hwAuto.setChecked(Prefs.hwAutoCommit(this));
+        hwAuto.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("hwAutoCommit",c).apply());
+        root.addView(hwAuto);
+        TextView hwDelayLabel=new TextView(this);
+        hwDelayLabel.setText("停笔多久自动上屏："+(Prefs.hwAutoDelayMs(this)/1000.0)+" 秒（0.5–4 秒）");
+        root.addView(hwDelayLabel);
+        SeekBar hwDelay=new SeekBar(this);hwDelay.setMax(7);
+        hwDelay.setProgress((Prefs.hwAutoDelayMs(this)-500)/500);
+        hwDelay.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                int ms=500+prog*500;
+                sp.edit().putInt("hwAutoDelayMs",ms).apply();
+                hwDelayLabel.setText("停笔多久自动上屏："+(ms/1000.0)+" 秒（0.5–4 秒）");
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        root.addView(hwDelay);
 
         root.addView(label("关于与第三方声明"));
         TextView about=new TextView(this);
-        about.setText("离线拼音输入法 v2.5.7\n"
+        about.setText("离线拼音输入法 v2.6.4\n"
           +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
           +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
           +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"
@@ -203,7 +225,7 @@ public class SettingsActivity extends Activity{
             if(req==11){
                 StringBuilder sb=new StringBuilder();
                 sb.append("IME-BACKUP-V1\n");
-                for(String k:new String[]{"userWords","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib","kbHeight"}){
+                for(String k:new String[]{"userWords","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib","kbHeight","hwAutoCommit","hwAutoDelayMs"}){
                     Object v=sp.getAll().get(k);
                     if(v!=null)sb.append(k).append("=").append(String.valueOf(v).replace("\n"," ")).append("\n");
                 }
