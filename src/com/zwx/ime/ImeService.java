@@ -98,6 +98,7 @@ public class ImeService extends InputMethodService{
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
     private boolean assocOn=true; // 智能联想: association candidates after committing
+    private boolean assocCleared=false; // ✕ tapped: hide association until next commit/typing
     private String lastCommitted="";
     private Voice voice;
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -401,6 +402,7 @@ public class ImeService extends InputMethodService{
     private void commit(String text){
         if(ic()!=null){ic().commitText(text,1);composingShown=false;}
         if(passwordField)return; // never learn/record in password fields
+        assocCleared=false;
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
         if(text.length()>=1&&text.charAt(0)>0x4e00){engine.learn(text);saveUser();}
@@ -622,7 +624,7 @@ public class ImeService extends InputMethodService{
                 String disp; List<Engine.Cand> cands=new ArrayList<>();
                 if(comp.isEmpty()){
                     disp="";
-                    if(isAssoc)for(String w:engine.associate(last,14))cands.add(new Engine.Cand(w,0));
+                    if(isAssoc&&!assocCleared)for(String w:engine.associate(last,14))cands.add(new Engine.Cand(w,0));
                     // idle (not typing): no symbol row on top; symbols
                     // live in the left column / symbol keyboard
                 }else if(isEnglish){
@@ -847,6 +849,7 @@ public class ImeService extends InputMethodService{
     private void onTool(String act){
         switch(act){
             case "HIDE": requestHideSelf(0);return;
+            case "CLEAR_ASSOC": assocCleared=true;showCandidates(Collections.emptyList(),false);return;
             case "HAND": setHandMode(true);return;
             case "ASSOC":
                 // 智能联想 toggle: state visible on the key （开/关 +
@@ -857,13 +860,15 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){kb.assocOn=assocOn;kb.invalidate();}
                 refreshCandidates();return;
             case "VOICE": toggleVoice();return;
+            case "VOICE_START": startVoice();return;
+            case "VOICE_END": stopVoice();return;
             case "LAYOUT": onKey("LAYOUT");return;
             case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": case "HEIGHT": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
             case "GAME":
                 hidePanel();gameMode=!gameMode;kb.mode=gameMode?4:0;
-                setComp(gameMode?"游戏键盘：紧凑模式，短语在工具栏「短语」里":"");
+                setComp(gameMode?"游戏键盘：紧凑模式":"");
                 kb.requestLayout();kb.invalidate();return;
             case "VAULT":
                 VaultActivity.fillCallback=text->ui.post(()->{if(ic()!=null)ic().commitText(text,1);});
@@ -888,7 +893,7 @@ public class ImeService extends InputMethodService{
                 longDelRemaining=-1;return;
             case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
-            case "SPACE": if(composing.length()>0)pickFirst();else commit(" ");return;
+            case "SPACE": if(voice.isRecording()){stopVoice();return;} if(composing.length()>0)pickFirst();else commit(" ");return;
             case "SHIFT": kb.shift=!kb.shift;kb.invalidate();return;
             case "SYM": kb.mode=1;kb.invalidate();return;
             case "123": kb.mode=2;kb.requestLayout();kb.invalidate();return;
@@ -942,6 +947,10 @@ public class ImeService extends InputMethodService{
             // composing pinyin first, then commit the picked character
             if(composing.length()>0)commitAllComposing();
             commit(code.substring(code.indexOf(':')+1));refreshCandidates();return;
+        }
+        if(code.startsWith("SYMTOK:")){
+            if(composing.length()>0)commitAllComposing();
+            commit(code.substring(7));refreshCandidates();return;
         }
         if(code.startsWith("LEFTSYM:")){String rest=code.substring(8);int c=rest.indexOf(':');onKey(c>=0?rest.substring(c+1):rest);return;}
         if(code.startsWith("SYLOPT:")){String rest=code.substring(7);int c=rest.indexOf(':');kb.listener.onSyllableOption(c>=0?rest.substring(c+1):rest);return;}
@@ -1044,15 +1053,22 @@ public class ImeService extends InputMethodService{
         }.parse();
     }
     private void toggleVoice(){
+        if(voice.isRecording()){stopVoice();return;}
+        startVoice();
+    }
+    private void stopVoice(){
+        if(voice.isRecording()){voice.stop();setComp("识别中…");}
+    }
+    private void startVoice(){
         if(passwordField){setComp("密码框不支持语音");return;}
-        if(voice.isRecording()){voice.stop();setComp("识别中…");return;}
+        if(voice.isRecording())return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             setComp("请先打开输入法设置授予录音权限");
             Intent i=new Intent(this,SettingsActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);
             return;
         }
-        setComp("正在听…再点语音键结束");
+        setComp("正在听…松开空格或再点一下结束");
         voice.start(new Voice.Callback(){
             public void onText(String t){ui.post(()->{setComp("");if(!t.isEmpty())commit(t);refreshCandidates();});}
             public void onError(String e){ui.post(()->setComp(e));}
@@ -1082,6 +1098,14 @@ public class ImeService extends InputMethodService{
             kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
             clearSelAndEdit();
             refreshCandidates();
+            // Tools that used to be on the keyboard toolbar now live
+            // in Settings; tapping one there queues it here and it
+            // runs when the keyboard next opens on an input box.
+            String pending=Prefs.sp(this).getString("pendingTool","");
+            if(pending!=null&&!pending.isEmpty()){
+                Prefs.sp(this).edit().remove("pendingTool").apply();
+                ui.postDelayed(()->{try{onTool(pending);}catch(Throwable t){logError("pendingTool",t);}},350);
+            }
         }
     }
 }

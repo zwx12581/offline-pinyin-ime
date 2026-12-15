@@ -162,9 +162,30 @@ public class SettingsActivity extends Activity{
         root.addView(importBtn);
         root.addView(status);
 
+        // Tools that used to occupy a toolbar row on the keyboard
+        // (v2.5.4: row removed to save space; 9/26 switch and hide
+        // stay on the candidate row's right end). Tapping queues the
+        // tool; it opens when the keyboard next appears on an input box.
+        root.addView(label("工具（原键盘工具栏；点后回到输入框打开键盘即打开）"));
+        String[][] tools={{"手写","HAND"},{"语音","VOICE"},{"剪贴板","CLIP"},{"短语","PHRASE"},
+            {"表情","EMOJI"},{"计算","CALC"},{"游戏键盘","GAME"},{"高度调节","HEIGHT"}};
+        for(String[] t:tools){
+            Button tb=new Button(this);tb.setText(t[0]);
+            final String act=t[1];
+            tb.setOnClickListener(v->{
+                sp.edit().putString("pendingTool",act).apply();
+                Toast.makeText(this,"已选「"+t[0]+"」，点任意输入框打开键盘即打开",Toast.LENGTH_LONG).show();
+            });
+            root.addView(tb);
+        }
+        Switch assocSw=new Switch(this);assocSw.setText("智能联想（上屏后联想字词；9键底行「联想」键也可开关）");
+        assocSw.setChecked(sp.getBoolean("assoc",true));
+        assocSw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("assoc",c).apply());
+        root.addView(assocSw);
+
         root.addView(label("关于与第三方声明"));
         TextView about=new TextView(this);
-        about.setText("离线拼音输入法 v2.3.2\n"
+        about.setText("离线拼音输入法 v2.5.4\n"
           +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
           +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
           +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"

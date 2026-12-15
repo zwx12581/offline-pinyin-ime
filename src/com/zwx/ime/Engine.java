@@ -361,6 +361,15 @@ public class Engine {
         "乌龟 wu gui -8.8","小猫 xiao mao -8.6","小鸟 xiao niao -8.6","金鱼 jin yu -8.8",
         "兔子 tu zi -8.8","老虎 lao hu -8.6","狮子 shi zi -8.8","大象 da xiang -8.8",
         "熊猫 xiong mao -8.6","猴子 hou zi -8.8","马儿 ma er -9.0","牛儿 niu er -9.0",
+        "爸爸 ba ba -6.6","妈妈 ma ma -6.6","哥哥 ge ge -7.0","姐姐 jie jie -7.0",
+        "弟弟 di di -7.0","妹妹 mei mei -7.0","爷爷 ye ye -7.4","奶奶 nai nai -7.4",
+        "啊 a -4.6","呀 ya -5.2","呢 ne -5.0","吧 ba -5.0","吗 ma -5.0","啦 la -5.6",
+        "很 hen -5.2","爱你 ai ni -4.8","旅游 lv you -7.4","孩子 hai zi -6.6",
+        "很好 hen hao -5.8","很饿 hen e -5.0","很冷 hen leng -6.2","很热 hen re -6.2",
+        "很忙 hen mang -6.2","很累 hen lei -6.2","很困 hen kun -6.4","很开心 hen kai xin -6.4",
+        "很高兴 hen gao xing -6.4","很舒服 hen shu fu -6.6","很漂亮 hen piao liang -6.6",
+        "小狗 xiao gou -7.0","小猫 xiao mao -7.0","小红 xiao hong -7.6","小明 xiao ming -7.4",
+        "小张 xiao zhang -7.6","小王 xiao wang -7.6","西湖 xi hu -6.8","想你 xiang ni -6.4","爱你吗 ai ni ma -6.0","想你吗 xiang ni ma -6.2","想你啊 xiang ni a -6.4","学习啊 xue xi a -6.6","学习 xue xi -4.6","游戏 you xi -7.2",
     };
     private void addExtra(Map<String,List<Entry>> py,Map<String,Entry> word,Set<String> syl){
         for(String row:EXTRA){
@@ -411,7 +420,7 @@ public class Engine {
             s+=contextRule(prev,e.word);
         }
         // prefer longer words slightly (fewer segments = more coherent)
-        s+=0.4*(e.word.length()-1);
+        s+=1.3*(e.word.length()-1);
         return s;
     }
     private double contextRule(String prev,String w){
@@ -438,6 +447,11 @@ public class Engine {
         if(w.equals("饭")&&"吃做".indexOf(last)>=0) return 1.6;
         if(w.equals("觉")&&last=='睡') return 2.0;
         if(w.equals("门")&&"开关出进".indexOf(last)>=0) return 1.4;
+        // sentence-final particles must not be absorbed into the
+        // previous syllable (xue'xi'a displayed xue'xia, hen'e as
+        // he'ne): a particle after real context is the natural reading
+        if(w.length()==1&&"啊呀呢吧啦嘛".indexOf(w.charAt(0))>=0&&prev.length()>=2) return 2.6;
+        if(w.equals("饿")&&"很太好".indexOf(last)>=0) return 3.0;
         return 0;
     }
     /** Viterbi best sentence for full pinyin string. Returns list of words. */
@@ -466,7 +480,7 @@ public class Engine {
                     // into common single characters (ping'an displayed
                     // pin'gan, wan'an as wa'nan) just because the pieces
                     // are frequent. Fuzzy must never beat exact.
-                    double sc=dp[i]+score(e,curPrev)-3.2-0.6*e.syl.length-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0);
+                    double sc=dp[i]+score(e,curPrev)-4.2-0.25*e.syl.length-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
                 }
             }
@@ -647,7 +661,7 @@ public class Engine {
                     // sentence a long syllable/word (zhang, shuang)
                     // must not be carved into common-char pieces
                     // (xia'ni) just because the pieces are frequent.
-                    double sc=dp[i]+score(e,ctx[i])-6.0-1.5*e.syl.length-(e.py.length()==1?1.4:0);
+                    double sc=dp[i]+score(e,ctx[i])-9.0-0.2*e.syl.length-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
@@ -888,7 +902,7 @@ public class Engine {
                 // tail may be an incomplete syllable (tia) or a
                 // complete one the decoder split (women+ming ->
                 // wo'men'ni'ni); either way it stays ONE segment
-                boolean completeTail=LEGAL_CODES.contains(tailCode);
+                boolean completeTail=tailLen>=2&&LEGAL_CODES.contains(tailCode);
                 String comp=completeTail?bestSameCodeSyllable(tailCode)
                                          :tailCompletion(tailCode);
                 if(comp==null)continue;
@@ -911,7 +925,7 @@ public class Engine {
             }
             // margin: a complete last syllable (nizaiganma) must not
             // be re-read as prefix+tail (ni'zai'gan'm)
-            if(bestTailSyl!=null&&bestTailScore>fullScore+2.0)
+            if(bestTailSyl!=null&&bestTailScore>fullScore-1.0)
                 return String.join("'",bestTailSyl);
             if(!best.isEmpty()){
                 List<String> syl=new ArrayList<>();

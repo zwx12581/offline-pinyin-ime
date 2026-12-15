@@ -56,6 +56,41 @@ public class KeyboardView extends View{
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Runnable repeatDel, longPress;
     private boolean repeatDelFired=false; // long-press delete in progress
+    private boolean voiceHold=false; // space long-press voice recording in progress
+    // Symbol keyboard (screenshot layout): left category column
+    // （最近/中文/英文/表情/网络， selected highlighted), right symbol
+    // grid 5 per row (vertical scroll), bottom 返回（blue)+空格/锁+删除.
+    // 锁 on = stay on symbol keyboard after picking; off = return to
+    // letters after one symbol. 最近 = recently used symbols.
+    public int symCat=1; public boolean symLock=false;
+    private float symScroll=0; private RectF symGridRect=null;
+    private boolean symTouch=false,symDragged=false; private float symDownY=0,symDownScroll=0;
+    private int symDownIdx=-1;
+    private static final String[] SYM_CATS={"最近","中文","英文","表情","网络"};
+    private static final String[][] SYM_SETS={
+        {},
+        {"，","。","？","！","、","；","：","“","”","‘","’","（","）","《","》","【","】","…","—","·","～","¥","￥","°","℃","％","＠","＃","＆","＊","＋","－","＝","／","＼","｜","＾","＿","｛","｝"},
+        {",",".","?","!",";",":","\"","'","(",")","<",">","[","]","{","}","@","#","$","%","&","*","+","-","=","/","\\","|","^","_","`","~"},
+        {"😀","😂","😊","😍","😘","😎","🤔","😅","😭","😡","👍","👎","👏","🙏","💪","❤️","🔥","🎉","🌹","🍺","🐶","🐱","🐷","🌞","🌙","⭐","⚡","☔","❄️","🍎"},
+        {"@","#","www",".com",".cn",".net","http","://","/","_","-",".","~","%","&","=","?","+","*","$","¥","©","®","™","→","←","↑","↓","✓","✕"},
+    };
+    private List<String> recentSymbols(){
+        String v=getContext().getSharedPreferences("ime",0).getString("recentSymbols","");
+        List<String> out=new ArrayList<>();
+        if(v!=null&&!v.isEmpty())for(String t:v.split("\u0001"))if(!t.isEmpty())out.add(t);
+        return out;
+    }
+    private void noteRecentSymbol(String sym){
+        List<String> r=recentSymbols();r.remove(sym);r.add(0,sym);
+        while(r.size()>30)r.remove(r.size()-1);
+        getContext().getSharedPreferences("ime",0).edit()
+            .putString("recentSymbols",String.join("\u0001",r)).apply();
+    }
+    private List<String> symItems(){
+        if(symCat==0){List<String> r=recentSymbols();
+            return r.isEmpty()?Arrays.asList("，","。","？","！","、","；","：","“","”","（","）","…","—","·","～"):r;}
+        return Arrays.asList(SYM_SETS[symCat]);
+    }
     private final List<PointF> trail=new ArrayList<>();
     // v2.2 long-press popup state; popupItems[0] is the default (digit), drawn at
     // the right end nearest the finger, symbols extend to its left.
@@ -127,7 +162,7 @@ public class KeyboardView extends View{
     private String compText="";
     private List<String> topCands=new ArrayList<>();
     private boolean handTop=false;
-    private float candScrollX=0, toolScrollX=0;
+    private float candScrollX=0;
     private final List<RectF> candRects=new ArrayList<>();
     private final List<RectF> sylRects=new ArrayList<>();
     private int selectedSyl=-1;
@@ -176,20 +211,33 @@ public class KeyboardView extends View{
     public void resetPunctScroll(){punctScroll=0;invalidate();}
     public void setLeftOptCurrent(String cur){leftOptCurrent=cur;invalidate();}
     public void setSelectedSyl(int i){selectedSyl=i;invalidate();}
-    private final List<RectF> toolRects=new ArrayList<>();
-    private RectF expandRect=null;
-    private float candContentW=0, toolContentW=0;
+        private RectF expandRect=null, layoutRect=null;
+    private float candContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
     private float topDownX, topDownY, topDownScroll; private boolean topDragged;
-    public float topHeightDp(){return 118f;} // 32 pinyin bubble + 48 candidate + 38 toolbar
-    public void setCompText(String t){compText=t==null?"":t;invalidate();}
-    public void setCandidates(String comp,List<String> cands,boolean hand){
-        compText=comp==null?"":comp; topCands=cands==null?new ArrayList<>():new ArrayList<>(cands); handTop=hand;
-        candScrollX=0; invalidate();
+    // Dynamic top strip (v2.5.4 field feedback): the bubble/candidate
+    // area above the keys is dead space when not typing, so it is
+    // REMOVED (keyboard shrinks, keys move up) and only appears while
+    // composing pinyin. Idle with association candidates shows just
+    // the candidate row; idle with nothing shows only the toolbar
+    // (hide/layout/height etc. must stay reachable).
+    private boolean bubbleVisible(){return !compText.isEmpty();}
+    private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
+    public float topHeightDp(){return (bubbleVisible()?32f:0f)+48f;}
+    private void relayoutIfTopChanged(float before){
+        if(Math.abs(topHeightDp()-before)>0.5f)requestLayout();
+        invalidate();
     }
-    private String[][] tools(){
-        return new String[][]{{"⌄收起","HIDE"},{"手写","HAND"},{"语音","VOICE"},{english?(nine?"中文9键":"中文26键"):(nine?"26键":"9键"),"LAYOUT"},{"高度","HEIGHT"},
-            {"剪贴板","CLIP"},{"短语","PHRASE"},{"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"密码库","VAULT"}};
+    public void setCompText(String t){
+        float before=topHeightDp();
+        compText=t==null?"":t;
+        relayoutIfTopChanged(before);
+    }
+    public void setCandidates(String comp,List<String> cands,boolean hand){
+        float before=topHeightDp();
+        compText=comp==null?"":comp; topCands=cands==null?new ArrayList<>():new ArrayList<>(cands); handTop=hand;
+        candScrollX=0;
+        relayoutIfTopChanged(before);
     }
     public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}
     /** Clear transient touch/popup state (used on 9/26 layout switch so a
@@ -198,7 +246,7 @@ public class KeyboardView extends View{
     public void resetTouchState(){
         pressed=-1;downIdx=-1;swiping=false;cursorSliding=false;batchDeleted=false;longFired=false;
         popupItems=null;popupSel=-1;popupAnchor=null;
-        topTouch=0;topDragged=false;candScrollX=0;toolScrollX=0;
+        topTouch=0;topDragged=false;candScrollX=0;
         leftTouch=false;leftDragged=false;leftPressedIdx=-1;leftDownIdx=-1;leftTouchItems=null;
         swipePath.setLength(0);trail.clear();
         stopRepeat();stopLong();
@@ -220,12 +268,36 @@ public class KeyboardView extends View{
         float W=getWidth(),pad=dp(6),gap=dp(6);
         float kh=(getHeight()-dp(topHeightDp())-dp(12))/4f;
         if(mode==1){
-            String[] rows={"1234567890","@#¥%&*+-=","，。！？、；："};
-            for(int r=0;r<3;r++){
-                String row=rows[r]; float kw=(W-pad*2-gap*(row.length()-1))/row.length();
-                for(int i=0;i<row.length();i++) add(pad+i*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,""+row.charAt(i),""+row.charAt(i),"");
+            float top=dp(topHeightDp())+dp(6);
+            float catW=(W-pad*2)*0.18f;
+            float gridX=pad+catW+gap, gridW=W-pad-gridX;
+            float gridH=kh*3-gap;
+            // left category column, selected highlighted
+            float catH=(gridH-gap*4)/5f;
+            for(int i=0;i<SYM_CATS.length;i++)
+                add(pad,top+i*(catH+gap),catW,catH,"SYMCAT:"+i,SYM_CATS[i],"");
+            // right symbol grid, 5 per row, vertical scroll
+            symGridRect=new RectF(gridX,top,gridX+gridW,top+gridH);
+            List<String> items=symItems();
+            float cellW=(gridW-gap*4)/5f, cellH=(gridH-gap*2)/3f;
+            int rows=(items.size()+4)/5;
+            float maxScroll=Math.max(0,rows*(cellH+gap)-gap-gridH);
+            symScroll=Math.max(0,Math.min(maxScroll,symScroll));
+            for(int i=0;i<items.size();i++){
+                int r=i/5,c=i%5;
+                float y=top+r*(cellH+gap)-symScroll;
+                if(y+cellH<top||y>top+gridH)continue;
+                String sym=items.get(i);
+                add(gridX+c*(cellW+gap),y,cellW,cellH,"SYMTOK:"+sym,sym,"");
             }
-            bottomRow(W,kh,pad,gap,0); return;
+            // bottom: 返回（blue) | 空格 | 锁 | 删除
+            float by=top+3*kh, bh=kh-gap;
+            float u=(W-pad*2-gap*3)/10f, x=pad;
+            add(x,by,u*2.2f,bh,"ABC","返回","");x+=u*2.2f+gap;
+            add(x,by,u*4.6f,bh,"SPACE","空格","");x+=u*4.6f+gap;
+            add(x,by,u*1.4f,bh,"SYMLOCK","锁",symLock?"开":"关");x+=u*1.4f+gap;
+            add(x,by,u*1.8f,bh,"DEL","⌫","");
+            return;
         }
         if(mode==2||mode==3){
             String[][] grid=mode==2?
@@ -361,14 +433,18 @@ public class KeyboardView extends View{
         for(int i=0;i<rects.size()&&i<codes.size()&&i<labels.size()&&i<subs.size();i++){
             RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
             boolean func=!(code.length()==1||code.startsWith("9:")||code.startsWith("LEFTSYM:"));
-            boolean send=code.equals("ENTER")&&mode==4;
+            boolean send=(code.equals("ENTER")&&mode==4)||(code.equals("ABC")&&mode==1);
             boolean leftCur=(code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent))
-                ||(code.equals("ASSOC")&&assocOn);
+                ||(code.equals("ASSOC")&&assocOn)
+                ||(code.equals("SYMCAT:"+symCat))
+                ||(code.equals("SYMLOCK")&&symLock);
             boolean leftPressed=leftPressedIdx>=0
                 &&(code.startsWith("SYLOPT:"+leftPressedIdx+":")
                    ||code.startsWith("LEFTSYM:"+leftPressedIdx+":"));
             boolean clipLeft=(code.startsWith("SYLOPT")||code.startsWith("LEFTSYM:"))&&leftColRect!=null;
+            boolean clipSym=code.startsWith("SYMTOK:")&&symGridRect!=null;
             if(clipLeft){cv.save();cv.clipRect(leftColRect);}
+            if(clipSym){cv.save();cv.clipRect(symGridRect);}
             p.setColor(send?accent():((i==pressed||leftPressed)?(dark?0xFF4A4E5A:0xFFC9D6F5)
                 :leftCur?(dark?0xFF2E3A55:0xFFDCE8FF):keyBg(func)));
             cv.drawRoundRect(r,dp(8),dp(8),p);
@@ -396,6 +472,7 @@ public class KeyboardView extends View{
                 p.setTextAlign(Paint.Align.CENTER);
             }
             if(clipLeft)cv.restore();
+            if(clipSym)cv.restore();
         }
         drawLeftScrollbar(cv);
         if(popupActive())drawPopup(cv);
@@ -422,7 +499,7 @@ public class KeyboardView extends View{
      *  row 3 (38dp): always-visible toolbar. */
     private void drawTop(Canvas cv){
         float W=getWidth();
-        float bubbleH=dp(32), rowH=dp(48);
+        float bubbleH=bubbleVisible()?dp(32):0f, rowH=candVisible()?dp(48):0f;
         candRects.clear(); sylRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.get(getContext()));
         // --- floating pinyin bubble, upper-left ---
@@ -450,15 +527,29 @@ public class KeyboardView extends View{
                 if(sx>W-dp(12))break;
             }
         }
-        // --- candidate row ---
+        // --- candidate row (only while composing / candidates exist) ---
         float cy=bubbleH;
-        float expW=dp(44);
-        expandRect=new RectF(W-expW,cy,W,cy+rowH);
+        if(rowH>0){
+        // Right end of candidate row (v2.5.4 layout): 9/26 switch +
+        // one icon: composing -> ∨ expand all candidates; idle with
+        // association words -> ✕ clear association; idle empty
+        // (input done) -> ⌄ hide keyboard (tap any input box to
+        // bring it back). The old toolbar row is gone: its tools
+        // live in Settings now, keyboard is one row shorter.
+        float iconW=dp(44), layoutW=dp(62);
+        expandRect=new RectF(W-iconW,cy,W,cy+rowH);
+        layoutRect=new RectF(W-iconW-layoutW,cy,W-iconW,cy+rowH);
+        String icon=!compText.isEmpty()?"∨":(!topCands.isEmpty()?"✕":"⌄");
         p.setColor(dark?0xFFC9CDD6:0xFF444854);
-        p.setTextSize(fs(18));p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(fs(20));p.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics fm2=p.getFontMetrics();
-        cv.drawText("∨",expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
-        float areaL=0, areaR=W-expW;
+        cv.drawText(icon,expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
+        p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
+        cv.drawRoundRect(new RectF(layoutRect.left+dp(3),cy+dp(7),layoutRect.right-dp(3),cy+rowH-dp(7)),dp(8),dp(8),p);
+        p.setColor(0xFF3B7DFF);p.setTextSize(fs(13));
+        String layoutLabel=english?(nine?"中文9键":"中文26键"):(nine?"26键":"9键");
+        cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
+        float areaL=0, areaR=W-iconW-layoutW;
         cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
         float x=areaL-candScrollX;
         for(int i=0;i<topCands.size();i++){
@@ -479,69 +570,43 @@ public class KeyboardView extends View{
         cv.restore();
         p.setColor(dark?0xFF26282F:0xFFD9DDE6);
         cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);
-        // --- toolbar, always visible ---
-        float ty=cy+rowH, th=dp(38);
-        toolRects.clear();
-        cv.save();cv.clipRect(0,ty,W,ty+th);
-        float tx=dp(4)-toolScrollX;
-        p.setTextSize(fs(14));p.setTextAlign(Paint.Align.CENTER);
-        for(String[] t:tools()){
-            float w=p.measureText(t[0])+dp(28);
-            RectF r=new RectF(tx,ty,tx+w,ty+th);
-            toolRects.add(r);
-            boolean isLayout=t[1].equals("LAYOUT");
-            if(isLayout){
-                p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
-                cv.drawRoundRect(new RectF(r.left+dp(3),r.top+dp(5),r.right-dp(3),r.bottom-dp(5)),dp(8),dp(8),p);
-            }
-            p.setColor(isLayout?0xFF3B7DFF:(dark?0xFFC9CDD6:0xFF444854));
-            Paint.FontMetrics fm=p.getFontMetrics();
-            cv.drawText(t[0],r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
-            tx+=w;
         }
-        toolContentW=tx+toolScrollX-dp(4);
-        cv.restore();
-        p.setColor(dark?0xFF26282F:0xFFD9DDE6);
-        cv.drawRect(0,ty+th-dp(1),W,ty+th,p);
     }
     private boolean onTopTouch(MotionEvent e){
         float x=e.getX(),y=e.getY();
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:
-                topTouch=y<dp(80)?1:2; topDownX=x; topDownY=y; topDragged=false;
+                topTouch=1; topDownX=x; topDownY=y; topDragged=false;
                 if(listener!=null)listener.onKeyDownFeedback();
-                topDownScroll=topTouch==1?candScrollX:toolScrollX;
+                topDownScroll=candScrollX;
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dx=topDownX-x;
                 if(Math.abs(dx)>dp(16))topDragged=true;
                 if(topDragged){
-                    float areaW=getWidth()-(topTouch==1?dp(44):0);
-                    float content=topTouch==1?candContentW:toolContentW;
-                    float max=Math.max(0,content-areaW+dp(20));
-                    float v=Math.max(0,Math.min(max,topDownScroll+dx));
-                    if(topTouch==1)candScrollX=v;else toolScrollX=v;
+                    float areaW=getWidth()-dp(106);
+                    float max=Math.max(0,candContentW-areaW+dp(20));
+                    candScrollX=Math.max(0,Math.min(max,topDownScroll+dx));
                     invalidate();
                 }
                 return true;
             }
             case MotionEvent.ACTION_UP:
                 if(!topDragged&&listener!=null){
-                    if(topTouch==1){
-                        boolean sylHit=false;
-                        for(int i=0;i<sylRects.size();i++)
-                            if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(i);sylHit=true;break;}
-                        if(sylHit){}
-                        else if(expandRect!=null&&expandRect.contains(topDownX,topDownY))listener.onExpand();
-                        else for(int i=0;i<candRects.size();i++)
-                            if(candRects.get(i).contains(topDownX,topDownY)){listener.onCandidate(i);break;}
-                    }else{
-                        String[][] ts=tools();
-                        for(int i=0;i<toolRects.size()&&i<ts.length;i++){
-                            RectF r=toolRects.get(i);
-                            if(topDownX>=r.left&&topDownX<r.right){listener.onTool(ts[i][1]);break;}
-                        }
+                    boolean sylHit=false;
+                    for(int i=0;i<sylRects.size();i++)
+                        if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(i);sylHit=true;break;}
+                    if(sylHit){}
+                    else if(layoutRect!=null&&layoutRect.contains(topDownX,topDownY))listener.onTool("LAYOUT");
+                    else if(expandRect!=null&&expandRect.contains(topDownX,topDownY)){
+                        // ∨ expand while composing; ✕ clear association
+                        // when idle words shown; ⌄ hide when row empty
+                        if(!compText.isEmpty())listener.onExpand();
+                        else if(!topCands.isEmpty())listener.onTool("CLEAR_ASSOC");
+                        else listener.onTool("HIDE");
                     }
+                    else for(int i=0;i<candRects.size();i++)
+                        if(candRects.get(i).contains(topDownX,topDownY)){listener.onCandidate(i);break;}
                 }
                 topTouch=0; return true;
             case MotionEvent.ACTION_CANCEL:
@@ -614,6 +679,38 @@ public class KeyboardView extends View{
         }
         return true;
     }
+    /** Symbol grid touch: light tap picks the symbol (recorded into
+     *  最近； returns to letters unless 锁 is on); slide up/down scrolls. */
+    private boolean onSymTouch(MotionEvent e){
+        float y=e.getY();
+        switch(e.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:
+                symTouch=true;symDragged=false;symDownY=y;symDownScroll=symScroll;
+                symDownIdx=idxAt(e.getX(),y);
+                if(listener!=null)listener.onKeyDownFeedback();
+                return true;
+            case MotionEvent.ACTION_MOVE:{
+                float dy=symDownY-y;
+                if(Math.abs(dy)>dp(12))symDragged=true;
+                if(symDragged){symScroll=symDownScroll+dy;invalidate();}
+                return true;
+            }
+            case MotionEvent.ACTION_UP:{
+                boolean tap=!symDragged;int idx=symDownIdx;
+                symTouch=false;symDownIdx=-1;
+                if(tap&&idx>=0&&idx<codes.size()&&codes.get(idx).startsWith("SYMTOK:")&&listener!=null){
+                    String sym=codes.get(idx).substring(7);
+                    noteRecentSymbol(sym);
+                    listener.onKey(codes.get(idx));
+                    if(!symLock)listener.onKey("ABC");
+                }
+                invalidate();return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                symTouch=false;symDownIdx=-1;return true;
+        }
+        return true;
+    }
     private void drawPopup(Canvas cv){
         if(popupItems==null||popupItems.length==0||popupAnchor==null)return;
         RectF r=popupRect();
@@ -676,6 +773,9 @@ public class KeyboardView extends View{
         if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
             return onTopTouch(e);
         if(leftTouch)return onLeftTouch(e);
+        if(symTouch)return onSymTouch(e);
+        if(e.getAction()==MotionEvent.ACTION_DOWN&&mode==1&&symGridRect!=null&&symGridRect.contains(x,y))
+            return onSymTouch(e);
         if(e.getAction()==MotionEvent.ACTION_DOWN&&effectiveNine()&&mode==0
            &&leftColRect!=null&&leftColRect.contains(x,y))
             return onLeftTouch(e);
@@ -704,7 +804,11 @@ public class KeyboardView extends View{
                         }};
                         handler.postDelayed(repeatDel,450);
                     }else if(code.equals("SPACE")){
-                        longPress=()->{longFired=true;if(listener!=null)listener.onKey("VOICE");};
+                        // tap = space; long-press = voice input
+                        // (SenseVoice offline): hold to talk, release
+                        // to finish and commit; tap again also ends
+                        longPress=()->{longFired=true;voiceHold=true;
+                            if(listener!=null)listener.onKey("VOICE_START");};
                         handler.postDelayed(longPress,450);
                     }else{
                         // v2.2: long-press = Baidu-style popup (digit+symbols /
@@ -769,6 +873,8 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 stopRepeat(); stopLong();
+                if(voiceHold){voiceHold=false;
+                    if(listener!=null)listener.onKey("VOICE_END");}
                 boolean wasRepeatDel=repeatDelFired;
                 if(repeatDelFired&&listener!=null)listener.onKey("DEL_LONG_END");
                 repeatDelFired=false;
@@ -784,8 +890,11 @@ public class KeyboardView extends View{
                     if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
                     else if(cursorSliding||batchDeleted){/* gesture consumed */}
                     else if(downIdx>=0&&downIdx<codes.size()){
-                        if(!(codes.get(downIdx).equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
-                            listener.onKey(codes.get(downIdx));
+                        String dc=codes.get(downIdx);
+                        if(dc.startsWith("SYMCAT:")){symCat=dc.charAt(7)-'0';symScroll=0;invalidate();}
+                        else if(dc.equals("SYMLOCK")){symLock=!symLock;invalidate();}
+                        else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
+                            listener.onKey(dc);
                     }
                 }
                 pressed=-1; downIdx=-1; swiping=false; trail.clear(); invalidate(); return true;
