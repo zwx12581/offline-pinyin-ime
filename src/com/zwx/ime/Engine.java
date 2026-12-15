@@ -9,18 +9,26 @@ import java.util.zip.GZIPInputStream;
 public class Engine {
     public static class Entry { public String word; public String[] syl; public String py; public double score;
         Entry(String w,String[] s,double sc){word=w;syl=s;py=String.join("",s);score=sc;} }
-    private final Map<String,List<Entry>> byPy=new HashMap<>();
-    private final Map<String,Entry> byWord=new HashMap<>();
-    private final Set<String> syllables=new HashSet<>();
-    private final Map<String,Integer> userCount=new HashMap<>();
-    private final Map<String,Double> bigram=new HashMap<>();
-    private final Set<String> hotwords=new HashSet<>();
+    // Lexicon is loaded on a background thread while the UI thread may
+    // already query candidates (e.g. tapping the 9/26-key switch right
+    // after opening the keyboard). Publishing half-built HashMaps caused
+    // ConcurrentModificationException on the UI thread = IME crash.
+    // Fix: build into local maps, publish atomically, queries return
+    // empty until ready.
+    private volatile Map<String,List<Entry>> byPy=Collections.emptyMap();
+    private volatile Map<String,Entry> byWord=Collections.emptyMap();
+    private volatile Set<String> syllables=Collections.emptySet();
+    private volatile boolean ready=false;
+    public boolean isReady(){return ready;}
+    private final Map<String,Integer> userCount=new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile Map<String,Double> bigram=Collections.emptyMap();
+    private final Set<String> hotwords=Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     // v2: fuzzy pinyin toggles
     public boolean fuzzyZCS=true, fuzzyNL=false, fuzzyNasal=true, fuzzyFH=false;
     private Map<String,List<Entry>> byFuzzy=null; private String fuzzyKey="";
     private Map<String,List<Entry>> byInitials=null;
-    private final List<String> englishWords=new ArrayList<>();
-    public void loadEnglish(InputStream in)throws IOException{BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));String l;while((l=r.readLine())!=null){l=l.trim();if(!l.isEmpty())englishWords.add(l);}r.close();}
+    private volatile List<String> englishWords=Collections.emptyList();
+    public void loadEnglish(InputStream in)throws IOException{List<String> out=new ArrayList<>();BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));String l;while((l=r.readLine())!=null){l=l.trim();if(!l.isEmpty())out.add(l);}r.close();englishWords=out;}
     private String fuzzyNorm(String py){
         String t=py;
         if(fuzzyZCS)t=t.replace("zh","z").replace("ch","c").replace("sh","s");
@@ -29,7 +37,7 @@ public class Engine {
         if(fuzzyFH)t=t.replace('f','h');
         return t;
     }
-    private Map<String,List<Entry>> fuzzyIndex(){
+    private synchronized Map<String,List<Entry>> fuzzyIndex(){
         String key=fuzzyZCS+","+fuzzyNL+","+fuzzyNasal+","+fuzzyFH;
         if(byFuzzy!=null&&key.equals(fuzzyKey))return byFuzzy;
         fuzzyKey=key; byFuzzy=new HashMap<>();
@@ -41,7 +49,7 @@ public class Engine {
         for(List<Entry> l:byFuzzy.values())l.sort((a,b)->Double.compare(b.score,a.score));
         return byFuzzy;
     }
-    private Map<String,List<Entry>> initialsIndex(){
+    private synchronized Map<String,List<Entry>> initialsIndex(){
         if(byInitials!=null)return byInitials;
         byInitials=new HashMap<>();
         for(Entry e:byWord.values()){
@@ -76,6 +84,7 @@ public class Engine {
     }
     /** Swipe decoding: word pinyin / english word as subsequence of swipe path, same first/last letter. */
     public List<String> swipeCandidates(String path,String prev,int limit){
+        if(!ready)return new ArrayList<>();
         LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
         if(path==null||path.length()<3)return new ArrayList<>();
         List<Object[]> scored=new ArrayList<>();
@@ -115,30 +124,37 @@ public class Engine {
         out.remove(py);return new ArrayList<>(out);
     }
     public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);}
-    public void loadBigram(InputStream gz)throws IOException{BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));String l;while((l=r.readLine())!=null){String[] p=l.split("\t");if(p.length>=3)bigram.put(p[0]+"\u0001"+p[1],Double.parseDouble(p[2]));}r.close();}
+    public void loadBigram(InputStream gz)throws IOException{Map<String,Double> m=new HashMap<>();BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));String l;while((l=r.readLine())!=null){String[] p=l.split("\t");if(p.length>=3)m.put(p[0]+"\u0001"+p[1],Double.parseDouble(p[2]));}r.close();bigram=m;}
     // function-word context rules: prevChar -> boosted chars for a syllable
     private static final Map<String,String> CTX=new HashMap<>();
     static{
         // de/di/de handled in scoring via prev word class below
     }
     public void load(InputStream gz) throws IOException{
+        Map<String,List<Entry>> py=new HashMap<>();
+        Map<String,Entry> word=new HashMap<>();
+        Set<String> syl=new HashSet<>();
         BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));
         String line;
         while((line=r.readLine())!=null){
             String[] p=line.split("\t"); if(p.length<3) continue;
-            String[] syl=p[1].split(" ");
-            Entry e=new Entry(p[0],syl,Double.parseDouble(p[2]));
-            byPy.computeIfAbsent(e.py,k->new ArrayList<>()).add(e);
-            byWord.putIfAbsent(e.word,e);
-            for(String s:syl) syllables.add(s);
+            String[] sy=p[1].split(" ");
+            Entry e=new Entry(p[0],sy,Double.parseDouble(p[2]));
+            py.computeIfAbsent(e.py,k->new ArrayList<>()).add(e);
+            word.putIfAbsent(e.word,e);
+            for(String x:sy) syl.add(x);
         }
         r.close();
-        for(List<Entry> l:byPy.values()) l.sort((a,b)->Double.compare(b.score,a.score));
+        for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score,a.score));
+        // atomic publish: UI queries never see a half-built lexicon
+        byPy=py; byWord=word; syllables=syl;
+        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;}
+        ready=true;
     }
     public int size(){return byWord.size();}
     public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);}
     public void learn(String w){userCount.merge(w,1,Integer::sum);}
-    public Map<String,Integer> userCounts(){return userCount;}
+    public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
 
     private double score(Entry e,String prev){
         double s=e.score;
@@ -175,6 +191,7 @@ public class Engine {
     }
     /** Viterbi best sentence for full pinyin string. Returns list of words. */
     public List<String> decodeBest(String py,String prev){
+        if(!ready||py==null||py.isEmpty())return Collections.emptyList();
         int n=py.length();
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
         int[] back=new int[n+1]; String[] bw=new String[n+1]; String[] ctx=new String[n+1]; ctx[0]=prev==null?"":prev;
@@ -200,6 +217,7 @@ public class Engine {
     }
     /** Candidate list: best sentence first, then first-word alternatives, then partial matches. */
     public List<String> candidates(String py,String prev,int limit){
+        if(!ready||py==null||py.isEmpty())return new ArrayList<>();
         LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
         List<String> best=decodeBest(py,prev);
         if(!best.isEmpty()) cand.put(String.join("",best),100.0);
@@ -271,7 +289,7 @@ public class Engine {
         return sb.toString();
     }
     private Map<String,List<Entry>> byCode;
-    private void ensureByCode(){
+    private synchronized void ensureByCode(){
         if(byCode!=null)return;
         byCode=new HashMap<>();
         for(List<Entry> es:byPy.values()) for(Entry e:es)
@@ -282,6 +300,7 @@ public class Engine {
      *  continuous code (whole sentence typed without picking words) still
      *  yields candidates instead of an empty bar. Returns best entries. */
     public List<Entry> decodeBest9(String code,String prev){
+        if(!ready||code==null||code.isEmpty())return Collections.emptyList();
         ensureByCode();
         int n=code.length();
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
@@ -306,6 +325,7 @@ public class Engine {
         return out;
     }
     public List<String> candidates9(String code,String prev,int limit){
+        if(!ready||code==null||code.isEmpty())return new ArrayList<>();
         ensureByCode();
         LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
         // best whole-sentence decode first (long continuous 9-key input)
@@ -384,6 +404,7 @@ public class Engine {
      *  Long codes are sentence-decoded so the display shows pinyin, never the
      *  raw digit string; an undecodable tail is shown after the decoded part. */
     public String bestPy9(String code,String prev){
+        if(!ready||code==null||code.isEmpty())return "";
         ensureByCode();
         List<Entry> best=decodeBest9(code,prev);
         if(!best.isEmpty()){
@@ -404,6 +425,7 @@ public class Engine {
     }
     /** Association after committing a word: words starting with last char. */
     public List<String> associate(String prev,int limit){
+        if(!ready)return Collections.emptyList();
         if(prev==null||prev.isEmpty()) return Collections.emptyList();
         char last=prev.charAt(prev.length()-1);
         List<Object[]> scored=new ArrayList<>();

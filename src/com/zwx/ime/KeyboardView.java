@@ -124,7 +124,7 @@ public class KeyboardView extends View{
     public float topHeightDp(){return 86f;} // 48 candidate + 38 toolbar
     public void setCompText(String t){compText=t==null?"":t;invalidate();}
     public void setCandidates(String comp,List<String> cands,boolean hand){
-        compText=comp==null?"":comp; topCands=new ArrayList<>(cands); handTop=hand;
+        compText=comp==null?"":comp; topCands=cands==null?new ArrayList<>():new ArrayList<>(cands); handTop=hand;
         candScrollX=0; invalidate();
     }
     private String[][] tools(){
@@ -132,6 +132,16 @@ public class KeyboardView extends View{
             {"剪贴板","CLIP"},{"短语","PHRASE"},{"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"密码库","VAULT"}};
     }
     public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}
+    /** Clear transient touch/popup state (used on 9/26 layout switch so a
+     *  stale pressed index/popup from the old layout can never be drawn
+     *  or committed against the new key list). */
+    public void resetTouchState(){
+        pressed=-1;swiping=false;cursorSliding=false;batchDeleted=false;longFired=false;
+        popupItems=null;popupSel=-1;popupAnchor=null;
+        topTouch=0;topDragged=false;candScrollX=0;toolScrollX=0;
+        swipePath.setLength(0);trail.clear();
+        stopRepeat();stopLong();
+    }
     private int bg(){return dark?0xFF17181C:0xFFECEEF3;}
     private int keyBg(boolean func){return dark?(func?0xFF26282F:0xFF34373F):(func?0xFFD9DDE6:0xFFFFFFFF);}
     private int fg(){return dark?0xFFF2F3F5:0xFF22242A;}
@@ -250,6 +260,9 @@ public class KeyboardView extends View{
         rects.add(new RectF(x,y,x+w,y+h));codes.add(code);labels.add(label);subs.add(sub);
     }
     protected void onDraw(Canvas cv){
+        try{drawAll(cv);}catch(Throwable t){android.util.Log.e("OfflineIME","onDraw nine="+nine+" mode="+mode,t);}
+    }
+    private void drawAll(Canvas cv){
         build();
         cv.drawColor(bg());
         drawTop(cv);
@@ -259,7 +272,7 @@ public class KeyboardView extends View{
             for(int i=0;i<trail.size();i++){PointF pt=trail.get(i);if(i==0)path.moveTo(pt.x,pt.y);else path.lineTo(pt.x,pt.y);}
             cv.drawPath(path,p);p.setStyle(Paint.Style.FILL);
         }
-        for(int i=0;i<rects.size();i++){
+        for(int i=0;i<rects.size()&&i<codes.size()&&i<labels.size()&&i<subs.size();i++){
             RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
             boolean func=!(code.length()==1||code.startsWith("9:"));
             boolean send=code.equals("ENTER")&&mode==4;
@@ -295,6 +308,7 @@ public class KeyboardView extends View{
      *  Top-row popups extend above this view into the candidate-bar area
      *  (parent must not clip children). */
     private RectF popupRect(){
+        if(popupItems==null||popupItems.length==0||popupAnchor==null)return new RectF(0,0,0,0);
         float cell=Math.min(dp(46),(getWidth()-dp(8))/popupItems.length), h=dp(50);
         float w=cell*popupItems.length;
         float right=popupAnchor.centerX()+cell/2f;
@@ -417,6 +431,7 @@ public class KeyboardView extends View{
         return true;
     }
     private void drawPopup(Canvas cv){
+        if(popupItems==null||popupItems.length==0||popupAnchor==null)return;
         RectF r=popupRect();
         float cell=r.width()/popupItems.length;
         // shadow + bubble
@@ -454,6 +469,9 @@ public class KeyboardView extends View{
         return -1;
     }
     public boolean onTouchEvent(MotionEvent e){
+        try{return touchInner(e);}catch(Throwable t){android.util.Log.e("OfflineIME","onTouch nine="+nine+" mode="+mode,t);resetTouchState();invalidate();return true;}
+    }
+    private boolean touchInner(MotionEvent e){
         float x=e.getX(),y=e.getY();
         if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
             return onTopTouch(e);

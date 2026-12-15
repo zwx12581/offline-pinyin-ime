@@ -113,7 +113,7 @@ public class ImeService extends InputMethodService{
         kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.listener=new KeyboardView.Listener(){
-            public void onKey(String code){ImeService.this.onKey(code);}
+            public void onKey(String code){try{ImeService.this.onKey(code);}catch(Throwable t){logError("onKey "+code,t);}}
             public void onSwipe(String letters){
                 List<String> c=engine.swipeCandidates(letters,lastCommitted,20);
                 setComp("滑行："+letters);
@@ -145,8 +145,8 @@ public class ImeService extends InputMethodService{
                 String c=currentCands.get(i);
                 if(handMode){commit(c);hw.clear();}else pick(c);
             }
-            public void onTool(String act){onTool(act);}
-            public void onExpand(){onTool("EXPAND");}
+            public void onTool(String act){try{onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
+            public void onExpand(){try{onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
         };
         root.addView(kb);
         hw=new HandwritingView(this);hw.dark=dark;hw.setVisibility(View.GONE);
@@ -173,6 +173,13 @@ public class ImeService extends InputMethodService{
         return root;
     }
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
+    /** Record (never crash on) unexpected errors: logcat + lastCrash pref
+     *  so a field failure can be diagnosed from settings/logcat. */
+    private void logError(String where,Throwable t){
+        try{android.util.Log.e("OfflineIME",where,t);}catch(Exception ignored){}
+        try{Prefs.sp(this).edit().putString("lastCrash",
+            System.currentTimeMillis()+" "+where+": "+t).apply();}catch(Exception ignored){}
+    }
     private void setHandMode(boolean on){
         handMode=on;hidePanel();
         kb.setVisibility(on?View.GONE:View.VISIBLE);
@@ -215,6 +222,9 @@ public class ImeService extends InputMethodService{
         return engine.segmentDisplay(composing.toString());
     }
     private void refreshCandidates(){
+        try{refreshCandidatesInner();}catch(Throwable t){logError("refreshCandidates",t);}
+    }
+    private void refreshCandidatesInner(){
         if(passwordField){setComp("密码");showCandidates(Collections.emptyList(),false);return;}
         String disp=composingDisplay();
         setComp(disp);
@@ -402,13 +412,25 @@ public class ImeService extends InputMethodService{
             case "SYM": kb.mode=1;kb.invalidate();return;
             case "123": kb.mode=2;kb.requestLayout();kb.invalidate();return;
             case "ABC": kb.mode=0;kb.requestLayout();kb.invalidate();return;
-            case "LAYOUT":
-                nine=!nine;kb.nine=nine;composing.setLength(0);
-                Prefs.sp(this).edit().putBoolean("nine",nine).apply();
-                kb.invalidate();refreshCandidates();return;
+            case "LAYOUT": {
+                // 26<->9 switch must never crash: clear transient state,
+                // leave symbol/number/calc/game/panel modes, rebuild layout
+                try{
+                    nine=!nine;
+                    composing.setLength(0);pendingKey="";pendingIdx=-1;
+                    gameMode=false;
+                    if(kb!=null){kb.nine=nine;kb.mode=0;kb.resetTouchState();}
+                    hidePanel();
+                    Prefs.sp(this).edit().putBoolean("nine",nine).apply();
+                    if(kb!=null){kb.requestLayout();kb.invalidate();}
+                    refreshCandidates();
+                }catch(Throwable t){logError("LAYOUT switch nine="+nine,t);
+                    if(kb!=null){kb.nine=nine;kb.invalidate();}}
+                return;
+            }
             case "HAND": setHandMode(true);return;
             case "LANG":
-                english=!english;kb.english=english;composing.setLength(0);
+                english=!english;if(kb!=null)kb.english=english;composing.setLength(0);pendingKey="";pendingIdx=-1;
                 kb.invalidate();refreshCandidates();return;
             case "VOICE": toggleVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;setComp("");kb.requestLayout();kb.invalidate();return;

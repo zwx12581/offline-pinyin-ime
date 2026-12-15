@@ -25,7 +25,9 @@ public class Fonts{
             for(int i=0;i<g.getChildCount();i++)apply(g.getChildAt(i));
         }
     }
-    public static Typeface bold(Context c){
-        return Typeface.create(get(c),Typeface.BOLD);
+    private static Typeface cachedBold;
+    public static synchronized Typeface bold(Context c){
+        if(cachedBold==null)cachedBold=Typeface.create(get(c),Typeface.BOLD);
+        return cachedBold;
     }
 }
