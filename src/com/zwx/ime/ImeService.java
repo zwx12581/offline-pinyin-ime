@@ -739,8 +739,11 @@ public class ImeService extends InputMethodService{
             case "HAND": setHandMode(true);return;
             case "LANG":
                 if(composing.length()>0)commitAllComposing();
-                english=!english;if(kb!=null)kb.english=english;pendingKey="";pendingIdx=-1;clearSel();
-                kb.invalidate();refreshCandidates();return;
+                english=!english;pendingKey="";pendingIdx=-1;clearSel();
+                // 9-key Chinese -> English shows 26-key English;
+                // back to Chinese restores 9-key (kb.effectiveNine)
+                if(kb!=null){kb.english=english;kb.mode=0;kb.resetTouchState();kb.requestLayout();kb.invalidate();}
+                refreshCandidates();return;
             case "VOICE": toggleVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;setComp("");kb.requestLayout();kb.invalidate();return;
         }
@@ -864,7 +867,7 @@ public class ImeService extends InputMethodService{
         }
         nine=Prefs.sp(this).getBoolean("nine",nine);
         if(kb!=null){
-            kb.nine=nine;kb.invalidate();
+            kb.nine=nine;kb.english=english;kb.invalidate();
             // pick up keyboard-height changes made in settings
             float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
             if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}

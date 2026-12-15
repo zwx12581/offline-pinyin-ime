@@ -8,7 +8,7 @@ import java.util.*;
 /** Baidu-classic-style keyboard drawn from scratch (own artwork, classic layout metrics).
  *  9-key: left punctuation column (, . ? !), centre 3x3 letters with a tiny muted
  *  digit in the top-right corner (long-press = digit), right column delete/clear/enter
- *  (enter spans last row + bottom row). Bottom: 符号 | 123 | 空格(拼音) | 中/英 | 换行.
+ *  (enter spans last row + bottom row). Bottom: 符号 | 123 | 空格 | 中/英 | 换行.
  *  26-key: qwerty rows (tiny muted digit corner on top row, long-press = digit),
  *  shift/delete on row 3, same Baidu bottom row. Digits live on the separate 123 pad.
  *  Gestures: swipe typing (26-key), space cursor slide, long-press space = voice,
@@ -33,6 +33,12 @@ public class KeyboardView extends View{
     }
     public Listener listener;
     public boolean dark=false, nine=false, english=false, shift=false;
+    /** Effective layout: 9-key is a Chinese-pinyin layout. Switching
+     *  to English always shows the 26-key English keyboard (even when
+     *  the Chinese layout preference is 9-key); switching back to
+     *  Chinese restores the 9-key layout. The `nine` preference
+     *  itself is untouched by language switching. */
+    public boolean effectiveNine(){return nine&&!english;}
     public float heightScale=1f;
     public float fontScale=1f; // user font-size setting
     private float fs(float v){return dp(v)*fontScale;} // user keyboard-height setting (0.7-1.4)
@@ -107,7 +113,7 @@ public class KeyboardView extends View{
             int d=code.charAt(2)-'1';
             return (d>=0&&d<NINE_POPUP.length)?NINE_POPUP[d]:null;
         }
-        if(code.equals("SYM")&&nine)return NINE_POPUP[0];
+        if(code.equals("SYM")&&effectiveNine())return NINE_POPUP[0];
         if(code.length()==1&&Character.isLetter(code.charAt(0)))return letterPopup(code.charAt(0));
         return null;
     }
@@ -180,7 +186,7 @@ public class KeyboardView extends View{
         candScrollX=0; invalidate();
     }
     private String[][] tools(){
-        return new String[][]{{"手写","HAND"},{"语音","VOICE"},{nine?"26键":"9键","LAYOUT"},{"高度","HEIGHT"},
+        return new String[][]{{"手写","HAND"},{"语音","VOICE"},{english?(nine?"中文9键":"中文26键"):(nine?"26键":"9键"),"LAYOUT"},{"高度","HEIGHT"},
             {"剪贴板","CLIP"},{"短语","PHRASE"},{"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"密码库","VAULT"}};
     }
     public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}
@@ -233,7 +239,7 @@ public class KeyboardView extends View{
             }
             return;
         }
-        if(nine&&mode!=4){
+        if(effectiveNine()&&mode!=4){
             // Baidu 9-key: left punctuation column / centre 3x3 / right func column
             float sideW=(W-pad*2-gap*4)*0.165f;
             float midW=(W-pad*2-gap*4-sideW*2)/3f;
@@ -306,7 +312,7 @@ public class KeyboardView extends View{
         }
         bottomRow(W,kh,pad,gap,0);
     }
-    /** Baidu bottom row: 符号 | 123 | 空格(拼音/English) | 中/英 | 换行.
+    /** Baidu bottom row: 符号 | 123 | 空格(English) | 中/英 | 换行.
      *  In 9-key the enter key already occupies the right column (sideW>0). */
     private void bottomRow(float W,float kh,float pad,float gap,float sideW){
         float y=dp(topHeightDp())+dp(6)+3*kh, h=kh-gap;
@@ -318,7 +324,7 @@ public class KeyboardView extends View{
         }
         float avail=W-pad*2-(sideW>0?sideW+gap:0);
         float u=(avail-gap*4)/10f, x=pad;
-        String spaceLabel=english?"English":"拼音";
+        String spaceLabel=english?"English":"空格"; // it IS the space key: label it 空格, never 拼音
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
             new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
@@ -662,7 +668,7 @@ public class KeyboardView extends View{
         if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
             return onTopTouch(e);
         if(leftTouch)return onLeftTouch(e);
-        if(e.getAction()==MotionEvent.ACTION_DOWN&&nine&&mode==0
+        if(e.getAction()==MotionEvent.ACTION_DOWN&&effectiveNine()&&mode==0
            &&leftColRect!=null&&leftColRect.contains(x,y))
             return onLeftTouch(e);
         int idx=idxAt(x,y);
@@ -735,7 +741,7 @@ public class KeyboardView extends View{
                     if(listener!=null)listener.onBatchDelete();
                     return true;
                 }
-                if(mode==0&&!nine&&idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0))){
+                if(mode==0&&!effectiveNine()&&idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0))){
                     char ch=codes.get(idx).charAt(0);
                     if(swipePath.length()==0||swipePath.charAt(swipePath.length()-1)!=ch){
                         swipePath.append(ch);
