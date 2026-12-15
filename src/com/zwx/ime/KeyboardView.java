@@ -39,6 +39,7 @@ public class KeyboardView extends View{
      *  Chinese restores the 9-key layout. The `nine` preference
      *  itself is untouched by language switching. */
     public boolean effectiveNine(){return nine&&!english;}
+    public boolean assocOn=true; // 智能联想 toggle, state shown on the key
     public float heightScale=1f;
     public float fontScale=1f; // user font-size setting
     private float fs(float v){return dp(v)*fontScale;} // user keyboard-height setting (0.7-1.4)
@@ -325,13 +326,18 @@ public class KeyboardView extends View{
         float avail=W-pad*2-(sideW>0?sideW+gap:0);
         float u=(avail-gap*4)/10f, x=pad;
         String spaceLabel=english?"English":"空格"; // it IS the space key: label it 空格, never 拼音
+        // 9-key bottom row (Baidu): 符号 | 123 | 联想 | 空格 | 中/英
+        // (tall enter occupies the right column; this fills the row
+        // exactly, no empty cell). 联想 = smart-association toggle.
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
+            effectiveNine()?
+            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"ASSOC","联想","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"}}:
             new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
         for(String[] k:keys){
             if(sideW>0&&k[0].equals("ENTER"))continue; // tall enter already placed
             float w=u*Float.parseFloat(k[2]);
-            add(x,y,w,h,k[0],k[1],"");
+            add(x,y,w,h,k[0],k[1],k[0].equals("ASSOC")?(assocOn?"开":"关"):"");
             x+=w+gap;
         }
     }
@@ -355,7 +361,8 @@ public class KeyboardView extends View{
             RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
             boolean func=!(code.length()==1||code.startsWith("9:")||code.startsWith("LEFTSYM:"));
             boolean send=code.equals("ENTER")&&mode==4;
-            boolean leftCur=code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent);
+            boolean leftCur=(code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent))
+                ||(code.equals("ASSOC")&&assocOn);
             boolean leftPressed=leftPressedIdx>=0
                 &&(code.startsWith("SYLOPT:"+leftPressedIdx+":")
                    ||code.startsWith("LEFTSYM:"+leftPressedIdx+":"));

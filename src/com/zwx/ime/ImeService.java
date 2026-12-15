@@ -49,6 +49,7 @@ public class ImeService extends InputMethodService{
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
+    private boolean assocOn=true; // 智能联想: association candidates after committing
     private String lastCommitted="";
     private Voice voice;
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -193,6 +194,7 @@ public class ImeService extends InputMethodService{
         panelBox.setVisibility(View.GONE);
         root.addView(panelBox);
         kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;
+        assocOn=Prefs.sp(this).getBoolean("assoc",true);kb.assocOn=assocOn;
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
         kb.listener=new KeyboardView.Listener(){
@@ -442,7 +444,7 @@ public class ImeService extends InputMethodService{
         // results when typing fast.
         final int gen=++candGen;
         final String comp=composing.toString(), last=lastCommitted;
-        final boolean isNine=nine,isEnglish=english;
+        final boolean isNine=nine,isEnglish=english,isAssoc=assocOn;
         final Map<Integer,String> forced=forcedSnapshot();
         // show pinyin immediately for 26-key (cheap segmentation);
         // 9-key display arrives with the (coalesced, latest-only) result
@@ -457,7 +459,7 @@ public class ImeService extends InputMethodService{
                 String disp; List<Engine.Cand> cands=new ArrayList<>();
                 if(comp.isEmpty()){
                     disp="";
-                    for(String w:engine.associate(last,10))cands.add(new Engine.Cand(w,0));
+                    if(isAssoc)for(String w:engine.associate(last,10))cands.add(new Engine.Cand(w,0));
                     if(cands.isEmpty())for(String w:Arrays.asList("，","。","？","！","、","；","：","…"))cands.add(new Engine.Cand(w,0));
                 }else if(isEnglish){
                     disp=comp;
@@ -681,6 +683,14 @@ public class ImeService extends InputMethodService{
     private void onTool(String act){
         switch(act){
             case "HAND": setHandMode(true);return;
+            case "ASSOC":
+                // 智能联想 toggle: state visible on the key （开/关 +
+                // highlight); turning on immediately triggers
+                // association candidates for the committed text
+                assocOn=!assocOn;
+                Prefs.sp(this).edit().putBoolean("assoc",assocOn).apply();
+                if(kb!=null){kb.assocOn=assocOn;kb.invalidate();}
+                refreshCandidates();return;
             case "VOICE": toggleVoice();return;
             case "LAYOUT": onKey("LAYOUT");return;
             case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": case "HEIGHT": showPanel(act);return;
@@ -743,6 +753,14 @@ public class ImeService extends InputMethodService{
                 // 9-key Chinese -> English shows 26-key English;
                 // back to Chinese restores 9-key (kb.effectiveNine)
                 if(kb!=null){kb.english=english;kb.mode=0;kb.resetTouchState();kb.requestLayout();kb.invalidate();}
+                refreshCandidates();return;
+            case "ASSOC":
+                // 智能联想 toggle: state visible on the key （开/关 +
+                // highlight); turning on immediately triggers
+                // association candidates for the committed text
+                assocOn=!assocOn;
+                Prefs.sp(this).edit().putBoolean("assoc",assocOn).apply();
+                if(kb!=null){kb.assocOn=assocOn;kb.invalidate();}
                 refreshCandidates();return;
             case "VOICE": toggleVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;setComp("");kb.requestLayout();kb.invalidate();return;
@@ -867,7 +885,8 @@ public class ImeService extends InputMethodService{
         }
         nine=Prefs.sp(this).getBoolean("nine",nine);
         if(kb!=null){
-            kb.nine=nine;kb.english=english;kb.invalidate();
+            kb.nine=nine;kb.english=english;
+            assocOn=Prefs.sp(this).getBoolean("assoc",assocOn);kb.assocOn=assocOn;kb.invalidate();
             // pick up keyboard-height changes made in settings
             float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
             if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}
