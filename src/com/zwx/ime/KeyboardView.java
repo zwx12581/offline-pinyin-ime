@@ -131,12 +131,28 @@ public class KeyboardView extends View{
     // up/down; a light tap selects, sliding never selects). v2.3.1
     // squeezed 2-8 options into the column height, so cell size and
     // count jumped around while typing.
-    private float leftScroll=0;          // px scrolled inside the column
+    private float leftScroll=0;          // px scrolled inside the column (syllable mode)
+    // Punctuation mode (idle, no syllable options): same fixed-4-cell
+    // column, first four are the common ，。？！, slide up/down to
+    // scroll in more symbols; light tap commits, sliding never does.
+    // Scroll position is kept separately so typing (syllable mode)
+    // never disturbs where the symbol list was left, and vice versa.
+    private static final String[] LEFT_SYMBOLS={
+        "，","。","？","！","、","；","：","“","”","‘","’","（","）",
+        "《","》","…","—","·","@","#","¥","%","&","*","+","-","=",
+        "/","\\","|","~","^","_","<",">","[","]","{","}","$","€","£","°","℃"};
+    private float punctScroll=0;
     private RectF leftColRect=null;      // column bounds from last build()
     private float leftItemH=0,leftStride=0;
-    private boolean leftTouch=false,leftDragged=false;
+    private boolean leftTouch=false,leftDragged=false,leftTouchPunct=false;
+    private List<String> leftTouchItems=null; // snapshot at DOWN; mid-touch refresh can't retarget
     private float leftDownY=0,leftDownScroll=0;
     private int leftDownIdx=-1,leftPressedIdx=-1;
+    private boolean leftPunct(){return leftOptions.isEmpty();}
+    private int leftCount(){return leftPunct()?LEFT_SYMBOLS.length:leftOptions.size();}
+    private String leftItem(int i){return leftPunct()?LEFT_SYMBOLS[i]:leftOptions.get(i);}
+    private float curLeftScroll(){return leftPunct()?punctScroll:leftScroll;}
+    private void setCurLeftScroll(float v){if(leftPunct())punctScroll=v;else leftScroll=v;}
     public void setLeftOptions(List<String> opts){
         List<String> next=opts==null?new ArrayList<>():new ArrayList<>(opts);
         if(!next.equals(leftOptions)){leftOptions=next;leftScroll=0;leftPressedIdx=-1;}
@@ -167,7 +183,7 @@ public class KeyboardView extends View{
         pressed=-1;downIdx=-1;swiping=false;cursorSliding=false;batchDeleted=false;longFired=false;
         popupItems=null;popupSel=-1;popupAnchor=null;
         topTouch=0;topDragged=false;candScrollX=0;toolScrollX=0;
-        leftTouch=false;leftDragged=false;leftPressedIdx=-1;leftDownIdx=-1;
+        leftTouch=false;leftDragged=false;leftPressedIdx=-1;leftDownIdx=-1;leftTouchItems=null;
         swipePath.setLength(0);trail.clear();
         stopRepeat();stopLong();
     }
@@ -218,28 +234,28 @@ public class KeyboardView extends View{
             // pinyin options (da/ta/fa...), or a tapped syllable's
             // options, so a wrong syllable is fixed by tapping
             float pgap=gap*0.7f;
-            if(!leftOptions.isEmpty()){
+            {
+                // One column, two modes, identical geometry: syllable
+                // options while composing, scrollable symbols when idle
+                // (first four = ，。？！). Always exactly 4 cells tall.
                 float colTop=dp(topHeightDp())+dp(6), colH=kh*3-gap;
-                float ph=(colH-pgap*3)/4f; // always exactly 4 cells tall
+                float ph=(colH-pgap*3)/4f;
                 leftColRect=new RectF(pad,colTop,pad+sideW,colTop+colH);
                 leftItemH=ph; leftStride=ph+pgap;
-                float maxScroll=Math.max(0,leftOptions.size()*leftStride-pgap-colH);
-                leftScroll=Math.max(0,Math.min(maxScroll,leftScroll));
-                for(int i=0;i<leftOptions.size();i++){
-                    float y=colTop+i*leftStride-leftScroll;
+                int count=leftCount();
+                float maxScroll=Math.max(0,count*leftStride-pgap-colH);
+                float scroll=Math.max(0,Math.min(maxScroll,curLeftScroll()));
+                setCurLeftScroll(scroll);
+                for(int i=0;i<count;i++){
+                    float y=colTop+i*leftStride-scroll;
                     if(y+ph<colTop||y>colTop+colH)continue; // outside the 4-cell window
-                    add(pad,y,sideW,ph,"SYLOPT:"+i+":"+leftOptions.get(i),leftOptions.get(i),"");
+                    String item=leftItem(i);
+                    add(pad,y,sideW,ph,(leftPunct()?"LEFTSYM:":"SYLOPT:")+i+":"+item,item,"");
                 }
                 // fewer than 4 options: blank filler cells keep the
                 // column geometry fixed instead of stretching cells
-                for(int i=leftOptions.size();i<4;i++)
+                for(int i=count;i<4;i++)
                     add(pad,colTop+i*leftStride,sideW,ph,"SYLOPT_EMPTY","","");
-            }else{
-                leftColRect=null;
-                String[] punct={"，","。","？","！"};
-                float ph=((kh*3-gap)-pgap*3)/4f;
-                for(int i=0;i<4;i++)
-                    add(pad,dp(topHeightDp())+dp(6)+i*(ph+pgap),sideW,ph,punct[i],punct[i],"");
             }
             String[][] letters={{"@#","ABC","DEF"},{"GHI","JKL","MNO"},{"PQRS","TUV","WXYZ"}};
             for(int r=0;r<3;r++)for(int c=0;c<3;c++){
@@ -323,12 +339,13 @@ public class KeyboardView extends View{
         }
         for(int i=0;i<rects.size()&&i<codes.size()&&i<labels.size()&&i<subs.size();i++){
             RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
-            boolean func=!(code.length()==1||code.startsWith("9:"));
+            boolean func=!(code.length()==1||code.startsWith("9:")||code.startsWith("LEFTSYM:"));
             boolean send=code.equals("ENTER")&&mode==4;
             boolean leftCur=code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent);
-            boolean leftPressed=code.startsWith("SYLOPT:")&&leftPressedIdx>=0
-                &&code.startsWith("SYLOPT:"+leftPressedIdx+":");
-            boolean clipLeft=(code.startsWith("SYLOPT"))&&leftColRect!=null;
+            boolean leftPressed=leftPressedIdx>=0
+                &&(code.startsWith("SYLOPT:"+leftPressedIdx+":")
+                   ||code.startsWith("LEFTSYM:"+leftPressedIdx+":"));
+            boolean clipLeft=(code.startsWith("SYLOPT")||code.startsWith("LEFTSYM:"))&&leftColRect!=null;
             if(clipLeft){cv.save();cv.clipRect(leftColRect);}
             p.setColor(send?accent():((i==pressed||leftPressed)?(dark?0xFF4A4E5A:0xFFC9D6F5)
                 :leftCur?(dark?0xFF2E3A55:0xFFDCE8FF):keyBg(func)));
@@ -512,40 +529,46 @@ public class KeyboardView extends View{
     }
     /** Thin scroll thumb on the column's right edge when options overflow 4 cells. */
     private void drawLeftScrollbar(Canvas cv){
-        if(leftColRect==null||leftOptions.size()<=4||leftStride<=0)return;
+        if(leftColRect==null||leftCount()<=4||leftStride<=0)return;
         float colH=leftColRect.height();
-        float content=leftOptions.size()*leftStride;
+        float content=leftCount()*leftStride;
         float thumbH=Math.max(dp(18),colH*colH/content);
         float maxScroll=Math.max(1,content-colH);
-        float thumbY=leftColRect.top+(colH-thumbH)*Math.min(1,leftScroll/maxScroll);
+        float thumbY=leftColRect.top+(colH-thumbH)*Math.min(1,curLeftScroll()/maxScroll);
         p.setColor(dark?0xFF5A5F6B:0xFFB9C0CF);
         cv.drawRoundRect(new RectF(leftColRect.right-dp(4),thumbY,leftColRect.right-dp(1),thumbY+thumbH),dp(2),dp(2),p);
     }
-    private int leftIdxAt(float y){
+    private int leftIdxAt(float y,int count,float scroll){
         if(leftColRect==null||leftStride<=0)return -1;
-        int idx=(int)Math.floor((y-leftColRect.top+leftScroll)/leftStride);
-        return (idx>=0&&idx<leftOptions.size())?idx:-1;
+        int idx=(int)Math.floor((y-leftColRect.top+scroll)/leftStride);
+        return (idx>=0&&idx<count)?idx:-1;
     }
-    /** Left column touch: light tap = select that syllable; press and
-     *  slide up/down = scroll the option list (release after sliding
-     *  selects nothing). Handled separately from the key grid so a
-     *  candidate refresh rebuilding rects/codes mid-touch can never
-     *  retarget or drop the tap (v2.3.1: taps did nothing). */
+    /** Left column touch (both modes): light tap = select that syllable
+     *  / commit that symbol; press and slide up/down = scroll the list
+     *  (release after sliding selects nothing). Handled separately from
+     *  the key grid so a candidate refresh rebuilding rects/codes
+     *  mid-touch can never retarget or drop the tap (v2.3.1: taps did
+     *  nothing); the item list is snapshotted at DOWN for the same reason. */
     private boolean onLeftTouch(MotionEvent e){
         float y=e.getY();
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
                 leftTouch=true;leftDragged=false;
-                leftDownY=y;leftDownScroll=leftScroll;
-                leftDownIdx=leftIdxAt(y);leftPressedIdx=leftDownIdx;
+                leftTouchPunct=leftPunct();
+                leftTouchItems=new ArrayList<>();
+                for(int i=0;i<leftCount();i++)leftTouchItems.add(leftItem(i));
+                leftDownY=y;leftDownScroll=curLeftScroll();
+                leftDownIdx=leftIdxAt(y,leftTouchItems.size(),leftDownScroll);
+                leftPressedIdx=leftDownIdx;
                 if(listener!=null)listener.onKeyDownFeedback();
                 invalidate();return true;
             case MotionEvent.ACTION_MOVE:{
                 float dy=leftDownY-y;
                 if(Math.abs(dy)>dp(12))leftDragged=true;
-                if(leftDragged&&leftColRect!=null){
-                    float maxScroll=Math.max(0,leftOptions.size()*leftStride-leftColRect.height());
-                    leftScroll=Math.max(0,Math.min(maxScroll,leftDownScroll+dy));
+                if(leftDragged&&leftColRect!=null&&leftTouchItems!=null){
+                    float maxScroll=Math.max(0,leftTouchItems.size()*leftStride-leftColRect.height());
+                    float v=Math.max(0,Math.min(maxScroll,leftDownScroll+dy));
+                    if(leftTouchPunct)punctScroll=v;else leftScroll=v;
                     leftPressedIdx=-1;
                     invalidate();
                 }
@@ -554,14 +577,18 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_UP:{
                 boolean tap=!leftDragged;
                 int idx=leftDownIdx;
-                leftTouch=false;leftPressedIdx=-1;leftDownIdx=-1;
+                boolean punct=leftTouchPunct;
+                List<String> items=leftTouchItems;
+                leftTouch=false;leftPressedIdx=-1;leftDownIdx=-1;leftTouchItems=null;
                 invalidate();
-                if(tap&&idx>=0&&idx<leftOptions.size()&&listener!=null)
-                    listener.onSyllableOption(leftOptions.get(idx));
+                if(tap&&items!=null&&idx>=0&&idx<items.size()&&listener!=null){
+                    if(punct)listener.onKey(items.get(idx)); // symbol: commit like any punct key
+                    else listener.onSyllableOption(items.get(idx));
+                }
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
-                leftTouch=false;leftPressedIdx=-1;leftDownIdx=-1;invalidate();return true;
+                leftTouch=false;leftPressedIdx=-1;leftDownIdx=-1;leftTouchItems=null;invalidate();return true;
         }
         return true;
     }
@@ -627,7 +654,7 @@ public class KeyboardView extends View{
         if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
             return onTopTouch(e);
         if(leftTouch)return onLeftTouch(e);
-        if(e.getAction()==MotionEvent.ACTION_DOWN&&nine&&mode==0&&!leftOptions.isEmpty()
+        if(e.getAction()==MotionEvent.ACTION_DOWN&&nine&&mode==0
            &&leftColRect!=null&&leftColRect.contains(x,y))
             return onLeftTouch(e);
         int idx=idxAt(x,y);

@@ -703,6 +703,7 @@ public class ImeService extends InputMethodService{
             if(composing.length()>0)commitAllComposing();
             commit(code.substring(code.indexOf(':')+1));refreshCandidates();return;
         }
+        if(code.startsWith("LEFTSYM:")){String rest=code.substring(8);int c=rest.indexOf(':');onKey(c>=0?rest.substring(c+1):rest);return;}
         if(code.startsWith("SYLOPT:")){String rest=code.substring(7);int c=rest.indexOf(':');kb.listener.onSyllableOption(c>=0?rest.substring(c+1):rest);return;}
         if(code.equals("SYLOPT_EMPTY"))return;
         if(code.startsWith("9:")){nineKey(code.charAt(2));return;}
