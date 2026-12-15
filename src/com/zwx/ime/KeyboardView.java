@@ -566,9 +566,21 @@ public class KeyboardView extends View{
      *  over the key, symbols extending left; clamped inside the keyboard width.
      *  Top-row popups extend above this view into the candidate-bar area
      *  (parent must not clip children). */
+    /** Popup cell width from the widest item glyph: gap between glyphs =
+     *  glyph width / 3, uniform for every item (v2.7.0; was fixed 46dp
+     *  cells with huge gaps around ~21dp glyphs). Edge padding = gap/2
+     *  each side so the visual spacing stays consistent. */
+    private float popupCell(){
+        p.setTypeface(Fonts.get(getContext()));
+        p.setTextSize(dp(21));
+        float maxW=0;
+        if(popupItems!=null)for(String s:popupItems)maxW=Math.max(maxW,p.measureText(s));
+        if(maxW<=0)maxW=dp(14);
+        return maxW+maxW/3f;
+    }
     private RectF popupRect(){
         if(popupItems==null||popupItems.length==0||popupAnchor==null)return new RectF(0,0,0,0);
-        float cell=Math.min(dp(46),(getWidth()-dp(8))/popupItems.length), h=dp(50);
+        float cell=Math.min(popupCell(),(getWidth()-dp(8))/popupItems.length), h=dp(50);
         float w=cell*popupItems.length;
         float right=popupAnchor.centerX()+cell/2f;
         float left=Math.max(dp(4),Math.min(right-w,getWidth()-dp(4)-w));
@@ -858,7 +870,8 @@ public class KeyboardView extends View{
             float cx=r.right-cell*(i+0.5f);
             if(i==popupSel){
                 p.setColor(accent());
-                cv.drawRoundRect(new RectF(cx-cell/2f+dp(3),r.top+dp(4),cx+cell/2f-dp(3),r.bottom-dp(4)),dp(10),dp(10),p);
+                float hi=cell/8f; // gap/2: cell=glyph+gap, gap=glyph/3
+                cv.drawRoundRect(new RectF(cx-cell/2f+hi,r.top+dp(4),cx+cell/2f-hi,r.bottom-dp(4)),dp(10),dp(10),p);
                 p.setColor(0xFFFFFFFF);
             }else p.setColor(fg());
             p.setTextSize(dp(21));
@@ -958,7 +971,7 @@ public class KeyboardView extends View{
                     int sel;
                     if(y-downY>dp(64))sel=-1;
                     else{
-                        sel=Math.round((downX-x)/dp(38));
+                        sel=Math.round((downX-x)/Math.max(popupCell(),dp(24)));
                         sel=Math.max(0,Math.min(popupItems.length-1,sel));
                     }
                     if(sel!=popupSel){
