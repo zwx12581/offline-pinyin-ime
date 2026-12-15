@@ -82,14 +82,14 @@ public class SettingsActivity extends Activity{
         srg.setOnCheckedChangeListener((g,id)->sp.edit().putInt("fontScale",scales[id-200]).apply());
         root.addView(srg);
         // network switch default OFF
-        root.addView(label("联网（默认关闭；关闭时零网络请求，排序只用本地记忆+语言模型）"));
+        root.addView(label("联网（默认开启；开着本身零请求，只有你点检查更新才只下载词库/模型，绝不上传）"));
         Switch net=new Switch(this); net.setText("允许联网更新模型/词库");
-        net.setChecked(sp.getBoolean("net",false));
+        net.setChecked(Prefs.netEnabled(this));
         TextView status=new TextView(this);
         net.setOnCheckedChangeListener((v,c)->{
             if(c){
                 new AlertDialog.Builder(this).setTitle("开启联网？")
-                    .setMessage("开启后仅用于后台更新语言模型/词库（哈希校验、失败回滚）。候选排序仍以你的本地选词记忆为第一优先，联网热词权重封顶、不会抢占第一位。打字内容不会上传。")
+                    .setMessage("开启后本身不会联网；只有你点「检查模型更新」时，才从 GitHub 只下载词库/模型文件（HTTPS、哈希校验、失败回滚）。绝不上传打字内容、使用习惯、隐私或设备标识，无遥测。下载时服务器必然能看到连接的 IP 和时间，这是任何下载都避免不了的。")
                     .setPositiveButton("开启",(d,w)->{sp.edit().putBoolean("net",true).apply();status.setText("联网已开启");})
                     .setNegativeButton("取消",(d,w)->net.setChecked(false)).show();
             }else{sp.edit().putBoolean("net",false).apply();status.setText("联网已关闭");}
@@ -100,7 +100,7 @@ public class SettingsActivity extends Activity{
         wifi.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("wifiOnly",c).apply());
         root.addView(wifi);
         EditText url=new EditText(this);
-        url.setHint("更新源清单URL（可配置占位，留空不更新）");
+        url.setHint("更新源清单URL（留空用 GitHub 官方源）");
         url.setText(sp.getString("updateUrl",""));
         root.addView(url);
         Button upd=new Button(this); upd.setText("检查模型更新");

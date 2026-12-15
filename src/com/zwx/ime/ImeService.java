@@ -113,6 +113,12 @@ public class ImeService extends InputMethodService{
     }
     private ClipboardManager clipboard;
 
+    /** Updated data file if present (downloaded via Updater), else bundled asset. */
+    private java.io.InputStream openData(String name)throws java.io.IOException{
+        java.io.File f=new java.io.File(getFilesDir(),name);
+        if(f.isFile()&&f.length()>0)return new java.io.FileInputStream(f);
+        return getAssets().open(name);
+    }
     public void onCreate(){
         super.onCreate();
         engine=new Engine();
@@ -121,9 +127,10 @@ public class ImeService extends InputMethodService{
             try{Fonts.get(this);Fonts.bold(this);}catch(Exception ignored){}
             try{HandwritingView.loadTemplates(this);}catch(Exception ignored){}
             try{
-                engine.load(getAssets().open("lexicon.tsv.gz"));
-                engine.loadBigram(getAssets().open("bigram.tsv.gz"));
-                try{engine.loadEnglish(getAssets().open("english.txt"));}catch(Exception ignored){}
+                // Prefer downloaded updates in filesDir, fall back to bundled assets.
+                engine.load(openData("lexicon.tsv.gz"));
+                engine.loadBigram(openData("bigram.tsv.gz"));
+                try{engine.loadEnglish(openData("english.txt"));}catch(Exception ignored){}
                 loadUser();
                 ui.post(this::refreshCandidates);
             }catch(Exception ignored){}

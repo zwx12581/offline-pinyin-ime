@@ -18,12 +18,17 @@ public class HandwritingView extends View{
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private static List<String> tplChars; private static List<List<List<PointF>>> tpl;
     public HandwritingView(Context c){super(c); setBackgroundColor(0);}
+    private static java.io.InputStream openData(Context c)throws java.io.IOException{
+        java.io.File f=new java.io.File(c.getFilesDir(),"handwriting.tsv.gz");
+        if(f.isFile()&&f.length()>0)return new java.io.FileInputStream(f);
+        return c.getAssets().open("handwriting.tsv.gz");
+    }
     public static void loadTemplates(Context c){
         if(tpl!=null) return;
         tplChars=new ArrayList<>(); tpl=new ArrayList<>();
         try{
             BufferedReader r=new BufferedReader(new InputStreamReader(
-                new GZIPInputStream(c.getAssets().open("handwriting.tsv.gz")),"UTF-8"));
+                new GZIPInputStream(openData(c)),"UTF-8"));
             String line;
             while((line=r.readLine())!=null){
                 String[] parts=line.split("\t"); if(parts.length<2)continue;

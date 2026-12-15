@@ -8,5 +8,10 @@ public class Prefs{
         if(mode==1)return false; if(mode==2)return true;
         return (c.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
     }
-    public static boolean netEnabled(Context c){return sp(c).getBoolean("net",false);} // default OFF
+    /** Network switch: default ON (user-approved), but a manual choice always wins.
+     *  ON alone makes zero requests; only tapping "检查模型更新" downloads. */
+    public static boolean netEnabled(Context c){
+        SharedPreferences s=sp(c);
+        return s.contains("net")?s.getBoolean("net",true):true;
+    }
 }
