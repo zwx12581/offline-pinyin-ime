@@ -1193,6 +1193,15 @@ public class ImeService extends InputMethodService{
     private String expandFilter=null; // tapped syllable / stroke digit
     private boolean expandSingle=false;
     private void rebuildExpand(){openPanel="";showPanel("EXPAND");}
+    /** After a pick on the candidate page: if pinyin remains, stay
+     *  on the page rebuilt for the remainder (filter reset to the
+     *  new first syllable); sentence finished -> back to keyboard. */
+    private void afterExpandPick(){
+        if(composing.length()>0&&reselectSeg==null&&!handMode){
+            expandFilter=null;expandSylIdx=0;
+            rebuildExpand();
+        }else hidePanel();
+    }
     private TextView expandChip(String text,boolean active){
         TextView tv=chip(text,Prefs.dark(this));
         if(active){
@@ -1403,12 +1412,21 @@ public class ImeService extends InputMethodService{
             tv.setPadding(dp(12),0,dp(12),0);
             tv.setTextColor(fgCol);
             tv.setOnClickListener(v->{
-                hidePanel();
+                // v2.6.9: picking on the candidate page must NOT bounce
+                // back to the 9-key page after every character. Commit
+                // first, then stay on this page (rebuilt for the
+                // remaining pinyin) so the user keeps picking the rest
+                // of the sentence here; only leave when nothing is
+                // left composing (sentence done) or the pick was a
+                // one-off (english / reselect / handwriting). Manual
+                // return is the ^ button in the header.
                 if(kind==2){
                     composing.setLength(0);forcedSyl.clear();clearSelAndEdit();
                     commit(text+" ");setComp("");refreshCandidates();
+                    hidePanel();
                 }else if(kind==1){
                     pickSyllableSpan(spanStart,spanEnd,text);
+                    afterExpandPick();
                 }else if(kind==3){
                     Seg seg=reselectSeg;
                     String[] ss=compText.split("'");
@@ -1418,9 +1436,10 @@ public class ImeService extends InputMethodService{
                         nt=seg.text.substring(0,expandSylIdx)+text
                           +seg.text.substring(expandSylIdx+1);
                     applyReselect(new Engine.Cand(nt,seg==null?0:seg.code.length()));
-                }else if(reselectSeg!=null)applyReselect(cand);
-                else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(text);hw.clear();}
-                else pick(cand);
+                    hidePanel();
+                }else if(reselectSeg!=null){applyReselect(cand);hidePanel();}
+                else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(text);hw.clear();hidePanel();}
+                else{pick(cand);afterExpandPick();}
             });
             tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),
                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
