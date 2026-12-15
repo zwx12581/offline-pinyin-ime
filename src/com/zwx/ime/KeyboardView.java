@@ -28,6 +28,7 @@ public class KeyboardView extends View{
         default void onCandidate(int index){}
         default void onTool(String act){}
         default void onExpand(){}
+        default void onSyllable(int index){}
     }
     public Listener listener;
     public boolean dark=false, nine=false, english=false, shift=false;
@@ -116,6 +117,9 @@ public class KeyboardView extends View{
     private boolean handTop=false;
     private float candScrollX=0, toolScrollX=0;
     private final List<RectF> candRects=new ArrayList<>();
+    private final List<RectF> sylRects=new ArrayList<>();
+    private int selectedSyl=-1;
+    public void setSelectedSyl(int i){selectedSyl=i;invalidate();}
     private final List<RectF> toolRects=new ArrayList<>();
     private RectF expandRect=null;
     private float candContentW=0, toolContentW=0;
@@ -325,16 +329,35 @@ public class KeyboardView extends View{
         // --- candidate row 0..48dp ---
         float rowH=dp(48);
         candRects.clear();
-        p.setStyle(Paint.Style.FILL);
-        // composing pinyin, left, blue, ellipsised from the left if long
-        float compW=compText.isEmpty()?0:Math.min(W*0.34f,dp(150));
+        p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.get(getContext()));
+        // composing pinyin: floating bubble at upper-left of candidate
+        // row, syllable segments individually tappable for editing
+        sylRects.clear();
+        float compW=0;
         if(!compText.isEmpty()){
-            p.setColor(dark?0xFF9DB8E8:0xFF3B7DFF);
-            p.setTextSize(dp(16));p.setTextAlign(Paint.Align.LEFT);
-            String t=compText;
-            while(t.length()>1&&p.measureText(t)>compW-dp(16))t=t.substring(1);
+            String[] syls=compText.split("'");
+            p.setTextSize(dp(16));p.setTextAlign(Paint.Align.CENTER);
+            float total=dp(16);
+            for(String sy:syls)total+=p.measureText(sy)+dp(10);
+            compW=Math.min(W*0.62f,total);
+            // bubble
+            p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
+            cv.drawRoundRect(new RectF(dp(6),dp(6),compW-dp(2),rowH-dp(6)),dp(10),dp(10),p);
+            float sx=dp(14);
             Paint.FontMetrics fm=p.getFontMetrics();
-            cv.drawText(t,dp(12),rowH/2-(fm.ascent+fm.descent)/2,p);
+            for(int i=0;i<syls.length;i++){
+                float w=p.measureText(syls[i])+dp(10);
+                RectF r=new RectF(sx-dp(5),dp(6),sx+w-dp(5),rowH-dp(6));
+                sylRects.add(r);
+                if(i==selectedSyl){
+                    p.setColor(0xFF3B7DFF);
+                    cv.drawRoundRect(r,dp(8),dp(8),p);
+                    p.setColor(0xFFFFFFFF);
+                }else p.setColor(dark?0xFF9DB8E8:0xFF3B7DFF);
+                cv.drawText(syls[i],r.centerX(),rowH/2-(fm.ascent+fm.descent)/2,p);
+                sx+=w;
+                if(sx>compW)break;
+            }
         }
         // expand button, right
         float expW=dp(44);
@@ -415,7 +438,11 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_UP:
                 if(!topDragged&&listener!=null){
                     if(topTouch==1){
-                        if(expandRect!=null&&expandRect.contains(topDownX,topDownY))listener.onExpand();
+                        boolean sylHit=false;
+                        for(int i=0;i<sylRects.size();i++)
+                            if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(i);sylHit=true;break;}
+                        if(sylHit){}
+                        else if(expandRect!=null&&expandRect.contains(topDownX,topDownY))listener.onExpand();
                         else for(int i=0;i<candRects.size();i++)
                             if(candRects.get(i).contains(topDownX,topDownY)){listener.onCandidate(i);break;}
                     }else{

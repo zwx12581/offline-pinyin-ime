@@ -131,7 +131,7 @@ public class Engine {
         // de/di/de handled in scoring via prev word class below
     }
     public void load(InputStream gz) throws IOException{
-        Map<String,List<Entry>> py=new HashMap<>();
+        Map<String,List<Entry>> py=new TreeMap<>();
         Map<String,Entry> word=new HashMap<>();
         Set<String> syl=new HashSet<>();
         BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));
@@ -234,10 +234,11 @@ public class Engine {
             }
         }
         // prefix (incomplete syllable) matches: words whose py starts with input
-        if(py.length()>=2){
+        if(py.length()>=2&&byPy instanceof TreeMap){
             int added=0;
-            for(Map.Entry<String,List<Entry>> en:byPy.entrySet()){
-                if(en.getKey().startsWith(py)&&en.getKey().length()>py.length()){
+            for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byPy).tailMap(py).entrySet()){
+                if(!en.getKey().startsWith(py))break;
+                if(en.getKey().length()>py.length()){
                     Entry e=en.getValue().get(0);
                     scored.add(new Object[]{e.word,score(e,prev)-2.5});
                     if(++added>400) break;
@@ -291,7 +292,7 @@ public class Engine {
     private Map<String,List<Entry>> byCode;
     private synchronized void ensureByCode(){
         if(byCode!=null)return;
-        byCode=new HashMap<>();
+        byCode=new TreeMap<>();
         for(List<Entry> es:byPy.values()) for(Entry e:es)
             byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
         for(List<Entry> l:byCode.values()) l.sort((a,b)->Double.compare(b.score,a.score));
@@ -299,8 +300,10 @@ public class Engine {
     /** 9-key sentence decoding: Viterbi over digit-code segments, so a long
      *  continuous code (whole sentence typed without picking words) still
      *  yields candidates instead of an empty bar. Returns best entries. */
-    public List<Entry> decodeBest9(String code,String prev){
+    private String cache9Code=null,cache9Prev=null; private List<Entry> cache9Best=null;
+    public synchronized List<Entry> decodeBest9(String code,String prev){
         if(!ready||code==null||code.isEmpty())return Collections.emptyList();
+        if(code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null)return cache9Best;
         ensureByCode();
         int n=code.length();
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
@@ -319,10 +322,21 @@ public class Engine {
                 }
             }
         }
-        if(dp[n]<=-1e17) return Collections.emptyList();
+        if(dp[n]<=-1e17){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();return cache9Best;}
         LinkedList<Entry> out=new LinkedList<>();
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
+        cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;
         return out;
+    }
+    public static class NineResult{public String py="";public List<String> cands=new ArrayList<>();}
+    /** One decode for both composing pinyin display and candidates.
+     *  Previously bestPy9 + candidates9 each ran the full Viterbi decode
+     *  (plus prefix scans), doubling per-keystroke cost on the phone. */
+    public NineResult candidates9Full(String code,String prev,int limit){
+        NineResult r=new NineResult();
+        r.cands=candidates9(code,prev,limit);
+        r.py=bestPy9(code,prev);
+        return r;
     }
     public List<String> candidates9(String code,String prev,int limit){
         if(!ready||code==null||code.isEmpty())return new ArrayList<>();
@@ -343,8 +357,9 @@ public class Engine {
                 for(Entry e:pre)sb.append(e.word);
                 String tail=code.substring(cut);
                 List<Object[]> assoc=new ArrayList<>();
-                for(Map.Entry<String,List<Entry>> en:byCode.entrySet()){
-                    if(en.getKey().startsWith(tail)&&en.getKey().length()>tail.length()){
+                for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byCode).tailMap(tail).entrySet()){
+                    if(!en.getKey().startsWith(tail))break;
+                    if(en.getKey().length()>tail.length()){
                         Entry e=en.getValue().get(0);
                         assoc.add(new Object[]{e.word,score(e,prev+sb)});
                         if(assoc.size()>300)break;
@@ -370,8 +385,9 @@ public class Engine {
         // longer words starting with code (association, short input)
         if(code.length()>=2&&best.isEmpty()){
             int added=0;
-            for(Map.Entry<String,List<Entry>> en:byCode.entrySet()){
-                if(en.getKey().startsWith(code)&&en.getKey().length()>code.length()){
+            for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byCode).tailMap(code).entrySet()){
+                if(!en.getKey().startsWith(code))break;
+                if(en.getKey().length()>code.length()){
                     Entry e=en.getValue().get(0);
                     scored.add(new Object[]{e.word,score(e,prev)-2.0});
                     if(++added>300) break;

@@ -20,6 +20,8 @@ public class ImeService extends InputMethodService{
     private String compText="";
     private void setComp(String t){compText=t==null?"":t;if(kb!=null)kb.setCompText(compText);}
     private StringBuilder composing=new StringBuilder();
+    private int selStart=-1,selEnd=-1; // selected syllable span in composing
+    private void clearSel(){selStart=selEnd=-1;if(kb!=null)kb.setSelectedSyl(-1);}
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
     private String lastCommitted="";
@@ -28,6 +30,27 @@ public class ImeService extends InputMethodService{
     private List<String> currentCands=new ArrayList<>();
     private final java.util.concurrent.ExecutorService candExec=java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile int candGen=0;
+    // Coalescing: only the LATEST candidate request ever computes.
+    // v2.2.5 queued one full Viterbi per keystroke on a single thread and
+    // dropped stale results only AFTER computing them, so fast typing
+    // built a seconds-long backlog and the candidate row stayed blank.
+    private final java.util.concurrent.atomic.AtomicReference<Runnable> pendingCand=new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean candRunning=new java.util.concurrent.atomic.AtomicBoolean(false);
+    private void submitCand(Runnable task){
+        pendingCand.set(task);
+        if(candRunning.compareAndSet(false,true)){
+            candExec.execute(()->{
+                try{
+                    Runnable t;
+                    while((t=pendingCand.getAndSet(null))!=null)t.run();
+                }finally{
+                    candRunning.set(false);
+                    Runnable t=pendingCand.get();
+                    if(t!=null)submitCand(t);
+                }
+            });
+        }
+    }
     private ClipboardManager clipboard;
 
     public void onCreate(){
@@ -150,6 +173,17 @@ public class ImeService extends InputMethodService{
             }
             public void onTool(String act){try{ImeService.this.onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
             public void onExpand(){try{ImeService.this.onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
+            public void onSyllable(int idx){
+                // tap a pinyin syllable in the floating bubble: select its
+                // span; backspace deletes just it, typing replaces just it
+                String[] syls=compText.split("'");
+                if(idx<0||idx>=syls.length)return;
+                int start=0;
+                for(int i=0;i<idx;i++)start+=syls[i].length();
+                selStart=start;selEnd=Math.min(composing.length(),start+syls[idx].length());
+                if(kb!=null)kb.setSelectedSyl(idx);
+                feedback();
+            }
         };
         root.addView(kb);
         hw=new HandwritingView(this);hw.dark=dark;hw.setVisibility(View.GONE);
@@ -194,13 +228,16 @@ public class ImeService extends InputMethodService{
     }
     private InputConnection ic(){return getCurrentInputConnection();}
     private void commit(String text){
-        if(ic()!=null){if(composingShown){ic().finishComposingText();composingShown=false;}ic().commitText(text,1);}
+        if(ic()!=null){ic().commitText(text,1);composingShown=false;}
         if(passwordField)return; // never learn/record in password fields
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
         if(text.length()>=1&&text.charAt(0)>0x4e00){engine.learn(text);saveUser();}
     }
     private void deleteOne(){
+        if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
+            composing.delete(selStart,selEnd);clearSel();pendingKey="";pendingIdx=-1;refreshCandidates();return;
+        }
         if(composing.length()>0){composing.deleteCharAt(composing.length()-1);pendingKey="";pendingIdx=-1;refreshCandidates();}
         else if(ic()!=null)ic().deleteSurroundingText(1,0);
     }
@@ -208,9 +245,24 @@ public class ImeService extends InputMethodService{
         if(composing.length()>0){pickFirst();return;}
         if(ic()!=null)ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
     }
-    private void pickFirst(){if(!currentCands.isEmpty())pick(currentCands.get(0));}
-    private void pick(String cand){
+    private void pickFirst(){
+        if(!currentCands.isEmpty()&&composing.length()>0){pick(currentCands.get(0));return;}
+        if(composing.length()==0)return;
+        // candidates may still be computing in background: compute now
+        // synchronously rather than committing raw digits/pinyin
+        try{
+            List<String> c=english?engine.englishCandidates(composing.toString(),5)
+                :nine?engine.candidates9(composing.toString(),lastCommitted,5)
+                :engine.candidates(composing.toString(),lastCommitted,5);
+            if(!c.isEmpty()){pick(c.get(0));return;}
+        }catch(Throwable t){logError("pickFirstSync",t);}
+        String disp=composingDisplay();
         composing.setLength(0);pendingKey="";pendingIdx=-1;
+        commit(disp.isEmpty()?composing.toString():disp);
+        setComp("");refreshCandidates();
+    }
+    private void pick(String cand){
+        composing.setLength(0);pendingKey="";pendingIdx=-1;clearSel();
         commit(cand);
         setComp("");
         refreshCandidates();
@@ -236,26 +288,35 @@ public class ImeService extends InputMethodService{
         final int gen=++candGen;
         final String comp=composing.toString(), last=lastCommitted;
         final boolean isNine=nine,isEnglish=english;
-        candExec.execute(()->{
+        // show pinyin immediately for 26-key (cheap segmentation);
+        // 9-key display arrives with the (coalesced, latest-only) result
+        if(!comp.isEmpty()&&!isNine)setComp(isEnglish?comp:engine.segmentDisplay(comp));
+        submitCand(()->{
+            if(gen!=candGen)return; // superseded before computing: skip entirely
             try{
-                String disp;
-                if(comp.isEmpty())disp="";
-                else if(isNine&&!isEnglish)disp=engine.bestPy9(comp,last).replaceAll("[0-9]","");
-                else if(isEnglish)disp=comp;
-                else disp=engine.segmentDisplay(comp);
-                List<String> cands;
-                if(comp.isEmpty())cands=engine.associate(last,10);
-                else if(isEnglish)cands=engine.englishCandidates(comp,20);
-                else if(isNine)cands=engine.candidates9(comp,last,30);
-                else cands=engine.candidates(comp,last,30);
+                String disp; List<String> cands;
+                if(comp.isEmpty()){
+                    disp="";
+                    cands=engine.associate(last,10);
+                    if(cands.isEmpty())cands=Arrays.asList("，","。","？","！","、","；","：","…");
+                }else if(isEnglish){
+                    disp=comp; cands=engine.englishCandidates(comp,20);
+                }else if(isNine){
+                    Engine.NineResult r=engine.candidates9Full(comp,last,30);
+                    disp=r.py.replaceAll("[0-9]",""); cands=r.cands;
+                }else{
+                    disp=engine.segmentDisplay(comp);
+                    cands=engine.candidates(comp,last,30);
+                }
+                final String fdisp=disp; final List<String> fcands=cands;
                 ui.post(()->{
                     if(gen!=candGen)return;
-                    setComp(disp);
+                    setComp(fdisp);
                     if(ic()!=null){
-                        if(disp.isEmpty()){if(composingShown){ic().finishComposingText();composingShown=false;}}
-                        else{ic().setComposingText(disp,1);composingShown=true;}
+                        if(fdisp.isEmpty()){if(composingShown){ic().commitText("",1);composingShown=false;}}
+                        else{ic().setComposingText(fdisp,1);composingShown=true;}
                     }
-                    showCandidates(cands,false);
+                    showCandidates(fcands,false);
                 });
             }catch(Throwable t){logError("refreshCandidatesAsync",t);}
         });
@@ -426,9 +487,9 @@ public class ImeService extends InputMethodService{
             case "DEL":
                 if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
                 deleteOne();return;
-            case "CLEAR": composing.setLength(0);refreshCandidates();return;
+            case "CLEAR": composing.setLength(0);clearSel();refreshCandidates();return;
             case "ENTER": enter();return;
-            case "SPACE": if(composing.length()>0){if(currentCands.isEmpty()){String t=composing.toString();composing.setLength(0);commit(t);refreshCandidates();}else pickFirst();}else commit(" ");return;
+            case "SPACE": if(composing.length()>0)pickFirst();else commit(" ");return;
             case "SHIFT": kb.shift=!kb.shift;kb.invalidate();return;
             case "SYM": kb.mode=1;kb.invalidate();return;
             case "123": kb.mode=2;kb.requestLayout();kb.invalidate();return;
@@ -472,7 +533,9 @@ public class ImeService extends InputMethodService{
                     if(kb.shift){kb.shift=false;kb.invalidate();}
                 }else commit(code);
             }else if(Character.isLetter(ch)){
-                composing.append(ch);refreshCandidates();
+                if(selStart>=0&&selEnd<=composing.length()){composing.replace(selStart,selEnd,""+ch);clearSel();}
+                else composing.append(ch);
+                refreshCandidates();
             }else{
                 if(composing.length()>0)pickFirst();
                 commit(code);
@@ -481,7 +544,11 @@ public class ImeService extends InputMethodService{
     }
     private static final String[] NINE_LETTERS={"","","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
     private void nineKey(char digit){
-        if(!english&&!passwordField){composing.append(digit);refreshCandidates();return;}
+        if(!english&&!passwordField){
+            if(selStart>=0&&selEnd<=composing.length()){composing.replace(selStart,selEnd,""+digit);clearSel();}
+            else composing.append(digit);
+            refreshCandidates();return;
+        }
         // English / password 9-key: multi-tap cycles letters, never shows digits
         String letters=NINE_LETTERS[digit-'0'];
         if(letters.isEmpty())return;
