@@ -247,6 +247,9 @@ public class Engine {
         "明天见 ming tian jian -7.8","晚安 wan an -8.0","早安 zao an -8.2",
         "加油 jia you -8.0","集合 ji he -8.6","集合了 ji he le -8.2","谢谢了 xie xie le -8.2",
         "你好吗 ni hao ma -7.8","撤退 che tui -9.2","打团 da tuan -9.0",
+        "佛 fo -9.0","嗯 eng -9.5","谁 shei -7.0",
+        "早上 zao shang -7.0","晚上 wan shang -7.4",
+        "今天晚上 jin tian wan shang -7.6","明天早上 ming tian zao shang -7.6",
         "开黑 kai hei -9.4","上分 shang fen -9.4","吃鸡 chi ji -9.2","王者 wang zhe -8.8",
         "原神 yuan shen -9.0","抖音 dou yin -8.6","微信 wei xin -7.8","支付宝 zhi fu bao -8.4",
         "快递 kuai di -8.4","外卖 wai mai -8.2","奶茶 nai cha -8.4","火锅 huo guo -8.6",
@@ -499,12 +502,24 @@ public class Engine {
         if(!hasForced&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null)return cache9Best;
         ensureByCode();
         int n=code.length();
+        // A code that IS one whole legal syllable (94264=zhang/xiang,
+        // 6464=ming, 748264=shuang) must decode as ONE syllable, never
+        // split into other syllables (xia'ni, ni'ni, qi'ta'ni): the
+        // split pieces are common characters whose summed scores beat
+        // the single syllable at any sane segment penalty, so this is
+        // a hard constraint, not a weight. Split-phrase readings stay
+        // available lower in the candidate list. Forced spans that
+        // only cover part of the code disable the constraint.
+        boolean singleSylCode=LEGAL_CODES.contains(code)
+            &&(!hasForced||(forced.size()==1&&forced.containsKey(0)
+                            &&forced.get(0).length()==n));
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
         int[] back=new int[n+1]; Entry[] bw=new Entry[n+1]; String[] ctx=new String[n+1];
         ctx[0]=prev==null?"":prev;
         for(int i=0;i<n;i++){
             if(dp[i]<=-1e17) continue;
             for(int j=i+1;j<=Math.min(n,i+24);j++){
+                if(singleSylCode&&!(i==0&&j==n))continue;
                 if(hasForced&&!forcedSpanOk(forced,i,j))continue;
                 List<Entry> es=byCode.get(code.substring(i,j));
                 if(es==null) continue;
@@ -512,8 +527,13 @@ public class Engine {
                 int lim=forcedSyl!=null?es.size():Math.min(es.size(),24);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
+                    if(singleSylCode&&e.syl.length!=1)continue;
                     if(forcedSyl!=null&&!(e.syl.length==1&&e.syl[0].equals(forcedSyl)))continue;
-                    double sc=dp[i]+score(e,ctx[i])-0.95-(e.py.length()==1?1.4:0);
+                    // Strong segment + per-syllable penalty: inside a
+                    // sentence a long syllable/word (zhang, shuang)
+                    // must not be carved into common-char pieces
+                    // (xia'ni) just because the pieces are frequent.
+                    double sc=dp[i]+score(e,ctx[i])-5.0-1.0*e.syl.length-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
@@ -658,7 +678,7 @@ public class Engine {
             for(int j=i+1;j<=Math.min(n,i+6);j++){
                 String seg=py.substring(i,j);
                 double sc;
-                if(syllables.contains(seg))
+                if(LEGAL.contains(seg))
                     sc=dp[i]+2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-1.0;
                 else if(j==n&&seg.length()>=2&&isSyllablePrefix(seg))
                     sc=dp[i]+2.0*seg.length()-2.5; // incomplete tail, kept whole
@@ -670,7 +690,7 @@ public class Engine {
             // no clean segmentation: longest complete prefix + raw tail
             for(int cut=n-1;cut>=1;cut--){
                 String head=segmentDisplay(py.substring(0,cut));
-                if(head.indexOf('\'')>=0||syllables.contains(head))
+                if(head.indexOf('\'')>=0||LEGAL.contains(head))
                     return head+"'"+py.substring(cut);
             }
             return py;
@@ -680,7 +700,7 @@ public class Engine {
         return String.join("'",parts);
     }
     private boolean isSyllablePrefix(String seg){
-        for(String sy:syllables)if(sy.length()>seg.length()&&sy.startsWith(seg))return true;
+        for(String sy:LEGAL)if(sy.length()>seg.length()&&sy.startsWith(seg))return true;
         return false;
     }
     /** Best-matching pinyin for a 9-key digit code (for composing display).
@@ -695,6 +715,17 @@ public class Engine {
             List<String> syl=new ArrayList<>();
             for(Entry e:best)syl.addAll(Arrays.asList(e.syl));
             return String.join("'",syl);
+        }
+        if(LEGAL_CODES.contains(code)){
+            // whole code is one legal syllable but no lexicon entry
+            // decoded: display the most common same-code syllable as
+            // ONE segment, never a split into other syllables
+            String bs=null;double bsc=-1e18;
+            for(String sy:LEGAL)if(digitCode(sy).equals(code)){
+                double sc=sylScore(sy);
+                if(sc>bsc){bsc=sc;bs=sy;}
+            }
+            if(bs!=null)return bs;
         }
         for(int cut=code.length()-1;cut>=1;cut--){
             List<Entry> pre=decodeBest9(code.substring(0,cut),prev,forced);

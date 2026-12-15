@@ -750,7 +750,7 @@ public class KeyboardView extends View{
                     }
                     return true;
                 }
-                if(downCode.equals("DEL")&&downX-x>dp(56)&&!batchDeleted){
+                if(downCode.equals("DEL")&&!repeatDelFired&&downX-x>dp(56)&&!batchDeleted){
                     batchDeleted=true; stopRepeat();
                     if(listener!=null)listener.onBatchDelete();
                     return true;
@@ -769,6 +769,7 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 stopRepeat(); stopLong();
+                boolean wasRepeatDel=repeatDelFired;
                 if(repeatDelFired&&listener!=null)listener.onKey("DEL_LONG_END");
                 repeatDelFired=false;
                 if(popupActive()){
@@ -783,7 +784,7 @@ public class KeyboardView extends View{
                     if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
                     else if(cursorSliding||batchDeleted){/* gesture consumed */}
                     else if(downIdx>=0&&downIdx<codes.size()){
-                        if(!(codes.get(downIdx).equals("DEL")&&System.currentTimeMillis()-downTime>450))
+                        if(!(codes.get(downIdx).equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
                             listener.onKey(codes.get(downIdx));
                     }
                 }
