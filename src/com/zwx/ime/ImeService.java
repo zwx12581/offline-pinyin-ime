@@ -160,6 +160,7 @@ public class ImeService extends InputMethodService{
         while(recentSegs.size()>60)recentSegs.removeLast();
     }
     private void cancelReselect(boolean refresh){
+        if(kb!=null)kb.setCompHighlightAll(false);
         if(reselectSeg==null)return;
         reselectSeg=null;reselectBefore=reselectAfter=0;reselectBySelection=false;
         reselectSelText=null;reselectSelOffset=0;reselectGapBefore="";reselectGapAfter="";
@@ -200,6 +201,7 @@ public class ImeService extends InputMethodService{
                                         :engine.segmentDisplay(seg.code)):seg.code;
         if(disp==null||disp.isEmpty())disp=seg.code;
         setComp(disp);
+        if(kb!=null)kb.setCompHighlightAll(true); // corresponding pinyin highlighted in the pinyin line
         showCandObjs(out,false,"");
         highlightReselect();
         feedback();
@@ -1044,6 +1046,7 @@ public class ImeService extends InputMethodService{
         try{refreshCandidatesInner();}catch(Throwable t){logError("refreshCandidates",t);}
     }
     private void refreshCandidatesInner(){
+        if(reselectSeg==null&&kb!=null)kb.setCompHighlightAll(false);
         if(passwordField){candGen++;setComp("密码");showCandidates(Collections.emptyList(),false);return;}
         // Candidate computation (Viterbi over the lexicon) runs on a
         // background thread so key taps / vibration / layout switch on

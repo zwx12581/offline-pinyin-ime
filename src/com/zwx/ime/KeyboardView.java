@@ -249,6 +249,11 @@ public class KeyboardView extends View{
     public void resetPunctScroll(){punctScroll=0;invalidate();}
     public void setLeftOptCurrent(String cur){leftOptCurrent=cur;invalidate();}
     public void setSelectedSyl(int i){selectedSyl=i;invalidate();}
+    // pick-again: the re-opened segment's pinyin in the pinyin line
+    // gets a contrasting (orange) highlight, distinct from the blue
+    // selected-syllable pill and from normal composing pinyin
+    private boolean compHighlightAll=false;
+    public void setCompHighlightAll(boolean on){compHighlightAll=on;invalidate();}
         private RectF expandRect=null, layoutRect=null;
     private float candContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
@@ -645,7 +650,11 @@ public class KeyboardView extends View{
                 float w=p.measureText(syls[i])+dp(9);
                 RectF r=new RectF(sx-dp(4),dp(2),sx+w-dp(4),bubbleH-dp(2));
                 sylRects.add(r);
-                if(i==selectedSyl){
+                if(compHighlightAll){
+                    p.setColor(0xFFF59E0B);
+                    cv.drawRoundRect(r,dp(8),dp(8),p);
+                    p.setColor(0xFF1A1205);
+                }else if(i==selectedSyl){
                     p.setColor(0xFF3B7DFF);
                     cv.drawRoundRect(r,dp(8),dp(8),p);
                     p.setColor(0xFFFFFFFF);
