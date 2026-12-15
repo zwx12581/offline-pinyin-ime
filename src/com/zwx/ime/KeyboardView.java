@@ -239,7 +239,7 @@ public class KeyboardView extends View{
     // (hide/layout/height etc. must stay reachable).
     private boolean bubbleVisible(){return !compText.isEmpty();}
     private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
-    public float topHeightDp(){return (bubbleVisible()?32f:0f)+48f;}
+    public float topHeightDp(){return (bubbleVisible()?26f:0f)+48f;}
     private void relayoutIfTopChanged(float before){
         if(Math.abs(topHeightDp()-before)>0.5f)requestLayout();
         invalidate();
@@ -520,7 +520,13 @@ public class KeyboardView extends View{
             if(clipCat){cv.save();cv.clipRect(catColRect);}
             p.setColor(send?accent():((i==pressed||leftPressed)?(dark?0xFF4A4E5A:0xFFC9D6F5)
                 :leftCur?(dark?0xFF2E3A55:0xFFDCE8FF):keyBg(func)));
-            cv.drawRoundRect(r,dp(8),dp(8),p);
+            if(code.startsWith("SYLOPT")||code.startsWith("LEFTSYM:")){
+                // left pinyin column (screenshot): flat cells, one
+                // column, brighter divider line between rows
+                cv.drawRect(r,p);
+                p.setColor(dark?0xFF3A3D46:0xFFC6CBD8);
+                cv.drawRect(r.left,r.bottom-dp(1),r.right,r.bottom,p);
+            }else cv.drawRoundRect(r,dp(8),dp(8),p);
             p.setColor(send?0xFFFFFFFF:leftCur?accent():fg());
             p.setTextAlign(Paint.Align.CENTER);
             float size;
@@ -578,30 +584,31 @@ public class KeyboardView extends View{
      *  row 3 (38dp): always-visible toolbar. */
     private void drawTop(Canvas cv){
         float W=getWidth();
-        float bubbleH=bubbleVisible()?dp(32):0f, rowH=candVisible()?dp(48):0f;
+        float bubbleH=bubbleVisible()?dp(26):0f, rowH=candVisible()?dp(48):0f;
         candRects.clear(); sylRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.get(getContext()));
-        // --- floating pinyin bubble, upper-left ---
+        // --- pinyin small at upper-left of the candidates
+        // (screenshot: plain small text, no pill, syllables still
+        // individually tappable; selected one gets a small pill) ---
         if(!compText.isEmpty()){
             String[] syls=compText.split("'");
-            p.setTextSize(fs(16));p.setTextAlign(Paint.Align.CENTER);
-            float total=dp(20);
-            for(String sy:syls)total+=p.measureText(sy)+dp(12);
-            float compW=Math.min(W-dp(12),total);
-            p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
-            cv.drawRoundRect(new RectF(dp(6),dp(3),dp(6)+compW,bubbleH-dp(3)),dp(13),dp(13),p);
-            float sx=dp(16);
+            p.setTextSize(fs(13));p.setTextAlign(Paint.Align.CENTER);
+            float sx=dp(10);
             Paint.FontMetrics fm=p.getFontMetrics();
             for(int i=0;i<syls.length;i++){
-                float w=p.measureText(syls[i])+dp(12);
-                RectF r=new RectF(sx-dp(6),dp(3),sx+w-dp(6),bubbleH-dp(3));
+                float w=p.measureText(syls[i])+dp(9);
+                RectF r=new RectF(sx-dp(4),dp(2),sx+w-dp(4),bubbleH-dp(2));
                 sylRects.add(r);
                 if(i==selectedSyl){
                     p.setColor(0xFF3B7DFF);
-                    cv.drawRoundRect(r,dp(10),dp(10),p);
+                    cv.drawRoundRect(r,dp(8),dp(8),p);
                     p.setColor(0xFFFFFFFF);
-                }else p.setColor(dark?0xFF9DB8E8:0xFF3B7DFF);
+                }else p.setColor(dark?0xFFC9CDD6:0xFF444854);
                 cv.drawText(syls[i],r.centerX(),bubbleH/2-(fm.ascent+fm.descent)/2,p);
+                if(i<syls.length-1){
+                    p.setColor(muted());
+                    cv.drawText("'",sx+w-dp(4),bubbleH/2-(fm.ascent+fm.descent)/2,p);
+                }
                 sx+=w;
                 if(sx>W-dp(12))break;
             }
@@ -638,7 +645,13 @@ public class KeyboardView extends View{
             float w=p.measureText(c)+dp(28);
             RectF r=new RectF(x,cy,x+w,cy+rowH);
             candRects.add(r);
-            p.setColor(i==0?0xFF3B7DFF:fg());
+            if(i==0&&!compText.isEmpty()){
+                // first candidate = whole sentence, highlighted pill
+                // (screenshot), others plain
+                p.setColor(dark?0xFF34373F:0xFFDCE8FF);
+                cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(5),r.right-dp(4),cy+rowH-dp(5)),dp(10),dp(10),p);
+            }
+            p.setColor(i==0&&!compText.isEmpty()?(dark?0xFFF2F3F5:0xFF1D4ED8):fg());
             p.setTextAlign(Paint.Align.CENTER);
             Paint.FontMetrics fm=p.getFontMetrics();
             cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);

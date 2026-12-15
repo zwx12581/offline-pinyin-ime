@@ -76,8 +76,7 @@ public class ImeService extends InputMethodService{
                 leftOptEnd=Math.min(comp.length(),start2+ss[idx2].length());
                 kb.setSelectedSyl(idx2);
                 kb.setLeftOptCurrent(ss[idx2]);
-                kb.setLeftOptions(engine.syllableOptionsRanked(
-                    Arrays.copyOfRange(ss,idx2,ss.length),lastCommitted));
+                kb.setLeftOptions(engine.syllableColumnOptions(ss,idx2,nine&&!english));
             }
             return;
         }
@@ -105,8 +104,9 @@ public class ImeService extends InputMethodService{
         leftOptEnd=Math.min(comp.length(),start+target.length());
         kb.setSelectedSyl(idx); // bubble highlights the character being confirmed
         kb.setLeftOptCurrent(target);
-        kb.setLeftOptions(engine.syllableOptionsRanked(
-            Arrays.copyOfRange(syls,idx,syls.length),lastCommitted));
+        // left column = first character's all possible pinyin
+        // (mie/nie/mi/ni), same list as candidate page, scrollable
+        kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english));
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
@@ -517,7 +517,7 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){
                     kb.setSelectedSyl(idx);
                     kb.setLeftOptCurrent(syls[idx]);
-                    kb.setLeftOptions(engine.syllableOptions(syls[idx]));
+                    kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english));
                 }
                 feedback();
             }
@@ -534,6 +534,20 @@ public class ImeService extends InputMethodService{
                 }
                 boolean ninePy=nine&&!english&&!passwordField;
                 String repl=ninePy?Engine.digitCode(opt):opt;
+                // Left-column option may absorb following keys
+                // (mie = ni + next digit d): the typed stream
+                // already starts with its code, so just LOCK that
+                // syllable and advance -- replacing the span would
+                // duplicate the absorbed key.
+                if(composing.length()>=a+repl.length()
+                   &&composing.substring(a,a+repl.length()).equals(repl)
+                   &&repl.length()!=(b-a)){
+                    final int lockFrom=a;forcedSyl.keySet().removeIf(k->k>=lockFrom);
+                    if(ninePy)forcedSyl.put(a,opt);
+                    clearSelAndEdit();
+                    leftTargetStart=a+repl.length();
+                    feedback();refreshCandidates();return;
+                }
                 // Lock the whole visible segmentation, not just the
                 // tapped syllable: otherwise the decoder may flip a
                 // neighbouring syllable to another same-code reading
@@ -1141,11 +1155,12 @@ public class ImeService extends InputMethodService{
         setComp(kind==1?"五笔输入（86版，基础可用）":kind==2?"笔画输入：一丨丿丶乙（基础可用）":"");
         refreshCandidates();
     }
-    // ---- candidate expand page (Baidu screenshot layout, v2.6.6) ----
-    // Top: pinyin string (each syllable tappable) + 拼音/笔画/英文 tabs.
-    // Left: pinyin column (min/nin/mi/ni..., scrollable, tap to filter
-    // candidates by that syllable). Right: candidate grid.
-    // Bottom: 单字/全部 toggle + 删除 + 返回键盘. Same panel, no new page.
+    // ---- candidate expand page (screenshot layout, v2.6.7) ----
+    // Pinyin small at upper-left; 拼音/笔画/英文 tab pill + ^ back.
+    // Left: first character's all possible pinyin (mie/nie/mi/ni,
+    // scrollable, tap to filter), 单字/全部 in the 5th-row cell.
+    // Right: 5 candidate rows, fixed height, brighter divider
+    // lines, delete cell bottom-right. Same panel, no new page.
     private int expandTab=0;          // 0 拼音 1 笔画 2 英文
     private int expandSylIdx=0;       // syllable position being filtered
     private String expandFilter=null; // tapped syllable / stroke digit
@@ -1166,28 +1181,27 @@ public class ImeService extends InputMethodService{
         String comp=composing.toString();
         String[] syls=compText.isEmpty()?new String[0]:compText.split("'");
         if(expandSylIdx>=syls.length)expandSylIdx=0;
-        // ---- header: pinyin string + tabs ----
-        LinearLayout header=new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setPadding(dp(8),dp(4),dp(8),dp(4));
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        int divider=dark?0xFF3A3D46:0xFFC6CBD8; // brighter row divider (screenshot)
+        int fgCol=dark?0xFFF2F3F5:0xFF22242A;
+        // ---- header: pinyin small at upper-left, then tab pill ----
         LinearLayout pyRow=new LinearLayout(this);
         pyRow.setOrientation(LinearLayout.HORIZONTAL);
+        pyRow.setPadding(dp(10),0,dp(8),0);
+        pyRow.setGravity(Gravity.CENTER_VERTICAL);
         if(syls.length==0){
             TextView tv=sans(new TextView(this));
             tv.setText(handMode?"手写候选":(reselectSeg!=null?"重选":"候选"));
-            tv.setTextSize(16);tv.setIncludeFontPadding(false);
-            tv.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+            tv.setTextSize(13);tv.setIncludeFontPadding(false);
+            tv.setTextColor(fgCol);
             pyRow.addView(tv);
         }else{
             for(int i=0;i<syls.length;i++){
                 final int idx=i;
                 TextView tv=sans(new TextView(this));
                 tv.setText(syls[i]+(i<syls.length-1?"'":""));
-                tv.setTextSize(17);tv.setIncludeFontPadding(false);
-                tv.setPadding(dp(2),dp(4),dp(2),dp(4));
-                tv.setTextColor(idx==expandSylIdx&&expandTab==0?0xFF3B82F6
-                    :(dark?0xFFF2F3F5:0xFF22242A));
+                tv.setTextSize(13);tv.setIncludeFontPadding(false);
+                tv.setPadding(dp(1),dp(3),dp(1),dp(3));
+                tv.setTextColor(idx==expandSylIdx&&expandTab==0?0xFF3B82F6:fgCol);
                 tv.setOnClickListener(v->{
                     expandTab=0;expandSylIdx=idx;expandFilter=syls[idx];
                     rebuildExpand();
@@ -1198,29 +1212,66 @@ public class ImeService extends InputMethodService{
         HorizontalScrollView pyScroll=new HorizontalScrollView(this);
         pyScroll.setHorizontalScrollBarEnabled(false);
         pyScroll.addView(pyRow);
-        header.addView(pyScroll,new LinearLayout.LayoutParams(0,dp(34),1));
+        panelBox.addView(pyScroll,new LinearLayout.LayoutParams(-1,dp(22)));
+        // tab pill centred, ^ (back to keyboard) at right (screenshot)
+        LinearLayout tabRow=new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
+        tabRow.setPadding(dp(8),dp(2),dp(4),dp(4));
+        View spacerL=new View(this);
+        tabRow.addView(spacerL,new LinearLayout.LayoutParams(0,dp(1),1));
+        LinearLayout pill=new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        android.graphics.drawable.GradientDrawable pillBg=
+            new android.graphics.drawable.GradientDrawable();
+        pillBg.setColor(dark?0xFF2E2F38:0xFFE2E5EE);pillBg.setCornerRadius(dp(21));
+        pill.setBackground(pillBg);pill.setPadding(dp(3),dp(3),dp(3),dp(3));
         String[] tabs={"拼音","笔画","英文"};
         for(int i=0;i<tabs.length;i++){
             final int tab=i;
-            TextView tv=expandChip(tabs[i],expandTab==tab);
+            TextView tv=sans(new TextView(this));
+            tv.setText(tabs[i]);tv.setTextSize(15);tv.setSingleLine(true);
+            tv.setIncludeFontPadding(false);tv.setGravity(Gravity.CENTER);
+            if(expandTab==tab){
+                android.graphics.drawable.GradientDrawable ab=
+                    new android.graphics.drawable.GradientDrawable();
+                ab.setColor(dark?0xFF4A4E5A:0xFFFFFFFF);ab.setCornerRadius(dp(18));
+                tv.setBackground(ab);tv.setTextColor(fgCol);
+            }else tv.setTextColor(dark?0xFF9AA0AE:0xFF666C7A);
             tv.setOnClickListener(v->{expandTab=tab;expandFilter=null;rebuildExpand();});
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(52),dp(30));
-            lp.setMargins(dp(3),0,0,0);header.addView(tv,lp);
+            pill.addView(tv,new LinearLayout.LayoutParams(dp(58),dp(36)));
         }
-        panelBox.addView(header);
-        // ---- middle: left column + candidate grid ----
+        tabRow.addView(pill);
+        View spacerR=new View(this);
+        tabRow.addView(spacerR,new LinearLayout.LayoutParams(0,dp(1),1));
+        TextView up=sans(new TextView(this));
+        up.setText("∧");up.setTextSize(20);up.setGravity(Gravity.CENTER);
+        up.setIncludeFontPadding(false);up.setTextColor(fgCol);
+        up.setOnClickListener(v->hidePanel());
+        tabRow.addView(up,new LinearLayout.LayoutParams(dp(44),dp(40)));
+        panelBox.addView(tabRow);
+        // ---- middle: left pinyin column + 5-row candidate grid ----
+        // Row height 46dp x 5 rows; left column 4 option rows +
+        // 单字/全部 in the 5th row; delete cell bottom-right.
+        final int rowH=dp(46);
         LinearLayout middle=new LinearLayout(this);
         middle.setOrientation(LinearLayout.HORIZONTAL);
         String curSyl=syls.length>0?syls[expandSylIdx]:null;
-        // left column options
         List<String> leftLabels=new ArrayList<>(),leftValues=new ArrayList<>();
         if(expandTab==0&&curSyl!=null&&inputKind==0&&!handMode){
-            for(String o:engine.pinyinColumnOptions(curSyl)){leftLabels.add(o);leftValues.add(o);}
+            // same list as main keyboard left column: first
+            // character's all possible pinyin, longest first
+            for(String o:engine.syllableColumnOptions(syls,expandSylIdx,nine&&inputKind==0)){
+                leftLabels.add(o);leftValues.add(o);
+            }
         }else if(expandTab==1){
             String[] st={"一","丨","丿","丶","乙"};
             for(int i=0;i<st.length;i++){leftLabels.add(st[i]);leftValues.add(""+(i+1));}
         }
-        if(!leftLabels.isEmpty()){
+        LinearLayout leftBox=new LinearLayout(this);
+        leftBox.setOrientation(LinearLayout.VERTICAL);
+        leftBox.setBackgroundColor(dark?0xFF1E1F26:0xFFE4E7EF);
+        {
             LinearLayout col=new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             for(int i=0;i<leftLabels.size();i++){
@@ -1231,16 +1282,36 @@ public class ImeService extends InputMethodService{
                 tv.setText(leftLabels.get(i));tv.setTextSize(15);
                 tv.setSingleLine(true);tv.setIncludeFontPadding(false);
                 tv.setGravity(Gravity.CENTER);
-                tv.setTextColor(active?0xFF3B82F6:(dark?0xFFF2F3F5:0xFF22242A));
+                tv.setTextColor(active?0xFF3B82F6:fgCol);
                 if(active)tv.setBackgroundColor(dark?0xFF2E3A55:0xFFDCE8FF);
                 tv.setOnClickListener(v->{expandFilter=val;rebuildExpand();});
-                col.addView(tv,new LinearLayout.LayoutParams(dp(64),dp(36)));
+                col.addView(tv,new LinearLayout.LayoutParams(-1,rowH-dp(1)));
+                View div=new View(this);div.setBackgroundColor(divider);
+                col.addView(div,new LinearLayout.LayoutParams(-1,dp(1)));
             }
             ScrollView colScroll=new ScrollView(this);
             colScroll.setVerticalScrollBarEnabled(false);
             colScroll.addView(col);
-            middle.addView(colScroll,new LinearLayout.LayoutParams(dp(64),dp(252)));
+            leftBox.addView(colScroll,new LinearLayout.LayoutParams(-1,rowH*4));
+            // 单字/全部 in the 5th-row left cell (screenshot)
+            LinearLayout singleAll=new LinearLayout(this);
+            singleAll.setOrientation(LinearLayout.HORIZONTAL);
+            singleAll.setGravity(Gravity.CENTER);
+            TextView single=sans(new TextView(this));
+            single.setText("单字");single.setTextSize(13);single.setIncludeFontPadding(false);
+            single.setTextColor(expandSingle?fgCol:(dark?0xFF7C8089:0xFF9AA0AE));
+            single.setOnClickListener(v->{expandSingle=true;rebuildExpand();});
+            TextView slash=sans(new TextView(this));
+            slash.setText("/");slash.setTextSize(13);slash.setIncludeFontPadding(false);
+            slash.setTextColor(dark?0xFF7C8089:0xFF9AA0AE);
+            TextView allBtn=sans(new TextView(this));
+            allBtn.setText("全部");allBtn.setTextSize(15);allBtn.setIncludeFontPadding(false);
+            allBtn.setTextColor(!expandSingle?fgCol:(dark?0xFF7C8089:0xFF9AA0AE));
+            allBtn.setOnClickListener(v->{expandSingle=false;expandFilter=null;rebuildExpand();});
+            singleAll.addView(single);singleAll.addView(slash);singleAll.addView(allBtn);
+            leftBox.addView(singleAll,new LinearLayout.LayoutParams(-1,rowH));
         }
+        middle.addView(leftBox,new LinearLayout.LayoutParams(dp(72),rowH*5));
         // candidate items: {text, kind, spanStart, spanEnd, candObj}
         // kind 0 normal pick, 1 syllable-span pick, 2 english, 3 reselect-char
         List<Object[]> items=new ArrayList<>();
@@ -1255,12 +1326,14 @@ public class ImeService extends InputMethodService{
                 items.add(new Object[]{letters,2,0,0,null});
         }else if(expandTab==0&&expandFilter!=null&&curSyl!=null&&inputKind==0){
             int spanStart=sylOffset(comp,syls,expandSylIdx);
-            int spanEnd=Math.min(comp.length(),spanStart+curSyl.length());
+            // filter syllable may absorb following keys (mie = ni +
+            // next digit): it consumes its own length, not curSyl's
+            int spanEnd=Math.min(comp.length(),spanStart+expandFilter.length());
             for(String c:engine.charsForSyllable(expandFilter,80))
                 items.add(new Object[]{c,reselectSeg!=null?3:1,spanStart,spanEnd,null});
             if(expandSylIdx+1<syls.length){
                 int end2=Math.min(comp.length(),
-                    sylOffset(comp,syls,expandSylIdx+1)+syls[expandSylIdx+1].length());
+                    spanEnd+syls[expandSylIdx+1].length());
                 for(String w:engine.wordsForSyllablePair(expandFilter,syls[expandSylIdx+1],24))
                     items.add(new Object[]{w,reselectSeg!=null?3:1,spanStart,end2,null});
             }
@@ -1278,27 +1351,30 @@ public class ImeService extends InputMethodService{
         }
         if(expandSingle&&expandTab!=2)
             items.removeIf(o->((String)o[0]).length()!=1);
-        // right grid: flow rows packed by width
+        // right grid: exactly 5 rows visible, fixed row height,
+        // brighter divider line between rows, scroll for more.
+        // Order = whole sentence, front half, first words, then
+        // alternatives (Engine tiers), flowing left to right.
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setPadding(dp(6),dp(2),dp(6),dp(2));
-        int gridW=getResources().getDisplayMetrics().widthPixels
-            -(leftLabels.isEmpty()?dp(12):dp(76));
+        int gridW=getResources().getDisplayMetrics().widthPixels-dp(72);
         LinearLayout row=null;int rowW=0;
         if(items.isEmpty()){
             TextView tv=sans(new TextView(this));
             tv.setText("没有符合的候选，点左侧拼音或切到全部看看");
-            tv.setTextSize(14);tv.setPadding(dp(10),dp(8),dp(10),dp(8));
+            tv.setTextSize(14);tv.setGravity(Gravity.CENTER_VERTICAL);
+            tv.setPadding(dp(12),0,dp(12),0);
             tv.setTextColor(dark?0xFF9AA0AE:0xFF666C7A);
-            rows.addView(tv);
+            rows.addView(tv,new LinearLayout.LayoutParams(-1,rowH));
         }
         for(Object[] o:items){
             final String text=(String)o[0];final int kind=(Integer)o[1];
             final int spanStart=(Integer)o[2],spanEnd=(Integer)o[3];
             final Engine.Cand cand=(Engine.Cand)o[4];
-            TextView tv=sans(new TextView(this));tv.setText(text);tv.setTextSize(18);
+            TextView tv=sans(new TextView(this));tv.setText(text);tv.setTextSize(19);
             tv.setSingleLine(true);tv.setIncludeFontPadding(false);
-            tv.setPadding(dp(10),dp(6),dp(10),dp(6));
-            tv.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+            tv.setGravity(Gravity.CENTER_VERTICAL);
+            tv.setPadding(dp(12),0,dp(12),0);
+            tv.setTextColor(fgCol);
             tv.setOnClickListener(v->{
                 hidePanel();
                 if(kind==2){
@@ -1323,38 +1399,38 @@ public class ImeService extends InputMethodService{
                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
             int w=tv.getMeasuredWidth();
             if(row==null||rowW+w>gridW){
+                if(row!=null){
+                    View div=new View(this);div.setBackgroundColor(divider);
+                    rows.addView(div,new LinearLayout.LayoutParams(-1,dp(1)));
+                }
                 row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-                rows.addView(row);rowW=0;
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                rows.addView(row,new LinearLayout.LayoutParams(-1,rowH-dp(1)));
+                rowW=0;
             }
-            row.addView(tv);rowW+=w;
+            row.addView(tv,new LinearLayout.LayoutParams(w,rowH-dp(1)));
+            rowW+=w;
         }
+        FrameLayout rightBox=new FrameLayout(this);
         ScrollView gridScroll=new ScrollView(this);
+        gridScroll.setVerticalScrollBarEnabled(false);
         gridScroll.addView(rows);
-        middle.addView(gridScroll,new LinearLayout.LayoutParams(0,dp(252),1));
-        panelBox.addView(middle);
-        // ---- bottom: 单字/全部 + 删除 + 返回 ----
-        LinearLayout bottom=new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setPadding(dp(6),dp(4),dp(6),dp(4));
-        TextView single=expandChip("单字",expandSingle);
-        single.setOnClickListener(v->{expandSingle=true;rebuildExpand();});
-        TextView allBtn=expandChip("全部",!expandSingle);
-        allBtn.setOnClickListener(v->{expandSingle=false;expandFilter=null;rebuildExpand();});
-        TextView del=expandChip("删除",false);
+        rightBox.addView(gridScroll,new FrameLayout.LayoutParams(-1,rowH*5));
+        // delete cell bottom-right, 5th row (screenshot)
+        TextView del=sans(new TextView(this));
+        del.setText("⌫");del.setTextSize(20);del.setGravity(Gravity.CENTER);
+        del.setIncludeFontPadding(false);del.setTextColor(fgCol);
+        del.setBackgroundColor(dark?0xFF26282F:0xFFD9DDE6);
         del.setOnClickListener(v->{
             deleteOne();
             if(composing.length()==0&&reselectSeg==null){hidePanel();refreshCandidates();}
             else rebuildExpand();
         });
-        TextView back=expandChip("返回键盘",false);
-        back.setOnClickListener(v->hidePanel());
-        LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(0,dp(36),1);
-        blp.setMargins(dp(3),0,dp(3),0);
-        bottom.addView(single,blp);
-        bottom.addView(allBtn,new LinearLayout.LayoutParams(0,dp(36),1));
-        bottom.addView(del,new LinearLayout.LayoutParams(0,dp(36),1));
-        bottom.addView(back,new LinearLayout.LayoutParams(0,dp(36),1));
-        panelBox.addView(bottom);
+        FrameLayout.LayoutParams dlp=new FrameLayout.LayoutParams(dp(72),rowH);
+        dlp.gravity=Gravity.BOTTOM|Gravity.RIGHT;
+        rightBox.addView(del,dlp);
+        middle.addView(rightBox,new LinearLayout.LayoutParams(0,rowH*5,1));
+        panelBox.addView(middle);
     }
     /** Pick a character/word for one syllable span of the composing
      *  sentence: commit the prefix first (best decode), then this

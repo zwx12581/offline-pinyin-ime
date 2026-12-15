@@ -576,7 +576,68 @@ public class Engine {
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
         return out;
     }
-    /** Candidate list: best sentence first, then first-word alternatives, then partial matches. */
+
+    /** Candidate tiers (screenshot order): whole sentence first, then
+     *  the front half of the sentence, then the first three / two /
+     *  one syllables as words, then all first-word alternatives.
+     *  Prefix candidates consume only their syllables; the rest of
+     *  the composing string stays for the next pick. */
+    private void addPrefixTiers(LinkedHashMap<String,Cand> cand,String input,String prev,
+                                boolean nine,Map<Integer,String> forced,String[] syls){
+        addPrefixTiers(cand,input,prev,nine,forced,syls,null);
+    }
+    private void addPrefixTiers(LinkedHashMap<String,Cand> cand,String input,String prev,
+                                boolean nine,Map<Integer,String> forced,String[] syls,
+                                List<Entry> whole){
+        if(syls==null||syls.length<3)return;
+        int sum=0;for(String sy:syls)sum+=sy.length();
+        if(sum!=input.length())return;
+        int n=syls.length;
+        TreeSet<Integer> ks=new TreeSet<>(Collections.reverseOrder());
+        ks.add((n+1)/2);ks.add(3);ks.add(2);ks.add(1);
+        for(int k:ks){
+            if(k<1||k>=n)continue;
+            int len=0;for(int i=0;i<k;i++)len+=syls[i].length();
+            // tier text = first k syllables of the WHOLE-sentence
+            // candidate (consistent with what the user sees first;
+            // decoding the prefix alone flips 9-key readings,
+            // ni'dao -> mi'dao). Fall back to prefix decode only
+            // when there is no whole-sentence decode.
+            if(whole!=null&&!whole.isEmpty()){
+                StringBuilder sb=new StringBuilder();int need=k;boolean ok=true;
+                for(Entry e:whole){
+                    if(need<=0)break;
+                    if(e.word.length()!=e.syl.length){ok=false;break;}
+                    int take=Math.min(need,e.syl.length);
+                    sb.append(e.word.substring(0,take));need-=take;
+                }
+                if(ok&&need==0&&sb.length()>0){
+                    cand.putIfAbsent(sb.toString(),new Cand(sb.toString(),len));
+                    continue;
+                }
+            }
+            String pre=input.substring(0,len);
+            List<Entry> dec;
+            if(nine){
+                Map<Integer,String> f=null;
+                if(forced!=null){f=new TreeMap<>();
+                    for(Map.Entry<Integer,String> e:forced.entrySet())
+                        if(e.getKey()<len)f.put(e.getKey(),e.getValue());}
+                dec=decodeBest9(pre,prev,f);
+            }else dec=decodeBestEntries(pre,prev);
+            if(dec.isEmpty())continue;
+            StringBuilder sb=new StringBuilder();int covered=0;
+            for(Entry e:dec){sb.append(e.word);for(String sy:e.syl)covered+=sy.length();}
+            if(covered!=len||sb.length()==0)continue;
+            cand.putIfAbsent(sb.toString(),new Cand(sb.toString(),len));
+        }
+    }
+    private static String[] sylsOf(List<Entry> entries){
+        List<String> out=new ArrayList<>();
+        for(Entry e:entries)out.addAll(Arrays.asList(e.syl));
+        return out.toArray(new String[0]);
+    }
+    /** Candidate list: whole sentence, front half, first words, then alternatives. */
     public List<String> candidates(String py,String prev,int limit){
         List<String> out=new ArrayList<>();
         for(Cand c:candidatesC(py,prev,limit))out.add(c.text);
@@ -606,7 +667,9 @@ public class Engine {
             return new ArrayList<>(out.values());
         }
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
-        List<String> best=decodeBest(py,prev);
+        List<Entry> bestE=decodeBestEntries(py,prev);
+        List<String> best=new ArrayList<>();
+        for(Entry e:bestE)best.add(e.word);
         if(!best.isEmpty()) cand.put(String.join("",best),new Cand(String.join("",best),py.length()));
         else if(py.length()>2){
             // whole-sentence fallback: decode the longest prefix and
@@ -634,6 +697,9 @@ public class Engine {
                 break;
             }
         }
+        // tiers: front half, then first 3/2/1 syllables (screenshot order)
+        addPrefixTiers(cand,py,prev,false,null,
+            bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
         // first-word candidates (exact span prefixes that are valid words)
         List<Object[]> scored=new ArrayList<>();
         for(int j=1;j<=Math.min(py.length(),24);j++){
@@ -885,6 +951,9 @@ public class Engine {
                 break;
             }
         }
+        // tiers: front half, then first 3/2/1 syllables (screenshot order)
+        addPrefixTiers(cand,code,prev,true,forced,
+            best.isEmpty()?bestPy9(code,prev,forced).replaceAll("[0-9]","").split("'"):sylsOf(best),best);
         List<Object[]> scored=new ArrayList<>();
         // first-word alternatives (exact segment prefixes)
         for(int j=1;j<=Math.min(code.length(),24);j++){
@@ -1478,8 +1547,8 @@ public class Engine {
         List<String> r=new ArrayList<>(out);
         r.sort((a,b)->a.length()!=b.length()?b.length()-a.length()
                                             :Double.compare(sylScore(b),sylScore(a)));
-        // current syllable first
-        r.remove(syl);r.add(0,syl);
+        // screenshot order: longest syllables first, current one is
+        // highlighted in place, NOT moved to the top
         return r.size()>40?r.subList(0,40):r;
     }
     private volatile Map<String,String> strokeCodeByChar=null;
@@ -1494,6 +1563,49 @@ public class Engine {
             strokeCodeByChar=m;
         }
         return strokeCodeByChar.get(ch);
+    }
+
+    /** Left pinyin column for the syllable at idx (main keyboard and
+     *  candidate page share this list, screenshot mie/nie/mi/ni):
+     *  EVERY legal syllable the first character could still be given
+     *  the keys already typed -- in 9-key a syllable may absorb the
+     *  next digit (ni + dao... -> mie/nie are possible first
+     *  syllables), in 26-key it must be a letter prefix of the typed
+     *  stream. Confusable swaps of the current syllable are kept.
+     *  Order: longest syllable first, then syllable frequency; the
+     *  current syllable stays in place and is highlighted by the UI.
+     *  Scrollable, tap to lock that syllable. */
+    public List<String> syllableColumnOptions(String[] syls,int idx,boolean nine){
+        if(syls==null||idx<0||idx>=syls.length||!ready)return new ArrayList<>();
+        String cur=syls[idx];
+        if(cur.isEmpty())return new ArrayList<>();
+        if(!LEGAL.contains(cur)&&idx==syls.length-1){
+            // still-typing tail: completions, longest first
+            List<String> out=syllableOptionsOrCompletions(cur);
+            out.sort((a,b)->a.length()!=b.length()?b.length()-a.length()
+                                                  :Double.compare(sylScore(b),sylScore(a)));
+            return out;
+        }
+        StringBuilder stream=new StringBuilder();
+        for(int i=idx;i<syls.length;i++)stream.append(nine?digitCode(syls[i]):syls[i]);
+        String st=stream.toString();
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        for(String sy:LEGAL){
+            String code=nine?digitCode(sy):sy;
+            if(code.length()>=2&&st.startsWith(code))out.add(sy);
+        }
+        if(LEGAL.contains(cur))out.add(cur);
+        // screenshot order inside the column: longest first, then
+        // alphabetical (mie/nie/mi/ni, min/nin/mi/ni) so sliding
+        // to a known pinyin is predictable
+        List<String> r=new ArrayList<>(out);
+        r.sort((a,b)->a.length()!=b.length()?b.length()-a.length():a.compareTo(b));
+        // confusable swaps (da/ta) stay reachable below the fold
+        List<String> swaps=new ArrayList<>();
+        for(String o:syllableOptions(cur))if(!out.contains(o))swaps.add(o);
+        swaps.sort((a,b)->a.length()!=b.length()?b.length()-a.length():a.compareTo(b));
+        r.addAll(swaps);
+        return r.size()>40?r.subList(0,40):r;
     }
     /** Left-column options for the FIRST (next unconfirmed) character
      *  of the composing sentence, ranked by how likely each syllable
