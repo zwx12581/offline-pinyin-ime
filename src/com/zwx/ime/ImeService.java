@@ -730,7 +730,7 @@ public class ImeService extends InputMethodService{
         bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
         bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
         card.setBackground(bg);card.setElevation(dp(8));
-        card.setPadding(0,dp(6),0,dp(6));
+        card.setPadding(0,dp(4),0,dp(4));
         card.setOnClickListener(v->{}); // consume taps inside the card
         String[][] items={
             {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
@@ -743,8 +743,10 @@ public class ImeService extends InputMethodService{
                 ||(it[1].equals("STROKE")&&inputKind==2&&!handMode)
                 ||(it[1].equals("HAND")&&handMode);
             TextView tv=sans(new TextView(this));
-            tv.setText((cur?"✓ ":"    ")+it[0]);tv.setTextSize(17);
-            tv.setPadding(dp(18),dp(13),dp(18),dp(13));
+            tv.setText((cur?"✓ ":"    ")+it[0]);tv.setTextSize(15);
+            tv.setSingleLine(true);tv.setIncludeFontPadding(false);
+            tv.setGravity(Gravity.CENTER_VERTICAL);
+            tv.setPadding(dp(14),0,dp(14),0);
             tv.setTextColor(cur?0xFF3B82F6:(dark?0xFFF2F3F5:0xFF22242A));
             tv.setOnClickListener(v->{
                 hideLayoutDropdown();hidePanel();
@@ -757,15 +759,15 @@ public class ImeService extends InputMethodService{
                     case "VOICE": startVoice();break;
                 }
             });
-            card.addView(tv,new LinearLayout.LayoutParams(-1,-2));
+            card.addView(tv,new LinearLayout.LayoutParams(-1,dp(40)));
             if(i<items.length-1){
                 View div=new View(this);
                 div.setBackgroundColor(dark?0xFF33343E:0xFFE6E8EE);
                 LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,1);
-                dlp.leftMargin=dp(18);card.addView(div,dlp);
+                dlp.leftMargin=dp(14);card.addView(div,dlp);
             }
         }
-        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(dp(210),-2);
+        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(dp(152),-2);
         clp.gravity=Gravity.TOP|Gravity.END;
         clp.topMargin=dp(44);clp.rightMargin=dp(6); // drops from the layout button
         layoutDrop.addView(card,clp);
