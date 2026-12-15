@@ -133,17 +133,36 @@ public class ImeService extends InputMethodService{
     private int reselectAfter=0;       // its chars after the cursor
     private boolean reselectBySelection=false; // segment inside selection
     private String reselectSelText=null; private int reselectSelOffset=0;
+    private String reselectGapBefore="",reselectGapAfter=""; // text between segment and cursor (explicit 改错字 entry)
+    private long lastCursorSlideAt=0; // space-slide cursor moves must not trigger reselect
     private void recordSeg(String text,String code,boolean nineLayout,int kind){
         if(passwordField||text==null||text.isEmpty()||code==null||code.isEmpty())return;
         // only CJK segments are re-pickable
         if(text.charAt(0)<=0x4e00)return;
+        recentSegs.removeIf(e->e.text.equals(text)); // refresh code/context, no duplicates
         recentSegs.addFirst(new Seg(text,code,lastCommitted,nineLayout,kind));
-        while(recentSegs.size()>24)recentSegs.removeLast();
+        // v2.7.4 field bug: a whole sentence picked at once was ONE
+        // segment; tapping one wrong character inside it re-opened
+        // whole-sentence candidates (often none -> silent no-op), so
+        // the wrong character could not be fixed. Also remember
+        // every character on its own (code = its pinyin), so a tap
+        // on that character re-opens just its alternatives.
+        if(kind==0&&text.length()>1){
+            for(int i=0;i<text.length();i++){
+                String ch=text.substring(i,i+1);
+                if(ch.charAt(0)<=0x4e00)continue;
+                String py=null;try{py=engine.pinyinOf(ch);}catch(Throwable ignored){}
+                if(py==null||py.isEmpty())continue;
+                recentSegs.removeIf(e->e.text.equals(ch));
+                recentSegs.addFirst(new Seg(ch,py,lastCommitted,false,0));
+            }
+        }
+        while(recentSegs.size()>60)recentSegs.removeLast();
     }
     private void cancelReselect(boolean refresh){
         if(reselectSeg==null)return;
         reselectSeg=null;reselectBefore=reselectAfter=0;reselectBySelection=false;
-        reselectSelText=null;reselectSelOffset=0;
+        reselectSelText=null;reselectSelOffset=0;reselectGapBefore="";reselectGapAfter="";
         if(refresh)refreshCandidates();
     }
     /** Re-open candidates for a committed segment. Original text is
@@ -170,14 +189,52 @@ public class ImeService extends InputMethodService{
         if(out.size()<2)return; // nothing to choose from
         reselectSeg=seg;reselectBefore=before;reselectAfter=after;
         reselectBySelection=bySelection;
+        // v2.7.4: if the candidate-expand panel was open it covered
+        // the keyboard + candidate row, so re-opened candidates were
+        // invisible and the tap looked like it did nothing.
+        try{hidePanel();}catch(Throwable ignored){}
         candGen++; // stale async candidate results must not overwrite
+        // the segment's pinyin returns to the pinyin line (bubble
+        // above the candidate row), then pick the correct character
         String disp=seg.kind==0?(seg.nine?engine.bestPy9(seg.code,seg.ctx,null).replaceAll("[0-9]","")
                                         :engine.segmentDisplay(seg.code)):seg.code;
+        if(disp==null||disp.isEmpty())disp=seg.code;
         setComp(disp);
         showCandObjs(out,false,"");
+        highlightReselect();
         feedback();
     }
+    /** Highlight the segment being re-picked in the editor with a
+     *  contrasting selection box, so it is obvious at a glance which
+     *  character is selected and editable. Uses the editor's native
+     *  selection (coloured background + handles); the resulting
+     *  onUpdateSelection is recognised as our own highlight and
+     *  does not re-open reselect. Apps that do not report extracted
+     *  text simply get no highlight -- replacement still works. */
+    private void highlightReselect(){
+        try{
+            if(reselectSeg==null||ic()==null)return;
+            ExtractedText et=ic().getExtractedText(new ExtractedTextRequest(),0);
+            if(et==null||et.text==null)return;
+            int cursor=et.selectionStart;
+            if(cursor<0)return;
+            int len=reselectSeg.text.length();
+            int start;
+            if(reselectBySelection){
+                // selection already covers it (long-press / our highlight)
+                if(et.selectionEnd-et.selectionStart==len)return;
+                start=cursor+reselectSelOffset;
+            }else{
+                start=cursor-reselectBefore-reselectGapBefore.length()
+                     +(reselectBefore==0?reselectGapAfter.length():0);
+            }
+            if(start<0||start+len>et.text.length())return;
+            if(!et.text.subSequence(start,start+len).toString().equals(reselectSeg.text))return;
+            ic().setSelection(start,start+len);
+        }catch(Throwable t){logError("highlightReselect",t);}
+    }
     private void openReselectSel(Seg seg,String sel,int at){
+        reselectGapBefore="";reselectGapAfter="";
         openReselect(seg,seg.text.length(),0,true);
         if(reselectSeg==seg){reselectSelText=sel;reselectSelOffset=at;}
     }
@@ -188,27 +245,35 @@ public class ImeService extends InputMethodService{
         int before=reselectBefore,after=reselectAfter;
         boolean bySel=reselectBySelection;
         String selText=reselectSelText;int selOff=reselectSelOffset;
+        String gapB=reselectGapBefore,gapA=reselectGapAfter;
         cancelReselect(false);
         if(seg==null||ic()==null){refreshCandidates();return;}
+        // highlight selection covers exactly the segment: commitText
+        // replaces it directly (cursor-relative delete would be off,
+        // the highlight moved the cursor to the segment start)
+        CharSequence curSel=ic().getSelectedText(0);
+        boolean selIsSeg=curSel!=null&&curSel.toString().equals(seg.text);
         boolean ok;
-        if(bySel){
+        if(selIsSeg)ok=true;
+        else if(bySel){
             CharSequence sel=ic().getSelectedText(0);
             ok=sel!=null&&selText!=null&&sel.toString().equals(selText)
                &&selText.regionMatches(selOff,seg.text,0,seg.text.length());
         }else{
-            CharSequence b=ic().getTextBeforeCursor(before,0);
-            CharSequence a=ic().getTextAfterCursor(after,0);
-            ok=(before==0||(b!=null&&b.toString().equals(seg.text.substring(0,before))))
-              &&(after==0||(a!=null&&a.toString().equals(seg.text.substring(before))));
+            CharSequence b=ic().getTextBeforeCursor(before+gapB.length(),0);
+            CharSequence a=ic().getTextAfterCursor(after+gapA.length(),0);
+            ok=(b!=null&&b.toString().equals(seg.text.substring(0,before)+gapB))
+              &&(a!=null&&a.toString().equals(gapA+seg.text.substring(before)));
         }
         if(!ok){refreshCandidates();return;} // text moved/changed: never guess-replace
         if(!cand.text.equals(seg.text)){
             ic().beginBatchEdit();
-            if(bySel)ic().commitText(selText.substring(0,selOff)+cand.text
+            if(selIsSeg)ic().commitText(cand.text,1); // replaces highlighted segment
+            else if(bySel)ic().commitText(selText.substring(0,selOff)+cand.text
                 +selText.substring(selOff+seg.text.length()),1); // replaces selection
             else{
-                ic().deleteSurroundingText(before,after);
-                ic().commitText(cand.text,1);
+                ic().deleteSurroundingText(before+gapB.length(),after+gapA.length());
+                ic().commitText(cand.text+gapB+gapA,1);
             }
             ic().endBatchEdit();
             lastCommitAt=System.currentTimeMillis(); // its cursor echo must not re-open reselect
@@ -242,7 +307,22 @@ public class ImeService extends InputMethodService{
         try{
             if(passwordField||handMode||ic()==null||recentSegs.isEmpty())return;
             // tap inside the composing pinyin itself: not a committed segment
-            if(candidatesStart>=0&&newSelStart>=candidatesStart)return;
+            if(candidatesStart>=0&&newSelStart>=candidatesStart&&newSelStart<=candidatesEnd)return;
+            boolean moved0=oldSelStart!=newSelStart||oldSelEnd!=newSelEnd;
+            // v2.7.4: user tapped a committed character while the rest
+            // of the sentence still composed (screenshot case). The
+            // editor finishes the composing region on cursor move;
+            // drop our composing state too, or refreshCandidates()
+            // resurrects the remaining pinyin at the new cursor and
+            // the fix never sticks.
+            if(composing.length()>0&&moved0&&candidatesStart>=0
+               &&(newSelStart<candidatesStart||newSelStart>candidatesEnd)){
+                composing.setLength(0);forcedSyl.clear();clearSelAndEdit();
+                leftTargetStart=0;pendingKey="";pendingIdx=-1;
+            }
+            // space-slide cursor movement passes segment boundaries;
+            // that is not a tap-to-fix
+            if(newSelStart==newSelEnd&&System.currentTimeMillis()-lastCursorSlideAt<800)return;
             // v2.6.8 field bug (three symptoms, one root cause): our
             // OWN commitText echoes back here as a cursor move landing
             // right after the just-picked segment, and it was mistaken
@@ -265,13 +345,20 @@ public class ImeService extends InputMethodService{
                 CharSequence selCs=ic().getSelectedText(0);
                 if(selCs!=null){
                     String sel=selCs.toString();
-                    for(Seg seg:recentSegs){
+                    // our own highlight selection: already re-opened
+                    if(reselectSeg!=null&&sel.equals(reselectSeg.text))return;
+                    Seg best=null;int bestAt=-1;
+                    for(Seg seg:recentSegs)if(seg.text.equals(sel)){best=seg;bestAt=0;break;}
+                    if(best==null)for(Seg seg:recentSegs){
                         int at=sel.indexOf(seg.text);
-                        if(at>=0){
-                            if(seg!=reselectSeg||!reselectBySelection)
-                                openReselectSel(seg,sel,at);
-                            return;
+                        if(at>=0&&(best==null||seg.text.length()<best.text.length())){
+                            best=seg;bestAt=at;
                         }
+                    }
+                    if(best!=null){
+                        if(best!=reselectSeg||!reselectBySelection)
+                            openReselectSel(best,sel,bestAt);
+                        return;
                     }
                 }
                 cancelReselect(true);return;
@@ -280,23 +367,33 @@ public class ImeService extends InputMethodService{
             CharSequence acs=ic().getTextAfterCursor(60,0);
             String before=bcs==null?"":bcs.toString();
             String after=acs==null?"":acs.toString();
-            boolean first=true;
+            // v2.7.4 field bug: cursor right AFTER a segment only
+            // triggered for the NEWEST segment, but tapping a wrong
+            // character usually lands the cursor right after it --
+            // every older character/word was unreachable. Now any
+            // segment triggers on a real tap (cursor moved here, or
+            // settled long after our own commit; the 600ms echo
+            // suppression above still guards our own commits).
+            // Shortest segment wins (single character over the whole
+            // sentence it came from); at a boundary between two
+            // characters the one ENDING at the cursor wins.
+            Seg best=null;int bestPre=0,bestScore=Integer.MAX_VALUE;
+            int order=0;
             for(Seg seg:recentSegs){
                 String t=seg.text;
                 for(int pre=0;pre<=t.length();pre++){
                     if(!before.endsWith(t.substring(0,pre))
                        ||!after.startsWith(t.substring(pre)))continue;
-                    if(pre==t.length()){
-                        // cursor right after segment: only the newest
-                        // segment, and only on a real tap (cursor moved
-                        // here, or settled long after our own commit)
-                        if(!first||(!moved&&!settled))continue;
-                    }
-                    if(seg==reselectSeg&&reselectBefore==pre&&!reselectBySelection)return;
-                    openReselect(seg,pre,t.length()-pre,false);
-                    return;
+                    if((pre==0||pre==t.length())&&!moved&&!settled)continue;
+                    int score=t.length()*1000+(pre==t.length()?0:100)+order;
+                    if(score<bestScore){bestScore=score;best=seg;bestPre=pre;}
                 }
-                first=false;
+                order++;
+            }
+            if(best!=null){
+                if(best==reselectSeg&&reselectBefore==bestPre&&!reselectBySelection)return;
+                openReselect(best,bestPre,best.text.length()-bestPre,false);
+                return;
             }
             cancelReselect(true); // tapped elsewhere: back to association
         }catch(Throwable t){logError("onUpdateSelection",t);}
@@ -487,6 +584,7 @@ public class ImeService extends InputMethodService{
                 showCandidates(c,false);
             }
             public void onCursorMove(int dir){
+                lastCursorSlideAt=System.currentTimeMillis();
                 if(ic()!=null)ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,dir>0?KeyEvent.KEYCODE_DPAD_RIGHT:KeyEvent.KEYCODE_DPAD_LEFT));
             }
             public void onBatchDelete(){
@@ -690,9 +788,11 @@ public class ImeService extends InputMethodService{
         if(ic()!=null){ic().commitText(text,1);composingShown=false;}
         lastCommitAt=System.currentTimeMillis();
         if(passwordField)return; // never learn/record in password fields
-        if(text.length()>=1&&text.charAt(0)>0x4e00
-           &&(recentSegs.isEmpty()||!recentSegs.peekFirst().text.equals(text)))
-            recordSeg(text,engine.pinyinOf(text),false,0);
+        if(text.length()>=1&&text.charAt(0)>0x4e00){
+            boolean known=false;
+            for(Seg e:recentSegs)if(e.text.equals(text)){known=true;break;}
+            if(!known)recordSeg(text,engine.pinyinOf(text),false,0);
+        }
         assocCleared=false;
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
@@ -1043,7 +1143,7 @@ public class ImeService extends InputMethodService{
         card.setOnClickListener(v->{}); // consume taps inside the card
         String[][] items={
             {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
-            {"笔画","STROKE"},{"手写","HAND"},{"高度调节","HEIGHT"}};
+            {"笔画","STROKE"},{"手写","HAND"},{"改错字","FIX"},{"高度调节","HEIGHT"}};
         for(int i=0;i<items.length;i++){
             String[] it=items[i];
             boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english&&!handMode)
@@ -1065,6 +1165,7 @@ public class ImeService extends InputMethodService{
                     case "WUBI": if(handMode)setHandMode(false);setInputKind(1,false);break;
                     case "STROKE": if(handMode)setHandMode(false);setInputKind(2,false);break;
                     case "HAND": setHandMode(true);break;
+                    case "FIX": showFixOverlay();break;
                     case "HEIGHT": showHeightOverlay();break;
                 }
             });
@@ -1097,6 +1198,93 @@ public class ImeService extends InputMethodService{
         bg.setColor(dark?0xFF2E2F38:0xFFF0F1F6);bg.setCornerRadius(dp(8));
         tv.setBackground(bg);
         return tv;
+    }
+    /** Explicit pick-again entry （改错字， v2.7.4): tap-to-fix in the
+     *  editor is undiscoverable and some apps swallow the cursor
+     *  event, so the layout dropdown also lists recently committed
+     *  characters/words; tapping one locates it in the editor
+     *  (nearest occurrence to the cursor) and re-opens its
+     *  candidates for replacement. */
+    private void showFixOverlay(){
+        hideLayoutDropdown();
+        if(passwordField){Toast.makeText(this,"密码框不记录，不能改错字",Toast.LENGTH_SHORT).show();return;}
+        if(recentSegs.isEmpty()){
+            Toast.makeText(this,"还没有可改的字，先打几个字再来",Toast.LENGTH_SHORT).show();return;
+        }
+        if(kb==null||root==null||root.getParent()==null)return;
+        ViewGroup frame=(ViewGroup)root.getParent();
+        boolean dark=Prefs.dark(this);
+        layoutDrop=new FrameLayout(this);
+        layoutDrop.setOnClickListener(v->hideLayoutDropdown());
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
+        card.setBackground(bg);card.setElevation(dp(8));
+        card.setPadding(dp(10),dp(6),dp(10),dp(6));
+        card.setOnClickListener(v->{});
+        TextView title=sans(new TextView(this));
+        title.setText("改错字：点选错的字/词，再点正确的替换");
+        title.setTextSize(14);title.setSingleLine(true);title.setIncludeFontPadding(false);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+        card.addView(title,new LinearLayout.LayoutParams(-1,dp(24)));
+        // recent segments, newest first, de-duplicated, flowing chips
+        List<Seg> segs=new ArrayList<>();Set<String> seen=new HashSet<>();
+        for(Seg seg:recentSegs){
+            if(seen.add(seg.text))segs.add(seg);
+            if(segs.size()>=18)break;
+        }
+        int maxW=getResources().getDisplayMetrics().widthPixels-dp(60);
+        LinearLayout row=null;int rowW=0;
+        for(final Seg seg:segs){
+            TextView tv=chip(seg.text,dark);tv.setTextSize(16);
+            tv.setPadding(dp(10),0,dp(10),0);
+            tv.setOnClickListener(v->{hideLayoutDropdown();fixSeg(seg);});
+            tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),
+                       View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            int w=tv.getMeasuredWidth()+dp(4);
+            if(row==null||rowW+w>maxW){
+                row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+                card.addView(row);rowW=0;
+            }
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(34));
+            lp.setMargins(dp(2),dp(2),dp(2),dp(2));
+            row.addView(tv,lp);rowW+=w;
+        }
+        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(maxW+dp(20),-2);
+        clp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+        clp.topMargin=dp(44);
+        layoutDrop.addView(card,clp);
+        frame.addView(layoutDrop,new FrameLayout.LayoutParams(-1,-1));
+    }
+    /** Locate a committed segment in the editor and re-open it. */
+    private void fixSeg(Seg seg){
+        try{
+            if(ic()==null)return;
+            // finish any composing sentence first (best decode), so
+            // the segment search/replacement never eats live pinyin
+            if(composing.length()>0)commitAllComposing();
+            CharSequence bcs=ic().getTextBeforeCursor(300,0);
+            CharSequence acs=ic().getTextAfterCursor(300,0);
+            String before=bcs==null?"":bcs.toString();
+            String after=acs==null?"":acs.toString();
+            int bi=before.lastIndexOf(seg.text);
+            int ai=after.indexOf(seg.text);
+            if(bi<0&&ai<0){
+                Toast.makeText(this,"输入框里没找到「"+seg.text+"」，可能已删掉或换了输入框",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String gapB="",gapA="";int pre;
+            int distB=bi<0?Integer.MAX_VALUE:before.length()-(bi+seg.text.length());
+            int distA=ai<0?Integer.MAX_VALUE:ai;
+            if(distB<=distA){pre=seg.text.length();gapB=before.substring(bi+seg.text.length());}
+            else{pre=0;gapA=after.substring(0,ai);}
+            openReselect(seg,pre,seg.text.length()-pre,false);
+            if(reselectSeg==seg){reselectGapBefore=gapB;reselectGapAfter=gapA;highlightReselect();}
+            else Toast.makeText(this,"「"+seg.text+"」没有其他候选",Toast.LENGTH_SHORT).show();
+        }catch(Throwable t){logError("fixSeg",t);}
     }
     private void showHeightOverlay(){
         hideLayoutDropdown();
