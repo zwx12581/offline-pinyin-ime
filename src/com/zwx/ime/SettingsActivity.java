@@ -6,6 +6,8 @@ import android.provider.Settings;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.io.*;
+import java.util.*;
+import java.util.zip.GZIPInputStream;
 import java.nio.charset.StandardCharsets;
 
 public class SettingsActivity extends Activity{
@@ -160,6 +162,24 @@ public class SettingsActivity extends Activity{
             startActivityForResult(i,12);
         });
         root.addView(importBtn);
+        // generic-format export of personal lexicon/habits:
+        // plain-text pinyin + word + frequency, importable by
+        // Baidu / Sogou / Rime. Local file only, never uploaded.
+        root.addView(label("个人词库通用格式导出（拼音+词+词频，可导入百度/搜狗/Rime）"));
+        String[][] exports={
+            {"导出通用词表 TXT（拼音\t词\t词频）","ime-user-words.txt","13"},
+            {"导出 Rime 词典（.dict.yaml）","ime-user-words-rime.dict.yaml","14"},
+            {"导出百度/搜狗词表 TXT（词 拼音 词频）","ime-user-words-baidu-sogou.txt","15"}};
+        for(String[] ex:exports){
+            Button eb=new Button(this);eb.setText(ex[0]);
+            final String fileTitle=ex[1];final int req=Integer.parseInt(ex[2]);
+            eb.setOnClickListener(v->{
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.setType("text/plain");i.putExtra(Intent.EXTRA_TITLE,fileTitle);
+                startActivityForResult(i,req);
+            });
+            root.addView(eb);
+        }
         root.addView(status);
 
         // Tools that used to occupy a toolbar row on the keyboard
@@ -233,6 +253,12 @@ public class SettingsActivity extends Activity{
                     os.write(sb.toString().getBytes(StandardCharsets.UTF_8));
                 }
                 Toast.makeText(this,"备份已导出",Toast.LENGTH_SHORT).show();
+            }else if(req>=13&&req<=15){
+                String content=buildWordExport(req);
+                try(OutputStream os=getContentResolver().openOutputStream(data.getData())){
+                    os.write(content.getBytes(StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this,"个人词库已导出（"+exportWordCount+" 条）",Toast.LENGTH_SHORT).show();
             }else if(req==12){
                 String text;
                 try(InputStream is=getContentResolver().openInputStream(data.getData());
@@ -256,6 +282,80 @@ public class SettingsActivity extends Activity{
                 Toast.makeText(this,"备份已导入，重启输入法生效",Toast.LENGTH_SHORT).show();
             }
         }catch(Exception e){Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_SHORT).show();}
+    }
+    private int exportWordCount=0;
+    /** Personal lexicon/habits as plain text: pinyin + word +
+     *  frequency (learned counts + shortcut phrases). Pinyin is
+     *  looked up in the bundled lexicon (per-character fallback).
+     *  Formats: 13 generic TSV, 14 Rime .dict.yaml,
+     *  15 Baidu/Sogou custom-dictionary txt. */
+    private String buildWordExport(int format)throws IOException{
+        SharedPreferences sp=Prefs.sp(this);
+        Map<String,Integer> words=new LinkedHashMap<>();
+        for(String kv:sp.getString("userWords","").split(";")){
+            String[] p=kv.split("=");
+            if(p.length==2&&!p[0].isEmpty())try{
+                words.merge(p[0],Integer.parseInt(p[1]),Integer::sum);
+            }catch(Exception ignored){}
+        }
+        for(String ph:sp.getString("phrases","").split("\u0002"))
+            if(!ph.trim().isEmpty())words.merge(ph.trim(),1,Integer::sum);
+        // pinyin lookup: stream the bundled lexicon once, keep only
+        // words we need (plus single chars for the fallback)
+        Set<String> need=new HashSet<>();
+        for(String w:words.keySet()){
+            need.add(w);
+            for(int i=0;i<w.length();i++)need.add(w.substring(i,i+1));
+        }
+        Map<String,String> pyOf=new HashMap<>();
+        try(BufferedReader r=new BufferedReader(new InputStreamReader(
+                new GZIPInputStream(getAssets().open("lexicon.tsv.gz")),StandardCharsets.UTF_8))){
+            String line;
+            while((line=r.readLine())!=null){
+                String[] p=line.split("\t");
+                if(p.length>=2&&need.contains(p[0])&&!pyOf.containsKey(p[0]))
+                    pyOf.put(p[0],p[1]);
+            }
+        }catch(Exception ignored){/* export still works, pinyin may be blank */}
+        List<String[]> rows=new ArrayList<>(); // word, pinyin(spaced), freq
+        for(Map.Entry<String,Integer> e:words.entrySet()){
+            String w=e.getKey(),py=pyOf.get(w);
+            if(py==null){
+                if(w.matches("[A-Za-z][A-Za-z' ]*"))py=w.toLowerCase(Locale.ROOT);
+                else{
+                    StringBuilder sb=new StringBuilder();boolean ok=true;
+                    for(int i=0;i<w.length();i++){
+                        String cp=pyOf.get(w.substring(i,i+1));
+                        if(cp==null){ok=false;break;}
+                        if(sb.length()>0)sb.append(' ');
+                        sb.append(cp);
+                    }
+                    py=ok?sb.toString():"";
+                }
+            }
+            rows.add(new String[]{w,py,String.valueOf(Math.max(1,e.getValue()))});
+        }
+        rows.sort((a,b)->{
+            int c=Integer.compare(Integer.parseInt(b[2]),Integer.parseInt(a[2]));
+            return c!=0?c:a[0].compareTo(b[0]);
+        });
+        exportWordCount=rows.size();
+        StringBuilder sb=new StringBuilder();
+        if(format==14){
+            sb.append("---\nname: ime_user_words\nversion: \"1.0\"\nsort: by_weight\n...\n");
+            for(String[] r:rows)
+                sb.append(r[0]).append('\t').append(r[1]).append('\t').append(r[2]).append('\n');
+        }else if(format==15){
+            for(String[] r:rows)
+                sb.append(r[0]).append(' ').append(r[1].replace(" ",""))
+                  .append(' ').append(r[2]).append('\n');
+        }else{
+            sb.append("# 个人词库通用词表：拼音\t词\t词频（离线拼音输入法导出，可导入百度/搜狗/Rime）\n");
+            for(String[] r:rows)
+                sb.append(r[1].replace(" ","")).append('\t').append(r[0])
+                  .append('\t').append(r[2]).append('\n');
+        }
+        return sb.toString();
     }
     private TextView label(String t){TextView tv=new TextView(this);tv.setText(t);tv.setPadding(0,36,0,8);return tv;}
 }
