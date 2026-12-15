@@ -629,7 +629,10 @@ public class ImeService extends InputMethodService{
                     // live in the left column / symbol keyboard
                 }else if(isEnglish){
                     disp=comp;
-                    for(String w:engine.englishCandidates(comp,20))cands.add(new Engine.Cand(w,comp.length()));
+                    // abc association OFF by default: letter-by-letter,
+                    // no word candidates; abc underlined = association on
+                    if(kb!=null&&kb.englishAssoc)
+                        for(String w:engine.englishCandidates(comp,20))cands.add(new Engine.Cand(w,comp.length()));
                 }else if(isNine){
                     disp=engine.bestPy9(comp,last,forced).replaceAll("[0-9]","");
                     cands=engine.candidates9C(comp,last,30,forced);
@@ -860,6 +863,7 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){kb.assocOn=assocOn;kb.invalidate();}
                 refreshCandidates();return;
             case "VOICE": toggleVoice();return;
+            case "ABCASSOC": refreshCandidates();return;
             case "VOICE_START": startVoice();return;
             case "VOICE_END": stopVoice();return;
             case "LAYOUT": onKey("LAYOUT");return;

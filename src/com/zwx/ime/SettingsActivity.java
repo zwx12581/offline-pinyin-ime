@@ -185,7 +185,7 @@ public class SettingsActivity extends Activity{
 
         root.addView(label("关于与第三方声明"));
         TextView about=new TextView(this);
-        about.setText("离线拼音输入法 v2.5.5\n"
+        about.setText("离线拼音输入法 v2.5.6\n"
           +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
           +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
           +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"

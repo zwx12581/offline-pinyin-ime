@@ -55,6 +55,7 @@ public class KeyboardView extends View{
      *  itself is untouched by language switching. */
     public boolean effectiveNine(){return nine&&!english;}
     public boolean assocOn=true; // 智能联想 toggle, state shown on the key
+    public boolean englishAssoc=false; // abc toggle: English word association (default off = letter by letter)
     public float heightScale=1f;
     public float fontScale=1f; // user font-size setting
     private float fs(float v){return dp(v)*fontScale;} // user keyboard-height setting (0.7-1.4)
@@ -320,16 +321,33 @@ public class KeyboardView extends View{
             add(x,by,u*1.8f,bh,"DEL","⌫","");
             return;
         }
-        if(mode==2||mode==3){
-            String[][] grid=mode==2?
-              new String[][]{{"1","2","3","DEL"},{"4","5","6","，"},{"7","8","9","。"},{"ABC","0",".","ENTER"}}:
-              new String[][]{{"7","8","9","÷","DEL"},{"4","5","6","×","C"},{"1","2","3","-","("},{"ABC","0",".","=","+"}};
-            int cols=grid[0].length;
-            float kw=(W-pad*2-gap*(cols-1))/cols;
-            for(int r=0;r<4;r++)for(int c=0;c<cols;c++){
+        if(mode==2){
+            // Number keyboard (screenshot): left + - × / column,
+            // centre 1-9, right 删除/@/./换行， bottom 符号/返回/0/空格/换行
+            String[][] grid={{"+","1","2","3","DEL"},
+                             {"-","4","5","6","@"},
+                             {"×","7","8","9","."}};
+            float kw=(W-pad*2-gap*4)/5f;
+            for(int r=0;r<3;r++)for(int c=0;c<5;c++){
                 String t=grid[r][c];
-                String code=t.equals("DEL")?"DEL":t.equals("ENTER")?"ENTER":t.equals("ABC")?"ABC":(mode==3?"CALC:"+t:t);
-                String label=t.equals("DEL")?"⌫":t.equals("ENTER")?"换行":t.equals("ABC")?"返回":t.equals("C")?"清空":t;
+                add(pad+c*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,
+                    t.equals("DEL")?"DEL":t,t.equals("DEL")?"⌫":t,"");
+            }
+            float by=dp(topHeightDp())+dp(6)+3*kh, bh=kh-gap;
+            float u=(W-pad*2-gap*5)/10f, x=pad;
+            String[][] bot={{"/","/","1.2"},{"SYM","符号","1.4"},{"ABC","返回","1.4"},
+                            {"0","0","1.4"},{"SPACE","空格","2.4"},{"ENTER","换行","2.2"}};
+            for(String[] k:bot){float w=u*Float.parseFloat(k[2]);
+                add(x,by,w,bh,k[0],k[1],"");x+=w+gap;}
+            return;
+        }
+        if(mode==3){
+            String[][] grid={{"7","8","9","÷","DEL"},{"4","5","6","×","C"},{"1","2","3","-","("},{"ABC","0",".","=","+"}};
+            float kw=(W-pad*2-gap*4)/5f;
+            for(int r=0;r<4;r++)for(int c=0;c<5;c++){
+                String t=grid[r][c];
+                String code=t.equals("DEL")?"DEL":t.equals("ABC")?"ABC":"CALC:"+t;
+                String label=t.equals("DEL")?"⌫":t.equals("ABC")?"返回":t.equals("C")?"清空":t;
                 add(pad+c*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,code,label,"");
             }
             return;
@@ -427,11 +445,15 @@ public class KeyboardView extends View{
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
             effectiveNine()?
             new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"ASSOC","联想","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"}}:
+            english?
+            // English 26 bottom (screenshot): 符/123/abc/空格（麦克风）/，/中英/换行
+            // abc toggles English word association (underline = on)
+            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SPACE",spaceLabel,"3.3"},{"，","，","0.9"},{"LANG","中/英","1.2"},{"ENTER","换行","1.1"}}:
             new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
         for(String[] k:keys){
             if(sideW>0&&k[0].equals("ENTER"))continue; // tall enter already placed
             float w=u*Float.parseFloat(k[2]);
-            add(x,y,w,h,k[0],k[1],k[0].equals("ASSOC")?(assocOn?"开":"关"):"");
+            add(x,y,w,h,k[0],k[1],k[0].equals("ASSOC")?(assocOn?"开":"关"):k[0].equals("SPACE")?"🎤":"");
             x+=w+gap;
         }
     }
@@ -483,6 +505,11 @@ public class KeyboardView extends View{
             p.setTextSize(size);
             Paint.FontMetrics fm=p.getFontMetrics();
             cv.drawText(label,r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
+            if(code.equals("ABCASSOC")&&englishAssoc){
+                p.setColor(accent());
+                float uw=p.measureText(label);
+                cv.drawRect(r.centerX()-uw/2,r.centerY()+dp(11),r.centerX()+uw/2,r.centerY()+dp(13),p);
+            }
             // tiny muted corner hint (digit / mic), Baidu style — never competes with the letter
             if(!sub.isEmpty()){
                 p.setColor(muted());
@@ -950,6 +977,8 @@ public class KeyboardView extends View{
                         String dc=codes.get(downIdx);
                         if(dc.startsWith("SYMCAT:")){symCat=Integer.parseInt(dc.substring(7));symScroll=0;invalidate();}
                         else if(dc.equals("SYMLOCK")){symLock=!symLock;invalidate();}
+                        else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;invalidate();
+                            if(listener!=null)listener.onTool("ABCASSOC");}
                         else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
                             listener.onKey(dc);
                     }
