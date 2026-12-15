@@ -210,6 +210,7 @@ public class ImeService extends InputMethodService{
                 ic().commitText(cand.text,1);
             }
             ic().endBatchEdit();
+            lastCommitAt=System.currentTimeMillis(); // its cursor echo must not re-open reselect
             seg.text=cand.text; // re-tapping it re-opens with the new text
             assocCleared=false;
             CharSequence bc=ic().getTextBeforeCursor(20,0);
@@ -241,8 +242,24 @@ public class ImeService extends InputMethodService{
             if(passwordField||handMode||ic()==null||recentSegs.isEmpty())return;
             // tap inside the composing pinyin itself: not a committed segment
             if(candidatesStart>=0&&newSelStart>=candidatesStart)return;
+            // v2.6.8 field bug (three symptoms, one root cause): our
+            // OWN commitText echoes back here as a cursor move landing
+            // right after the just-picked segment, and it was mistaken
+            // for the user tapping that segment to re-pick it.
+            // openReselect then replaced the candidate row + pinyin
+            // bubble with the segment's alternatives and candGen++
+            // killed the pending refresh, so (1) the remaining
+            // sentence pinyin vanished until delete forced a refresh,
+            // (2) a candidate-page pick looked like it had not entered
+            // the input box until tapped again on the 9-key page, and
+            // (3) even a single 9-key character needed two taps.
+            // The echo arrives right after the commit; a genuine user
+            // tap on a wrong character comes later. Suppress the echo
+            // window entirely (selection/long-press is not an echo).
+            long sinceCommit=System.currentTimeMillis()-lastCommitAt;
+            if(newSelStart==newSelEnd&&sinceCommit<600)return;
             boolean moved=oldSelStart!=newSelStart||oldSelEnd!=newSelEnd;
-            boolean settled=System.currentTimeMillis()-lastCommitAt>1200;
+            boolean settled=sinceCommit>1200;
             if(newSelStart!=newSelEnd){
                 CharSequence selCs=ic().getSelectedText(0);
                 if(selCs!=null){
@@ -883,7 +900,17 @@ public class ImeService extends InputMethodService{
             adjustForced(0,consumed,0);
             composing.setLength(0);composing.append(rest);
             commit(cand.text); // replaces the editor composing region
-            setComp(nine?"":engine.segmentDisplay(rest));
+            // Remaining pinyin must stay visible IMMEDIATELY (bubble +
+            // editor composing region), not only when the async
+            // candidate refresh lands: in between, the commit's cursor
+            // echo could be misread and the rest looked deleted
+            // (v2.6.8). 9-key included: decode the rest synchronously
+            // on this tap, same as composingDisplay().
+            String restDisp=composingDisplay();
+            setComp(restDisp);
+            if(ic()!=null&&!restDisp.isEmpty()){
+                ic().setComposingText(restDisp,1);composingShown=true;
+            }
         }
         refreshCandidates();
     }
@@ -1449,6 +1476,15 @@ public class ImeService extends InputMethodService{
         commit(text);
         composing.setLength(0);composing.append(suffix);
         expandFilter=null;expandSylIdx=0;
+        // candidate-page pick enters the input box at once and the
+        // remaining pinyin shows immediately (see pick(), v2.6.8)
+        if(suffix.length()>0){
+            String disp=composingDisplay();
+            setComp(disp);
+            if(ic()!=null&&!disp.isEmpty()){
+                ic().setComposingText(disp,1);composingShown=true;
+            }
+        }else setComp("");
         refreshCandidates();
     }
     /** Keyboard height, adjustable right from the toolbar (live). */
