@@ -1771,6 +1771,12 @@ public class ImeService extends InputMethodService{
             case "VOICE_END": stopVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;setComp("");kb.requestLayout();kb.invalidate();return;
         }
+        if(code.equals("POPUP:'")){
+            // ' picked from a long-press popup (9-key @# / 26-key . key):
+            // syllable separator, not a committed apostrophe (English
+            // mode still commits it via the SEP case)
+            onKey("SEP");return;
+        }
         if(code.startsWith("DIGIT:")||code.startsWith("POPUP:")){
             // long-press popup pick (digit/symbol/toned pinyin): settle any
             // composing pinyin first, then commit the picked character

@@ -136,7 +136,7 @@ public class KeyboardView extends View{
     /** 9-key digit -> digit + lower/upper letters of that key (no symbols).
      *  Slide to select, release to commit. */
     private static final String[][] NINE_POPUP={
-        {"1","@","#"},                       // 1 (@# key): digit + the @ # on the key face
+        {"1","@","#","'"},                   // 1 (@# key): digit + @ # + ' syllable separator (xi'an)
         {"2","a","b","c","A","B","C"},       // 2 ABC
         {"3","d","e","f","D","E","F"},       // 3 DEF
         {"4","g","h","i","G","H","I"},       // 4 GHI
@@ -187,8 +187,8 @@ public class KeyboardView extends View{
         }
         if(code.equals("SYM")&&effectiveNine())return NINE_POPUP[0];
         // 26-key key right of space: tap = . (default), long-press
-        // popup slide to , (screenshot: both symbols on the key face)
-        if(code.equals("PERIOD"))return new String[]{".",","};
+        // popup slide to , then ' syllable separator (xi'an vs xian)
+        if(code.equals("PERIOD"))return new String[]{".",",","'"};
         if(code.length()==1&&Character.isLetter(code.charAt(0)))return letterPopup(code.charAt(0));
         return null;
     }
@@ -482,17 +482,20 @@ public class KeyboardView extends View{
         float avail=W-pad*2-(sideW>0?sideW+gap:0);
         float x=pad;
         String spaceLabel=english?"English":"空格"; // it IS the space key: label it 空格, never 拼音
-        // 9-key bottom row (screenshot): 符号 | 123 | 空格（麦克风）| 中/英 | 换行
-        // (联想 toggle lives in Settings now)
+        // 9-key bottom row (Baidu screenshot): 符号 | 123 | 空格（麦克风）| 中/英,
+        // tall 换行/搜索 in the right column. No ' separator key taking
+        // space left of 空格: separator lives in long-press popups
+        // (9-key: long-press @#; 26-key: long-press the . key).
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER",enterLabel(),"1.3"}}:
             effectiveNine()?
-            new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SEP","'","0.8"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.8"}}:
+            new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SPACE",spaceLabel,"4.7"},{"LANG","中/英","1.8"}}:
             english?
-            // English 26 bottom (screenshot): 符/123/abc/空格（麦克风）/，/中英/换行
+            // English 26 bottom (Baidu screenshot): 符/123/abc/空格（麦克风）/./中英/换行
             // abc toggles English word association (underline = on)
-            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"2.6"},{"PERIOD",".","0.9"},{"LANG","中/英","1.2"},{"ENTER",enterLabel(),"1.1"}}:
-            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"2.5"},{"PERIOD",".","0.9"},{"LANG","中/英","1.5"},{"ENTER",enterLabel(),"1.5"}};
+            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SPACE",spaceLabel,"3.3"},{"PERIOD",".","0.9"},{"LANG","中/英","1.2"},{"ENTER",enterLabel(),"1.1"}}:
+            // Chinese 26 bottom (Baidu): 符号/123/空格（麦克风）/./中英/换行
+            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.2"},{"PERIOD",".","0.9"},{"LANG","中/英","1.5"},{"ENTER",enterLabel(),"1.5"}};
         // unit from actual key count + weights: the old fixed
         // (avail-4 gaps)/10 pushed the 7-key English row past the
         // right screen edge (enter key clipped, left side slack)
