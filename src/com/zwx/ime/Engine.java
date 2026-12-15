@@ -296,6 +296,30 @@ public class Engine {
         for(Object[] o:scored){out.add((String)o[0]); if(out.size()>=limit)break;}
         return new ArrayList<>(out);
     }
+    /** Display form of composing pinyin with syllable separators, e.g. ni'hao. */
+    public String segmentDisplay(String py){
+        if(py==null||py.isEmpty())return "";
+        StringBuilder out=new StringBuilder();
+        int i=0;
+        while(i<py.length()){
+            int best=0;
+            for(int j=Math.min(py.length(),i+6);j>i;j--)
+                if(syllables.contains(py.substring(i,j))){best=j;break;}
+            if(best==0){out.append(py.substring(i));break;}
+            if(out.length()>0)out.append('\'');
+            out.append(py,i,best); i=best;
+        }
+        return out.toString();
+    }
+    /** Best-matching pinyin for a 9-key digit code (for composing display). */
+    public String bestPy9(String code,String prev){
+        if(byCode==null)candidates9(code,prev,1);
+        List<Entry> exact=byCode.get(code);
+        if(exact==null||exact.isEmpty())return code;
+        Entry best=null;double bs=-1e18;
+        for(Entry e:exact){double s=score(e,prev)-0.6*Math.abs(e.py.length()-code.length());if(s>bs){bs=s;best=e;}}
+        return best==null?code:segmentDisplay(best.py);
+    }
     /** Association after committing a word: words starting with last char. */
     public List<String> associate(String prev,int limit){
         if(prev==null||prev.isEmpty()) return Collections.emptyList();

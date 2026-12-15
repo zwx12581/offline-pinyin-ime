@@ -15,6 +15,10 @@ public class ImeService extends InputMethodService{
     private KeyboardView kb;
     private HandwritingView hw;
     private LinearLayout root,candBar,panelBox,toolBar;
+    private HorizontalScrollView toolScroll;
+    private TextView expandBtn;
+    private boolean composingShown=false;
+    private String pendingKey=""; private int pendingIdx=-1; private long pendingTime=0;
     private TextView compView;
     private HorizontalScrollView candScroll;
     private StringBuilder composing=new StringBuilder();
@@ -91,26 +95,40 @@ public class ImeService extends InputMethodService{
             }catch(Exception ignored){}
         }
     }
+    private TextView sans(TextView tv){tv.setTypeface(android.graphics.Typeface.SANS_SERIF);return tv;}
     // ---------- view ----------
     public View onCreateInputView(){
         applyFuzzy();
         boolean dark=Prefs.dark(this);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(dark?0xFF17181C:0xFFECEEF3);
-        compView=new TextView(this);
-        compView.setTextSize(15);compView.setPadding(dp(12),dp(4),dp(12),0);
+        // candidate row (Baidu style): composing pinyin on the left,
+        // candidates scroll in the middle, expand/collapse button on the right
+        LinearLayout candRow=new LinearLayout(this);candRow.setOrientation(LinearLayout.HORIZONTAL);
+        candRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        compView=sans(new TextView(this));
+        compView.setTextSize(16);compView.setPadding(dp(12),0,dp(6),0);
+        compView.setSingleLine(true);compView.setEllipsize(android.text.TextUtils.TruncateAt.START);
         compView.setTextColor(dark?0xFF9DB8E8:0xFF3B7DFF);
-        root.addView(compView);
+        candRow.addView(compView,new LinearLayout.LayoutParams(0,-2,0.9f));
         candScroll=new HorizontalScrollView(this);
         candScroll.setHorizontalScrollBarEnabled(false);
         candBar=new LinearLayout(this);candBar.setOrientation(LinearLayout.HORIZONTAL);
+        candBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
         candScroll.addView(candBar);
-        root.addView(candScroll,new LinearLayout.LayoutParams(-1,dp(46)));
+        candRow.addView(candScroll,new LinearLayout.LayoutParams(0,-1,3f));
+        expandBtn=sans(new TextView(this));
+        expandBtn.setText("∨");expandBtn.setTextSize(18);
+        expandBtn.setPadding(dp(14),dp(8),dp(14),dp(8));
+        expandBtn.setTextColor(dark?0xFFC9CDD6:0xFF444854);
+        expandBtn.setOnClickListener(v->{feedback();onTool("EXPAND");});
+        candRow.addView(expandBtn);
+        root.addView(candRow,new LinearLayout.LayoutParams(-1,dp(48)));
         toolBar=new LinearLayout(this);toolBar.setOrientation(LinearLayout.HORIZONTAL);
-        HorizontalScrollView toolScroll=new HorizontalScrollView(this);
+        toolScroll=new HorizontalScrollView(this);
         toolScroll.setHorizontalScrollBarEnabled(false);
         toolScroll.addView(toolBar);
-        root.addView(toolScroll,new LinearLayout.LayoutParams(-1,dp(40)));
+        root.addView(toolScroll,new LinearLayout.LayoutParams(-1,dp(38)));
         buildToolBar(dark);
         panelBox=new LinearLayout(this);panelBox.setOrientation(LinearLayout.VERTICAL);
         panelBox.setVisibility(View.GONE);
@@ -152,7 +170,7 @@ public class ImeService extends InputMethodService{
         LinearLayout hwBar=new LinearLayout(this);hwBar.setOrientation(LinearLayout.HORIZONTAL);
         hwBar.setVisibility(View.GONE);hwBar.setTag("hwBar");
         for(String t:new String[]{"返回键盘","重写","退一笔","空格","删除","回车"}){
-            Button b=new Button(this);b.setText(t);b.setTextSize(14);
+            Button b=new Button(this);b.setTypeface(android.graphics.Typeface.SANS_SERIF);b.setText(t);b.setTextSize(14);b.setTypeface(android.graphics.Typeface.SANS_SERIF);
             b.setOnClickListener(v->{
                 switch(t){
                     case "返回键盘": setHandMode(false);break;
@@ -171,9 +189,9 @@ public class ImeService extends InputMethodService{
     }
     private void buildToolBar(boolean dark){
         toolBar.removeAllViews();
-        String[][] tools={{"展开","EXPAND"},{"剪贴板","CLIP"},{"短语","PHRASE"},{"😀","EMOJI"},{"数字","NUM"},{"计算","CALC"},{"游戏","GAME"},{"🔐密码库","VAULT"}};
+        String[][] tools={{"手写","HAND"},{"🎤语音","VOICE"},{nine?"26键":"9键","LAYOUT"},{"剪贴板","CLIP"},{"短语","PHRASE"},{"😀","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"🔐密码库","VAULT"}};
         for(String[] t:tools){
-            TextView tv=new TextView(this);tv.setText(t[0]);tv.setTextSize(14);
+            TextView tv=sans(new TextView(this));tv.setText(t[0]);tv.setTextSize(14);
             tv.setPadding(dp(14),dp(8),dp(14),dp(8));
             tv.setTextColor(dark?0xFFC9CDD6:0xFF444854);
             String act=t[1];
@@ -193,14 +211,14 @@ public class ImeService extends InputMethodService{
     }
     private InputConnection ic(){return getCurrentInputConnection();}
     private void commit(String text){
-        if(ic()!=null)ic().commitText(text,1);
+        if(ic()!=null){if(composingShown){ic().finishComposingText();composingShown=false;}ic().commitText(text,1);}
         if(passwordField)return; // never learn/record in password fields
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
         if(text.length()>=1&&text.charAt(0)>0x4e00){engine.learn(text);saveUser();}
     }
     private void deleteOne(){
-        if(composing.length()>0){composing.deleteCharAt(composing.length()-1);refreshCandidates();}
+        if(composing.length()>0){composing.deleteCharAt(composing.length()-1);pendingKey="";pendingIdx=-1;refreshCandidates();}
         else if(ic()!=null)ic().deleteSurroundingText(1,0);
     }
     private void enter(){
@@ -209,31 +227,47 @@ public class ImeService extends InputMethodService{
     }
     private void pickFirst(){if(!currentCands.isEmpty())pick(currentCands.get(0));}
     private void pick(String cand){
+        composing.setLength(0);pendingKey="";pendingIdx=-1;
         commit(cand);
-        composing.setLength(0);
         compView.setText("");
+        if(toolScroll!=null)toolScroll.setVisibility(View.VISIBLE);
         showCandidates(passwordField?Collections.emptyList():engine.associate(lastCommitted,10),false);
     }
+    private String composingDisplay(){
+        if(composing.length()==0)return "";
+        if(nine&&!english&&!passwordField)return engine.bestPy9(composing.toString(),lastCommitted);
+        if(english||passwordField)return composing.toString();
+        return engine.segmentDisplay(composing.toString());
+    }
     private void refreshCandidates(){
-        if(passwordField){compView.setText("🔐 密码框：英文键盘，不联想不记录");showCandidates(Collections.emptyList(),false);return;}
-        compView.setText(composing.toString());
+        if(toolScroll!=null)toolScroll.setVisibility(composing.length()>0?View.GONE:View.VISIBLE);
+        if(passwordField){compView.setText("🔐");showCandidates(Collections.emptyList(),false);return;}
+        String disp=composingDisplay();
+        compView.setText(disp);
+        if(ic()!=null){
+            if(disp.isEmpty()){if(composingShown){ic().finishComposingText();composingShown=false;}}
+            else{ic().setComposingText(disp,1);composingShown=true;}
+        }
         if(composing.length()==0){showCandidates(engine.associate(lastCommitted,10),false);return;}
         List<String> cands;
-        if(nine&&!english)cands=engine.candidates9(composing.toString(),lastCommitted,30);
+        if(english)cands=engine.englishCandidates(composing.toString(),20);
+        else if(nine)cands=engine.candidates9(composing.toString(),lastCommitted,30);
         else cands=engine.candidates(composing.toString(),lastCommitted,30);
         showCandidates(cands,false);
     }
     private void showCandidates(List<String> cands,boolean hand){
         currentCands=new ArrayList<>(cands);
+        if(compView!=null&&compView.getLayoutParams() instanceof LinearLayout.LayoutParams)
+            ((LinearLayout.LayoutParams)compView.getLayoutParams()).weight=cands.isEmpty()?3f:0.9f;
         candBar.removeAllViews();
         boolean dark=Prefs.dark(this);
         for(int i=0;i<cands.size();i++){
             String c=cands.get(i);
-            TextView tv=new TextView(this);
+            TextView tv=sans(new TextView(this));
             tv.setText(c);tv.setTextSize(19);
             tv.setPadding(dp(14),dp(8),dp(14),dp(8));
             tv.setTextColor(i==0?0xFF3B7DFF:(dark?0xFFF2F3F5:0xFF22242A));
-            if(i==0)tv.setTypeface(null,android.graphics.Typeface.BOLD);
+            if(i==0)tv.setTypeface(android.graphics.Typeface.SANS_SERIF,android.graphics.Typeface.BOLD);
             tv.setOnClickListener(v->{feedback();if(hand){commit(c);hw.clear();}else pick(c);});
             candBar.addView(tv);
         }
@@ -241,10 +275,10 @@ public class ImeService extends InputMethodService{
     }
     // ---------- panels ----------
     private String openPanel="";
-    private void hidePanel(){openPanel="";if(panelBox!=null){panelBox.setVisibility(View.GONE);panelBox.removeAllViews();}if(kb!=null)kb.setVisibility(handMode?View.GONE:View.VISIBLE);}
+    private void hidePanel(){openPanel="";if(expandBtn!=null)expandBtn.setText("∨");if(panelBox!=null){panelBox.setVisibility(View.GONE);panelBox.removeAllViews();}if(kb!=null)kb.setVisibility(handMode?View.GONE:View.VISIBLE);}
     private void showPanel(String name){
         if(openPanel.equals(name)){hidePanel();return;}
-        openPanel=name;
+        openPanel=name;if(expandBtn!=null)expandBtn.setText(name.equals("EXPAND")?"∧":"∨");
         panelBox.removeAllViews();panelBox.setVisibility(View.VISIBLE);
         kb.setVisibility(View.GONE);
         switch(name){
@@ -255,7 +289,7 @@ public class ImeService extends InputMethodService{
         }
     }
     private TextView panelTitle(String t){
-        TextView tv=new TextView(this);tv.setText(t);tv.setTextSize(14);
+        TextView tv=sans(new TextView(this));tv.setText(t);tv.setTextSize(14);
         tv.setPadding(dp(12),dp(8),dp(12),dp(4));
         tv.setTextColor(Prefs.dark(this)?0xFF9AA0AE:0xFF666C7A);
         return tv;
@@ -271,7 +305,7 @@ public class ImeService extends InputMethodService{
         List<String> all=currentCands;
         if(composing.length()>0&&!nine)all=engine.candidates(composing.toString(),lastCommitted,60);
         for(String c:all){
-            TextView tv=new TextView(this);tv.setText(c);tv.setTextSize(18);
+            TextView tv=sans(new TextView(this));tv.setText(c);tv.setTextSize(18);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));
             tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
             tv.setOnClickListener(v->{hidePanel();pick(c);});
@@ -282,7 +316,7 @@ public class ImeService extends InputMethodService{
     }
     private LinearLayout wrap(View v){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.addView(v);return l;}
     private void addCloseBtn(){
-        Button b=new Button(this);b.setText("返回键盘");
+        Button b=new Button(this);b.setTypeface(android.graphics.Typeface.SANS_SERIF);b.setText("返回键盘");
         b.setOnClickListener(v->hidePanel());
         panelBox.addView(b);
     }
@@ -307,7 +341,7 @@ public class ImeService extends InputMethodService{
         List<String> hist=clipHistory();
         if(hist.isEmpty())list.addView(panelTitle("暂无记录，复制文字后会出现在这里"));
         for(String t:hist){
-            TextView tv=new TextView(this);tv.setText(t.replace("\n"," "));tv.setTextSize(15);
+            TextView tv=sans(new TextView(this));tv.setText(t.replace("\n"," "));tv.setTextSize(15);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));tv.setMaxLines(2);
             tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
             tv.setOnClickListener(v->{hidePanel();commit(t);});
@@ -316,10 +350,10 @@ public class ImeService extends InputMethodService{
         }
         panelBox.addView(panelScroll(list));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-        Button clear=new Button(this);clear.setText("清空全部");
+        Button clear=new Button(this);clear.setTypeface(android.graphics.Typeface.SANS_SERIF);clear.setText("清空全部");
         clear.setOnClickListener(v->{saveClipHistory(new ArrayList<>());openPanel="";showPanel("CLIP");});
         row.addView(clear,new LinearLayout.LayoutParams(0,dp(44),1));
-        Button close=new Button(this);close.setText("返回键盘");
+        Button close=new Button(this);close.setTypeface(android.graphics.Typeface.SANS_SERIF);close.setText("返回键盘");
         close.setOnClickListener(v->hidePanel());
         row.addView(close,new LinearLayout.LayoutParams(0,dp(44),1));
         panelBox.addView(row);
@@ -338,7 +372,7 @@ public class ImeService extends InputMethodService{
         panelBox.addView(panelTitle("快捷短语（点选上屏，长按删除）"));
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);
         for(String t:phrases()){
-            TextView tv=new TextView(this);tv.setText(t);tv.setTextSize(16);
+            TextView tv=sans(new TextView(this));tv.setText(t);tv.setTextSize(16);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));
             tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
             tv.setOnClickListener(v->{hidePanel();commit(t);});
@@ -347,7 +381,7 @@ public class ImeService extends InputMethodService{
         }
         panelBox.addView(panelScroll(list));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-        Button add=new Button(this);add.setText("＋ 添加短语");
+        Button add=new Button(this);add.setTypeface(android.graphics.Typeface.SANS_SERIF);add.setText("＋ 添加短语");
         add.setOnClickListener(v->{
             EditText et=new EditText(this);et.setHint("输入常用语");
             new AlertDialog.Builder(this).setTitle("添加快捷短语").setView(et)
@@ -357,7 +391,7 @@ public class ImeService extends InputMethodService{
                 }).setNegativeButton("取消",null).show();
         });
         row.addView(add,new LinearLayout.LayoutParams(0,dp(44),1));
-        Button close=new Button(this);close.setText("返回键盘");
+        Button close=new Button(this);close.setTypeface(android.graphics.Typeface.SANS_SERIF);close.setText("返回键盘");
         close.setOnClickListener(v->hidePanel());
         row.addView(close,new LinearLayout.LayoutParams(0,dp(44),1));
         panelBox.addView(row);
@@ -367,7 +401,7 @@ public class ImeService extends InputMethodService{
         String[] emojis="😀 😁 😂 🤣 😊 😍 😘 😎 🤔 😅 😭 😡 👍 👎 👏 🙏 💪 🔥 ❤️ 💔 🎉 🎂 🍺 ☕ 🍚 🐶 🐱 🐢 🌹 🌙 ⭐ ☀️ 🌧️ ⚡ 🚗 ✈️ 🏠 💰 📱 💻 🎮 🏆 ⚽ 🏀 🎵 📷 ✅ ❌ ⚠️ 💯 🙈 🙉 🙊 😴 🤒 🤧 🥳 😇 🤗 🤫 🤐 🙄 😏 😌 😋 🤤 😜 🤪 😳 🥺 😢 😤 🤯 🥶 🥵".split(" ");
         GridLayout grid=new GridLayout(this);grid.setColumnCount(8);
         for(String e:emojis){
-            TextView tv=new TextView(this);tv.setText(e);tv.setTextSize(24);
+            TextView tv=sans(new TextView(this));tv.setText(e);tv.setTextSize(24);
             tv.setPadding(dp(8),dp(8),dp(8),dp(8));
             tv.setOnClickListener(v->{feedback();commit(e);});
             grid.addView(tv);
@@ -377,6 +411,9 @@ public class ImeService extends InputMethodService{
     }
     private void onTool(String act){
         switch(act){
+            case "HAND": setHandMode(true);return;
+            case "VOICE": toggleVoice();return;
+            case "LAYOUT": onKey("LAYOUT");buildToolBar(Prefs.dark(this));return;
             case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);compView.setText("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
@@ -400,9 +437,10 @@ public class ImeService extends InputMethodService{
                 deleteOne();return;
             case "CLEAR": composing.setLength(0);refreshCandidates();return;
             case "ENTER": enter();return;
-            case "SPACE": if(composing.length()>0)pickFirst();else commit(" ");return;
+            case "SPACE": if(composing.length()>0){if(currentCands.isEmpty()){String t=composing.toString();composing.setLength(0);commit(t);refreshCandidates();}else pickFirst();}else commit(" ");return;
             case "SHIFT": kb.shift=!kb.shift;kb.invalidate();return;
             case "SYM": kb.mode=1;kb.invalidate();return;
+            case "123": kb.mode=2;kb.requestLayout();kb.invalidate();return;
             case "ABC": kb.mode=0;kb.requestLayout();kb.invalidate();return;
             case "LAYOUT":
                 nine=!nine;kb.nine=nine;composing.setLength(0);
@@ -415,7 +453,11 @@ public class ImeService extends InputMethodService{
             case "VOICE": toggleVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;compView.setText("");kb.requestLayout();kb.invalidate();return;
         }
-        if(code.startsWith("9:")){composing.append(code.charAt(2));refreshCandidates();return;}
+        if(code.startsWith("DIGIT:")){
+            if(composing.length()>0&&!english&&!passwordField)pickFirst();
+            commit(code.substring(6));refreshCandidates();return;
+        }
+        if(code.startsWith("9:")){nineKey(code.charAt(2));return;}
         if(code.length()==1){
             char ch=code.charAt(0);
             if(passwordField||english&&Character.isLetter(ch)){
@@ -430,6 +472,31 @@ public class ImeService extends InputMethodService{
                 commit(code);
             }
         }
+    }
+    private static final String[] NINE_LETTERS={"","","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
+    private void nineKey(char digit){
+        if(!english&&!passwordField){composing.append(digit);refreshCandidates();return;}
+        // English / password 9-key: multi-tap cycles letters, never shows digits
+        String letters=NINE_LETTERS[digit-'0'];
+        if(letters.isEmpty())return;
+        long now=System.currentTimeMillis();
+        if((""+digit).equals(pendingKey)&&now-pendingTime<900&&composing.length()>0){
+            pendingIdx=(pendingIdx+1)%letters.length();
+            composing.setCharAt(composing.length()-1,letters.charAt(pendingIdx));
+        }else{
+            pendingKey=""+digit;pendingIdx=0;
+            composing.append(letters.charAt(0));
+        }
+        pendingTime=now;
+        if(passwordField){
+            // show pending char as composing, commit it after a pause / next key
+            if(ic()!=null){ic().setComposingText(composing.toString(),1);composingShown=true;}
+            ui.removeCallbacksAndMessages("pw");
+            ui.postAtTime(()->{
+                String t=composing.toString();composing.setLength(0);pendingKey="";pendingIdx=-1;
+                if(!t.isEmpty())commit(t);
+            },"pw",SystemClock.uptimeMillis()+900);
+        }else refreshCandidates();
     }
     private void calcKey(String k){
         if(k.equals("C")){calcExpr.setLength(0);compView.setText("计算器：输入算式，= 出结果上屏");return;}

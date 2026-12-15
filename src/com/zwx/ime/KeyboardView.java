@@ -5,9 +5,14 @@ import android.os.*;
 import android.view.*;
 import java.util.*;
 
-/** Baidu-classic-style keyboard drawn from scratch. Layouts: 26-key, 9-key, symbols,
- *  number pad, calculator, game (compact). Gestures: swipe typing (26-key),
- *  space-bar cursor slide, delete long-press repeat + left-swipe batch delete. */
+/** Baidu-classic-style keyboard drawn from scratch (own artwork, classic layout metrics).
+ *  9-key: left punctuation column (, . ? !), centre 3x3 letters with a tiny muted
+ *  digit in the top-right corner (long-press = digit), right column delete/clear/enter
+ *  (enter spans last row + bottom row). Bottom: 符号 | 123 | 空格(拼音) | 中/英 | 换行.
+ *  26-key: qwerty rows (tiny muted digit corner on top row, long-press = digit),
+ *  shift/delete on row 3, same Baidu bottom row. Digits live on the separate 123 pad.
+ *  Gestures: swipe typing (26-key), space cursor slide, long-press space = voice,
+ *  delete long-press repeat + left-swipe batch delete. Font forced sans-serif. */
 public class KeyboardView extends View{
     public interface Listener{
         void onKey(String code);
@@ -21,37 +26,39 @@ public class KeyboardView extends View{
     public int mode=0; //0 normal 1 symbol 2 number 3 calc 4 game
     public boolean symbol(){return mode==1;}
     private final List<RectF> rects=new ArrayList<>();
-    private final List<String> codes=new ArrayList<>(), labels=new ArrayList<>();
+    private final List<String> codes=new ArrayList<>(), labels=new ArrayList<>(), subs=new ArrayList<>();
     private int pressed=-1;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private float downX,downY,lastX; private long downTime;
     private final StringBuilder swipePath=new StringBuilder();
-    private boolean swiping=false, cursorSliding=false, batchDeleted=false;
+    private boolean swiping=false, cursorSliding=false, batchDeleted=false, longFired=false;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Runnable repeatDel;
-    public KeyboardView(Context c){super(c);}
+    private Runnable repeatDel, longPress;
+    private final List<PointF> trail=new ArrayList<>();
+    public KeyboardView(Context c){super(c);p.setTypeface(Typeface.SANS_SERIF);}
     private int bg(){return dark?0xFF17181C:0xFFECEEF3;}
-    private int keyBg(boolean func){return dark?(func?0xFF26282F:0xFF33363F):(func?0xFFD9DDE6:0xFFFFFFFF);}
+    private int keyBg(boolean func){return dark?(func?0xFF26282F:0xFF34373F):(func?0xFFD9DDE6:0xFFFFFFFF);}
     private int fg(){return dark?0xFFF2F3F5:0xFF22242A;}
+    private int muted(){return dark?0xFF7C8089:0xFF9AA0AE;}
     private int accent(){return 0xFF3B7DFF;}
     protected void onMeasure(int w,int h){
         int width=MeasureSpec.getSize(w);
-        float kh=width*0.115f;
-        float scale=(mode==4)?0.78f:1f;
-        setMeasuredDimension(width,(int)((kh*4+dp(14))*scale));
+        float kh=width*0.122f;
+        float scale=(mode==4)?0.8f:1f;
+        setMeasuredDimension(width,(int)((kh*4+dp(16))*scale));
     }
     private float dp(float v){return v*getResources().getDisplayMetrics().density;}
     private void build(){
-        rects.clear();codes.clear();labels.clear();
-        float W=getWidth(),pad=dp(4),gap=dp(5);
-        float kh=(getHeight()-dp(10))/4f;
+        rects.clear();codes.clear();labels.clear();subs.clear();
+        float W=getWidth(),pad=dp(6),gap=dp(6);
+        float kh=(getHeight()-dp(12))/4f;
         if(mode==1){
-            String[] rows={"1234567890","@#¥%&*+-=","，。！？、；：",""};
+            String[] rows={"1234567890","@#¥%&*+-=","，。！？、；："};
             for(int r=0;r<3;r++){
                 String row=rows[r]; float kw=(W-pad*2-gap*(row.length()-1))/row.length();
-                for(int i=0;i<row.length();i++) add(pad+i*(kw+gap),dp(5)+r*kh,kw,kh-gap,""+row.charAt(i),""+row.charAt(i));
+                for(int i=0;i<row.length();i++) add(pad+i*(kw+gap),dp(6)+r*kh,kw,kh-gap,""+row.charAt(i),""+row.charAt(i),"");
             }
-            bottomRow(W,kh,pad,gap); return;
+            bottomRow(W,kh,pad,gap,0); return;
         }
         if(mode==2||mode==3){
             String[][] grid=mode==2?
@@ -62,86 +69,125 @@ public class KeyboardView extends View{
             for(int r=0;r<4;r++)for(int c=0;c<cols;c++){
                 String t=grid[r][c];
                 String code=t.equals("DEL")?"DEL":t.equals("ENTER")?"ENTER":t.equals("ABC")?"ABC":(mode==3?"CALC:"+t:t);
-                String label=t.equals("DEL")?"⌫":t.equals("ENTER")?"↵":t.equals("ABC")?"返回":t.equals("C")?"清空":t;
-                add(pad+c*(kw+gap),dp(5)+r*kh,kw,kh-gap,code,label);
-            }
-            if(mode==3){
-                // extra row buttons overlaid via bottom strip codes in last row already; add func keys row above? use long labels
+                String label=t.equals("DEL")?"⌫":t.equals("ENTER")?"换行":t.equals("ABC")?"返回":t.equals("C")?"清空":t;
+                add(pad+c*(kw+gap),dp(6)+r*kh,kw,kh-gap,code,label,"");
             }
             return;
         }
         if(nine&&mode!=4){
-            String[][] grid={{"1","2 ABC","3 DEF"},{"4 GHI","5 JKL","6 MNO"},{"7 PQRS","8 TUV","9 WXYZ"}};
-            float colW=W*0.17f, midW=(W-colW*2-pad*2-gap*4)/3f;
-            String[] left={"，","。","？"};
-            for(int r=0;r<3;r++){
-                float y=dp(5)+r*kh;
-                add(pad,y,colW,kh-gap,left[r],left[r]);
-                for(int c=0;c<3;c++){
-                    String t=grid[r][c];
-                    add(pad+colW+gap+c*(midW+gap),y,midW,kh-gap,"9:"+t.charAt(0),t);
-                }
-                if(r==0) add(W-pad-colW,y,colW,kh-gap,"DEL","⌫");
-                if(r==1) add(W-pad-colW,y,colW,kh-gap,"CLEAR","重输");
-                if(r==2) add(W-pad-colW,y,colW,kh-gap,"ENTER","↵");
+            // Baidu 9-key: left punctuation column / centre 3x3 / right func column
+            float sideW=(W-pad*2-gap*4)*0.165f;
+            float midW=(W-pad*2-gap*4-sideW*2)/3f;
+            String[] punct={"，","。","？","！"};
+            float ph=(kh*3-gap)/4f;
+            for(int i=0;i<4;i++)
+                add(pad,dp(6)+i*(ph+gap*0.7f),sideW,ph,punct[i],punct[i],"");
+            String[][] letters={{"@#","ABC","DEF"},{"GHI","JKL","MNO"},{"PQRS","TUV","WXYZ"}};
+            for(int r=0;r<3;r++)for(int c=0;c<3;c++){
+                int digit=r*3+c+1;
+                float x=pad+sideW+gap+c*(midW+gap), y=dp(6)+r*kh;
+                if(r==0&&c==0) add(x,y,midW,kh-gap,"SYM","@#","1");
+                else add(x,y,midW,kh-gap,"9:"+digit,letters[r][c],""+digit);
             }
-            bottomRow(W,kh,pad,gap); return;
+            float rx=W-pad-sideW;
+            add(rx,dp(6),sideW,kh-gap,"DEL","⌫","");
+            add(rx,dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
+            // enter spans row 3 + bottom row, Baidu style
+            add(rx,dp(6)+2*kh,sideW,kh*2-gap,"ENTER","换行","");
+            bottomRow(W,kh,pad,gap,sideW);
+            return;
         }
+        // 26-key, Baidu classic distribution
         String[] rows={"qwertyuiop","asdfghjkl","zxcvbnm"};
+        String digits="1234567890";
+        float kw=(W-pad*2-gap*9)/10f;
         for(int r=0;r<3;r++){
             String row=rows[r];
-            float kw=(W-pad*2-gap*9)/10f;
             float x=pad+(10-row.length())*(kw+gap)/2f;
-            if(r==2){ add(pad,dp(5)+2*kh,kw*1.4f,kh-gap,"SHIFT","⇧"); x=pad+kw*1.4f+gap; }
-            for(int i=0;i<row.length();i++){
-                String ch=""+row.charAt(i);
-                add(x+i*(kw+gap),dp(5)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch);
+            if(r==2){
+                float sw=(W-pad*2-gap*8-kw*7)/2f;
+                add(pad,dp(6)+2*kh,sw,kh-gap,"SHIFT","⇧","");
+                x=pad+sw+gap;
+                for(int i=0;i<row.length();i++){
+                    String ch=""+row.charAt(i);
+                    add(x+i*(kw+gap),dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,"");
+                }
+                add(W-pad-sw,dp(6)+2*kh,sw,kh-gap,"DEL","⌫","");
+            }else{
+                for(int i=0;i<row.length();i++){
+                    String ch=""+row.charAt(i);
+                    add(x+i*(kw+gap),dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,
+                        r==0?""+digits.charAt(i):"");
+                }
             }
-            if(r==2) add(W-pad-kw*1.4f,dp(5)+2*kh,kw*1.4f,kh-gap,"DEL","⌫");
         }
-        bottomRow(W,kh,pad,gap);
+        bottomRow(W,kh,pad,gap,0);
     }
-    private void bottomRow(float W,float kh,float pad,float gap){
-        float y=dp(5)+3*kh, h=kh-gap;
-        float u=(W-pad*2-gap*6)/10f;
-        float x=pad;
-        String[][] keys=mode==1? new String[][]{{"ABC","返回","1.4"},{"SPACE","空格","4.2"},{"，","，","1"},{"。","。","1"},{"DEL","⌫","1.2"},{"ENTER","↵","1.2"}}
-          : mode==4? new String[][]{{"GAME_EXIT","退出游戏","1.6"},{"SPACE","空格","3.4"},{"VOICE","🎤","1"},{"LANG",english?"EN":"中/英","1.3"},{"ENTER","发送","1.7"}}
-          : new String[][]{{"SYM","符号","1.3"},{"LAYOUT",nine?"26键":"9键","1.2"},{"HAND","手写","1.1"},{"SPACE","空格","3.0"},{"VOICE","🎤","0.9"},{"LANG",english?"EN":"中/英","1.2"},{"ENTER","↵","1.3"}};
+    /** Baidu bottom row: 符号 | 123 | 空格(拼音/English) | 中/英 | 换行.
+     *  In 9-key the enter key already occupies the right column (sideW>0). */
+    private void bottomRow(float W,float kh,float pad,float gap,float sideW){
+        float y=dp(6)+3*kh, h=kh-gap;
+        if(mode==4){
+            float u=(W-pad*2-gap*4)/10f, x=pad;
+            String[][] keys={{"GAME_EXIT","退出游戏","1.8"},{"SPACE","空格","3.6"},{"VOICE","🎤","1.1"},{"LANG",english?"EN":"中/英","1.4"},{"ENTER","发送","2.1"}};
+            for(String[] k:keys){float w=u*Float.parseFloat(k[2]);add(x,y,w,h,k[0],k[1],"");x+=w+gap;}
+            return;
+        }
+        float avail=W-pad*2-(sideW>0?sideW+gap:0);
+        float u=(avail-gap*4)/10f, x=pad;
+        String spaceLabel=english?"English":"拼音";
+        String[][] keys=mode==1?
+            new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
+            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
         for(String[] k:keys){
+            if(sideW>0&&k[0].equals("ENTER"))continue; // tall enter already placed
             float w=u*Float.parseFloat(k[2]);
-            add(x,y,w,h,k[0],k[1]); x+=w+gap;
+            add(x,y,w,h,k[0],k[1],k[0].equals("SPACE")?"🎤":"");
+            x+=w+gap;
         }
     }
-    private void add(float x,float y,float w,float h,String code,String label){
-        rects.add(new RectF(x,y,x+w,y+h));codes.add(code);labels.add(label);
+    private void add(float x,float y,float w,float h,String code,String label,String sub){
+        rects.add(new RectF(x,y,x+w,y+h));codes.add(code);labels.add(label);subs.add(sub);
     }
     protected void onDraw(Canvas cv){
         build();
         cv.drawColor(bg());
-        // swipe trail
-        if(swiping&&swipePath.length()>1){
+        if(swiping&&trail.size()>1){
             p.setColor(accent());p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(3));
-            // trail points stored in trail list
             Path path=new Path();
             for(int i=0;i<trail.size();i++){PointF pt=trail.get(i);if(i==0)path.moveTo(pt.x,pt.y);else path.lineTo(pt.x,pt.y);}
             cv.drawPath(path,p);p.setStyle(Paint.Style.FILL);
         }
         for(int i=0;i<rects.size();i++){
-            RectF r=rects.get(i); String code=codes.get(i);
-            boolean func=code.length()>1&&!code.startsWith("9:");
-            p.setColor(i==pressed?(dark?0xFF4A4E5A:0xFFC9D6F5):keyBg(func));
-            if(code.equals("ENTER")) p.setColor(accent());
-            cv.drawRoundRect(r,dp(7),dp(7),p);
-            p.setColor(code.equals("ENTER")?0xFFFFFFFF:fg());
-            String label=labels.get(i);
-            p.setTextSize(label.length()>2?dp(13):(nine&&code.startsWith("9:")?dp(15):dp(19)));
+            RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
+            boolean func=!(code.length()==1||code.startsWith("9:"));
+            boolean send=code.equals("ENTER")&&mode==4;
+            p.setColor(send?accent():(i==pressed?(dark?0xFF4A4E5A:0xFFC9D6F5):keyBg(func)));
+            cv.drawRoundRect(r,dp(8),dp(8),p);
+            p.setColor(send?0xFFFFFFFF:fg());
             p.setTextAlign(Paint.Align.CENTER);
+            float size;
+            if(code.startsWith("9:")||label.equals("@#"))size=dp(19);
+            else if(label.length()==1)size=dp(20);
+            else if(label.length()==2)size=dp(16);
+            else size=dp(14);
+            p.setTextSize(size);
             Paint.FontMetrics fm=p.getFontMetrics();
             cv.drawText(label,r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
+            // tiny muted corner hint (digit / mic), Baidu style — never competes with the letter
+            if(!sub.isEmpty()){
+                p.setColor(muted());
+                if(code.equals("SPACE")){
+                    p.setTextSize(dp(12));p.setTextAlign(Paint.Align.RIGHT);
+                    cv.drawText(sub,r.right-dp(7),r.centerY()-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
+                }else{
+                    p.setTextSize(dp(9));p.setTextAlign(Paint.Align.RIGHT);
+                    cv.drawText(sub,r.right-dp(5),r.top+dp(13),p);
+                }
+                p.setTextAlign(Paint.Align.CENTER);
+            }
         }
     }
-    private final List<PointF> trail=new ArrayList<>();
     private int idxAt(float x,float y){
         for(int i=0;i<rects.size();i++) if(rects.get(i).contains(x,y))return i;
         return -1;
@@ -150,24 +196,36 @@ public class KeyboardView extends View{
         float x=e.getX(),y=e.getY();
         int idx=idxAt(x,y);
         switch(e.getAction()){
-            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_DOWN:{
                 pressed=idx; downX=lastX=x; downY=y; downTime=System.currentTimeMillis();
-                swiping=false; cursorSliding=false; batchDeleted=false;
+                swiping=false; cursorSliding=false; batchDeleted=false; longFired=false;
                 swipePath.setLength(0); trail.clear(); trail.add(new PointF(x,y));
                 if(idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0)))
                     swipePath.append(codes.get(idx));
                 if(listener!=null)listener.onKeyDownFeedback();
-                if(idx>=0&&codes.get(idx).equals("DEL")){
-                    repeatDel=new Runnable(){public void run(){
-                        if(listener!=null)listener.onKey("DEL");
-                        handler.postDelayed(this,90);
-                    }};
-                    handler.postDelayed(repeatDel,450);
+                if(idx>=0){
+                    String code=codes.get(idx), sub=subs.get(idx);
+                    if(code.equals("DEL")){
+                        repeatDel=new Runnable(){public void run(){
+                            if(listener!=null)listener.onKey("DEL");
+                            handler.postDelayed(this,90);
+                        }};
+                        handler.postDelayed(repeatDel,450);
+                    }else if(code.equals("SPACE")){
+                        longPress=()->{longFired=true;if(listener!=null)listener.onKey("VOICE");};
+                        handler.postDelayed(longPress,450);
+                    }else if(sub.length()==1&&Character.isDigit(sub.charAt(0))){
+                        // long-press letter key = its corner digit (Baidu behaviour)
+                        longPress=()->{longFired=true;if(listener!=null)listener.onKey("DIGIT:"+sub);};
+                        handler.postDelayed(longPress,420);
+                    }
                 }
                 invalidate(); return true;
+            }
             case MotionEvent.ACTION_MOVE:{
                 trail.add(new PointF(x,y));
                 String downCode=pressed>=0?codes.get(pressed):"";
+                if(Math.hypot(x-downX,y-downY)>dp(18))stopLong();
                 if(downCode.equals("SPACE")&&Math.abs(x-downX)>dp(14)){
                     cursorSliding=true;
                     if(Math.abs(x-lastX)>=dp(16)){
@@ -193,12 +251,11 @@ public class KeyboardView extends View{
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                stopRepeat();
-                if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null){
+                stopRepeat(); stopLong();
+                if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null&&!longFired){
                     if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
                     else if(cursorSliding||batchDeleted){/* gesture consumed */}
                     else if(pressed>=0&&idx==pressed){
-                        // long-press delete already repeated; avoid extra single delete after repeat fired
                         if(!(codes.get(pressed).equals("DEL")&&System.currentTimeMillis()-downTime>450))
                             listener.onKey(codes.get(pressed));
                     }
@@ -208,4 +265,5 @@ public class KeyboardView extends View{
         return super.onTouchEvent(e);
     }
     private void stopRepeat(){if(repeatDel!=null){handler.removeCallbacks(repeatDel);repeatDel=null;}}
+    private void stopLong(){if(longPress!=null){handler.removeCallbacks(longPress);longPress=null;}}
 }
