@@ -43,6 +43,21 @@ public class SettingsActivity extends Activity{
         nineSw.setChecked(sp.getBoolean("nine",false));
         nineSw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("nine",c).apply());
         root.addView(nineSw);
+        // keyboard height slider (9-key and 26-key, remembered)
+        TextView kbhLabel=new TextView(this);
+        kbhLabel.setText("键盘高度："+sp.getInt("kbHeight",100)+"%（70%–140%，9键/26键都生效）");
+        root.addView(kbhLabel);
+        SeekBar kbh=new SeekBar(this);kbh.setMax(70);kbh.setProgress(sp.getInt("kbHeight",100)-70);
+        kbh.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                int pct=70+prog;
+                sp.edit().putInt("kbHeight",pct).apply();
+                kbhLabel.setText("键盘高度："+pct+"%（70%–140%，9键/26键都生效）");
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        root.addView(kbh);
         // network switch default OFF
         root.addView(label("联网（默认关闭；关闭时零网络请求，排序只用本地记忆+语言模型）"));
         Switch net=new Switch(this); net.setText("允许联网更新模型/词库");
@@ -143,7 +158,7 @@ public class SettingsActivity extends Activity{
             if(req==11){
                 StringBuilder sb=new StringBuilder();
                 sb.append("IME-BACKUP-V1\n");
-                for(String k:new String[]{"userWords","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib"}){
+                for(String k:new String[]{"userWords","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib","kbHeight"}){
                     Object v=sp.getAll().get(k);
                     if(v!=null)sb.append(k).append("=").append(String.valueOf(v).replace("\n"," ")).append("\n");
                 }
@@ -165,7 +180,7 @@ public class SettingsActivity extends Activity{
                     String k=line.substring(0,eq),v=line.substring(eq+1);
                     switch(k){
                         case "userWords": case "phrases": ed.putString(k,v);break;
-                        case "theme": case "vib": try{ed.putInt(k,Integer.parseInt(v.trim()));}catch(Exception ignored){}break;
+                        case "theme": case "vib": case "kbHeight": try{ed.putInt(k,Integer.parseInt(v.trim()));}catch(Exception ignored){}break;
                         case "nine": case "fuzzyZCS": case "fuzzyNL": case "fuzzyNasal": case "fuzzyFH": case "sound":
                             ed.putBoolean(k,Boolean.parseBoolean(v.trim()));break;
                     }

@@ -271,17 +271,84 @@ public class Engine {
         return sb.toString();
     }
     private Map<String,List<Entry>> byCode;
+    private void ensureByCode(){
+        if(byCode!=null)return;
+        byCode=new HashMap<>();
+        for(List<Entry> es:byPy.values()) for(Entry e:es)
+            byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
+        for(List<Entry> l:byCode.values()) l.sort((a,b)->Double.compare(b.score,a.score));
+    }
+    /** 9-key sentence decoding: Viterbi over digit-code segments, so a long
+     *  continuous code (whole sentence typed without picking words) still
+     *  yields candidates instead of an empty bar. Returns best entries. */
+    public List<Entry> decodeBest9(String code,String prev){
+        ensureByCode();
+        int n=code.length();
+        double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
+        int[] back=new int[n+1]; Entry[] bw=new Entry[n+1]; String[] ctx=new String[n+1];
+        ctx[0]=prev==null?"":prev;
+        for(int i=0;i<n;i++){
+            if(dp[i]<=-1e17) continue;
+            for(int j=i+1;j<=Math.min(n,i+24);j++){
+                List<Entry> es=byCode.get(code.substring(i,j));
+                if(es==null) continue;
+                int lim=Math.min(es.size(),14);
+                for(int t=0;t<lim;t++){
+                    Entry e=es.get(t);
+                    double sc=dp[i]+score(e,ctx[i])-0.8;
+                    if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
+                }
+            }
+        }
+        if(dp[n]<=-1e17) return Collections.emptyList();
+        LinkedList<Entry> out=new LinkedList<>();
+        for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
+        return out;
+    }
     public List<String> candidates9(String code,String prev,int limit){
-        if(byCode==null){
-            byCode=new HashMap<>();
-            for(List<Entry> es:byPy.values()) for(Entry e:es)
-                byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
+        ensureByCode();
+        LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
+        // best whole-sentence decode first (long continuous 9-key input)
+        List<Entry> best=decodeBest9(code,prev);
+        if(!best.isEmpty()){
+            StringBuilder sb=new StringBuilder();
+            for(Entry e:best)sb.append(e.word);
+            cand.put(sb.toString(),100.0);
+        }else if(code.length()>2){
+            // incomplete tail: decode longest prefix + association for the tail
+            for(int cut=code.length()-1;cut>=1;cut--){
+                List<Entry> pre=decodeBest9(code.substring(0,cut),prev);
+                if(pre.isEmpty())continue;
+                StringBuilder sb=new StringBuilder();
+                for(Entry e:pre)sb.append(e.word);
+                String tail=code.substring(cut);
+                List<Object[]> assoc=new ArrayList<>();
+                for(Map.Entry<String,List<Entry>> en:byCode.entrySet()){
+                    if(en.getKey().startsWith(tail)&&en.getKey().length()>tail.length()){
+                        Entry e=en.getValue().get(0);
+                        assoc.add(new Object[]{e.word,score(e,prev+sb)});
+                        if(assoc.size()>300)break;
+                    }
+                }
+                assoc.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+                for(Object[] o:assoc){cand.putIfAbsent(sb.toString()+o[0],90.0);if(cand.size()>=8)break;}
+                if(cand.isEmpty())cand.put(sb.toString(),90.0);
+                break;
+            }
         }
         List<Object[]> scored=new ArrayList<>();
-        List<Entry> exact=byCode.get(code);
-        if(exact!=null) for(Entry e:exact) scored.add(new Object[]{e.word,score(e,prev)-0.6*Math.abs(e.py.length()-code.length())});
-        // longer words starting with code (association)
-        if(code.length()>=2){
+        // first-word alternatives (exact segment prefixes)
+        for(int j=1;j<=Math.min(code.length(),24);j++){
+            List<Entry> es=byCode.get(code.substring(0,j));
+            if(es==null)continue;
+            boolean full=(j==code.length());
+            for(int t=0;t<Math.min(es.size(),full?30:8);t++){
+                Entry e=es.get(t);
+                scored.add(new Object[]{e.word,score(e,prev)+(full?0:-1.5-0.1*(code.length()-j))});
+            }
+        }
+        // longer words starting with code (association, short input)
+        if(code.length()>=2&&best.isEmpty()){
             int added=0;
             for(Map.Entry<String,List<Entry>> en:byCode.entrySet()){
                 if(en.getKey().startsWith(code)&&en.getKey().length()>code.length()){
@@ -292,9 +359,11 @@ public class Engine {
             }
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
-        LinkedHashSet<String> out=new LinkedHashSet<>();
-        for(Object[] o:scored){out.add((String)o[0]); if(out.size()>=limit)break;}
-        return new ArrayList<>(out);
+        for(Object[] o:scored){
+            cand.putIfAbsent((String)o[0],(Double)o[1]);
+            if(cand.size()>=limit)break;
+        }
+        return new ArrayList<>(cand.keySet());
     }
     /** Display form of composing pinyin with syllable separators, e.g. ni'hao. */
     public String segmentDisplay(String py){
@@ -311,14 +380,27 @@ public class Engine {
         }
         return out.toString();
     }
-    /** Best-matching pinyin for a 9-key digit code (for composing display). */
+    /** Best-matching pinyin for a 9-key digit code (for composing display).
+     *  Long codes are sentence-decoded so the display shows pinyin, never the
+     *  raw digit string; an undecodable tail is shown after the decoded part. */
     public String bestPy9(String code,String prev){
-        if(byCode==null)candidates9(code,prev,1);
-        List<Entry> exact=byCode.get(code);
-        if(exact==null||exact.isEmpty())return code;
-        Entry best=null;double bs=-1e18;
-        for(Entry e:exact){double s=score(e,prev)-0.6*Math.abs(e.py.length()-code.length());if(s>bs){bs=s;best=e;}}
-        return best==null?code:segmentDisplay(best.py);
+        ensureByCode();
+        List<Entry> best=decodeBest9(code,prev);
+        if(!best.isEmpty()){
+            List<String> syl=new ArrayList<>();
+            for(Entry e:best)syl.addAll(Arrays.asList(e.syl));
+            return String.join("'",syl);
+        }
+        for(int cut=code.length()-1;cut>=1;cut--){
+            List<Entry> pre=decodeBest9(code.substring(0,cut),prev);
+            if(!pre.isEmpty()){
+                List<String> syl=new ArrayList<>();
+                for(Entry e:pre)syl.addAll(Arrays.asList(e.syl));
+                // never show the raw digit tail: composing must be pinyin only
+                return String.join("'",syl);
+            }
+        }
+        return "";
     }
     /** Association after committing a word: words starting with last char. */
     public List<String> associate(String prev,int limit){

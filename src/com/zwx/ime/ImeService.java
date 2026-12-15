@@ -14,7 +14,7 @@ public class ImeService extends InputMethodService{
     private Engine engine;
     private KeyboardView kb;
     private HandwritingView hw;
-    private LinearLayout root,candBar,panelBox,toolBar;
+    private LinearLayout root,candBar,panelBox,toolBar,candRow;
     private HorizontalScrollView toolScroll;
     private TextView expandBtn;
     private boolean composingShown=false;
@@ -107,7 +107,7 @@ public class ImeService extends InputMethodService{
         root.setBackgroundColor(dark?0xFF17181C:0xFFECEEF3);
         // candidate row (Baidu style): composing pinyin on the left,
         // candidates scroll in the middle, expand/collapse button on the right
-        LinearLayout candRow=new LinearLayout(this);candRow.setOrientation(LinearLayout.HORIZONTAL);
+        candRow=new LinearLayout(this);candRow.setOrientation(LinearLayout.HORIZONTAL);
         candRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         compView=sans(new TextView(this));
         compView.setTextSize(16);compView.setPadding(dp(12),0,dp(6),0);
@@ -137,6 +137,7 @@ public class ImeService extends InputMethodService{
         panelBox.setVisibility(View.GONE);
         root.addView(panelBox);
         kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;
+        kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.listener=new KeyboardView.Listener(){
             public void onKey(String code){ImeService.this.onKey(code);}
             public void onSwipe(String letters){
@@ -238,7 +239,10 @@ public class ImeService extends InputMethodService{
     }
     private String composingDisplay(){
         if(composing.length()==0)return "";
-        if(nine&&!english&&!passwordField)return engine.bestPy9(composing.toString(),lastCommitted);
+        if(nine&&!english&&!passwordField){
+            // composing in the editor must be pinyin, never the digit code
+            return engine.bestPy9(composing.toString(),lastCommitted).replaceAll("[0-9]","");
+        }
         if(english||passwordField)return composing.toString();
         return engine.segmentDisplay(composing.toString());
     }
@@ -260,8 +264,15 @@ public class ImeService extends InputMethodService{
     }
     private void showCandidates(List<String> cands,boolean hand){
         currentCands=new ArrayList<>(cands);
-        if(compView!=null&&compView.getLayoutParams() instanceof LinearLayout.LayoutParams)
+        // candidate bar must always be visible with its fixed height,
+        // including 9-key composing (pinyin left + candidates + expand)
+        if(candRow!=null)candRow.setVisibility(View.VISIBLE);
+        if(expandBtn!=null)expandBtn.setVisibility(View.VISIBLE);
+        if(compView!=null&&compView.getLayoutParams() instanceof LinearLayout.LayoutParams){
             ((LinearLayout.LayoutParams)compView.getLayoutParams()).weight=cands.isEmpty()?3f:0.9f;
+            compView.requestLayout();
+            if(candRow!=null)candRow.requestLayout();
+        }
         candBar.removeAllViews();
         boolean dark=Prefs.dark(this);
         for(int i=0;i<cands.size();i++){
@@ -565,6 +576,11 @@ public class ImeService extends InputMethodService{
             CharSequence before=ic().getTextBeforeCursor(20,0);
             lastCommitted=before==null?"":before.toString();
         }
-        if(kb!=null)refreshCandidates();
+        if(kb!=null){
+            // pick up keyboard-height changes made in settings
+            float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
+            if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}
+            refreshCandidates();
+        }
     }
 }

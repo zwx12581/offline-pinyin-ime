@@ -28,6 +28,7 @@ public class KeyboardView extends View{
     }
     public Listener listener;
     public boolean dark=false, nine=false, english=false, shift=false;
+    public float heightScale=1f; // user keyboard-height setting (0.7-1.4)
     public int mode=0; //0 normal 1 symbol 2 number 3 calc 4 game
     public boolean symbol(){return mode==1;}
     private final List<RectF> rects=new ArrayList<>();
@@ -110,7 +111,7 @@ public class KeyboardView extends View{
     protected void onMeasure(int w,int h){
         int width=MeasureSpec.getSize(w);
         float kh=width*0.122f;
-        float scale=(mode==4)?0.8f:1f;
+        float scale=((mode==4)?0.8f:1f)*Math.max(0.7f,Math.min(1.4f,heightScale));
         setMeasuredDimension(width,(int)((kh*4+dp(16))*scale));
     }
     private float dp(float v){return v*getResources().getDisplayMetrics().density;}
@@ -145,9 +146,13 @@ public class KeyboardView extends View{
             float sideW=(W-pad*2-gap*4)*0.165f;
             float midW=(W-pad*2-gap*4-sideW*2)/3f;
             String[] punct={"，","。","？","！"};
-            float ph=(kh*3-gap)/4f;
+            // left column total height == centre 3 rows total (3*kh-gap,
+            // from first row top to third row bottom), split into 4 equal
+            // keys; never extends into the bottom row
+            float pgap=gap*0.7f;
+            float ph=((kh*3-gap)-pgap*3)/4f;
             for(int i=0;i<4;i++)
-                add(pad,dp(6)+i*(ph+gap*0.7f),sideW,ph,punct[i],punct[i],"");
+                add(pad,dp(6)+i*(ph+pgap),sideW,ph,punct[i],punct[i],"");
             String[][] letters={{"@#","ABC","DEF"},{"GHI","JKL","MNO"},{"PQRS","TUV","WXYZ"}};
             for(int r=0;r<3;r++)for(int c=0;c<3;c++){
                 int digit=r*3+c+1;
