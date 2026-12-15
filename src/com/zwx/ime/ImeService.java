@@ -26,6 +26,8 @@ public class ImeService extends InputMethodService{
     private Voice voice;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private List<String> currentCands=new ArrayList<>();
+    private final java.util.concurrent.ExecutorService candExec=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile int candGen=0;
     private ClipboardManager clipboard;
 
     public void onCreate(){
@@ -33,6 +35,8 @@ public class ImeService extends InputMethodService{
         engine=new Engine();
         applyFuzzy();
         new Thread(()->{
+            try{Fonts.get(this);Fonts.bold(this);}catch(Exception ignored){}
+            try{HandwritingView.loadTemplates(this);}catch(Exception ignored){}
             try{
                 engine.load(getAssets().open("lexicon.tsv.gz"));
                 engine.loadBigram(getAssets().open("bigram.tsv.gz"));
@@ -41,7 +45,6 @@ public class ImeService extends InputMethodService{
                 ui.post(this::refreshCandidates);
             }catch(Exception ignored){}
         }).start();
-        HandwritingView.loadTemplates(this);
         voice=new Voice(this);
         nine=Prefs.sp(this).getBoolean("nine",false);
         clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
@@ -145,8 +148,8 @@ public class ImeService extends InputMethodService{
                 String c=currentCands.get(i);
                 if(handMode){commit(c);hw.clear();}else pick(c);
             }
-            public void onTool(String act){try{onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
-            public void onExpand(){try{onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
+            public void onTool(String act){try{ImeService.this.onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
+            public void onExpand(){try{ImeService.this.onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
         };
         root.addView(kb);
         hw=new HandwritingView(this);hw.dark=dark;hw.setVisibility(View.GONE);
@@ -210,7 +213,7 @@ public class ImeService extends InputMethodService{
         composing.setLength(0);pendingKey="";pendingIdx=-1;
         commit(cand);
         setComp("");
-        showCandidates(passwordField?Collections.emptyList():engine.associate(lastCommitted,10),false);
+        refreshCandidates();
     }
     private String composingDisplay(){
         if(composing.length()==0)return "";
@@ -225,19 +228,37 @@ public class ImeService extends InputMethodService{
         try{refreshCandidatesInner();}catch(Throwable t){logError("refreshCandidates",t);}
     }
     private void refreshCandidatesInner(){
-        if(passwordField){setComp("密码");showCandidates(Collections.emptyList(),false);return;}
-        String disp=composingDisplay();
-        setComp(disp);
-        if(ic()!=null){
-            if(disp.isEmpty()){if(composingShown){ic().finishComposingText();composingShown=false;}}
-            else{ic().setComposingText(disp,1);composingShown=true;}
-        }
-        if(composing.length()==0){showCandidates(engine.associate(lastCommitted,10),false);return;}
-        List<String> cands;
-        if(english)cands=engine.englishCandidates(composing.toString(),20);
-        else if(nine)cands=engine.candidates9(composing.toString(),lastCommitted,30);
-        else cands=engine.candidates(composing.toString(),lastCommitted,30);
-        showCandidates(cands,false);
+        if(passwordField){candGen++;setComp("密码");showCandidates(Collections.emptyList(),false);return;}
+        // Candidate computation (Viterbi over the lexicon) runs on a
+        // background thread so key taps / vibration / layout switch on
+        // the UI thread never wait for it. Generation guard drops stale
+        // results when typing fast.
+        final int gen=++candGen;
+        final String comp=composing.toString(), last=lastCommitted;
+        final boolean isNine=nine,isEnglish=english;
+        candExec.execute(()->{
+            try{
+                String disp;
+                if(comp.isEmpty())disp="";
+                else if(isNine&&!isEnglish)disp=engine.bestPy9(comp,last).replaceAll("[0-9]","");
+                else if(isEnglish)disp=comp;
+                else disp=engine.segmentDisplay(comp);
+                List<String> cands;
+                if(comp.isEmpty())cands=engine.associate(last,10);
+                else if(isEnglish)cands=engine.englishCandidates(comp,20);
+                else if(isNine)cands=engine.candidates9(comp,last,30);
+                else cands=engine.candidates(comp,last,30);
+                ui.post(()->{
+                    if(gen!=candGen)return;
+                    setComp(disp);
+                    if(ic()!=null){
+                        if(disp.isEmpty()){if(composingShown){ic().finishComposingText();composingShown=false;}}
+                        else{ic().setComposingText(disp,1);composingShown=true;}
+                    }
+                    showCandidates(cands,false);
+                });
+            }catch(Throwable t){logError("refreshCandidatesAsync",t);}
+        });
     }
     private void showCandidates(List<String> cands,boolean hand){
         currentCands=new ArrayList<>(cands);
@@ -416,7 +437,7 @@ public class ImeService extends InputMethodService{
                 // 26<->9 switch must never crash: clear transient state,
                 // leave symbol/number/calc/game/panel modes, rebuild layout
                 try{
-                    nine=!nine;
+                    nine=!(kb!=null?kb.nine:nine);
                     composing.setLength(0);pendingKey="";pendingIdx=-1;
                     gameMode=false;
                     if(kb!=null){kb.nine=nine;kb.mode=0;kb.resetTouchState();}
@@ -544,7 +565,9 @@ public class ImeService extends InputMethodService{
             CharSequence before=ic().getTextBeforeCursor(20,0);
             lastCommitted=before==null?"":before.toString();
         }
+        nine=Prefs.sp(this).getBoolean("nine",nine);
         if(kb!=null){
+            kb.nine=nine;kb.invalidate();
             // pick up keyboard-height changes made in settings
             float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
             if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}

@@ -120,7 +120,7 @@ public class KeyboardView extends View{
     private RectF expandRect=null;
     private float candContentW=0, toolContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
-    private float topDownX, topDownScroll; private boolean topDragged;
+    private float topDownX, topDownY, topDownScroll; private boolean topDragged;
     public float topHeightDp(){return 86f;} // 48 candidate + 38 toolbar
     public void setCompText(String t){compText=t==null?"":t;invalidate();}
     public void setCandidates(String comp,List<String> cands,boolean hand){
@@ -395,12 +395,13 @@ public class KeyboardView extends View{
         float x=e.getX(),y=e.getY();
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:
-                topTouch=y<dp(48)?1:2; topDownX=x; topDragged=false;
+                topTouch=y<dp(48)?1:2; topDownX=x; topDownY=y; topDragged=false;
+                if(listener!=null)listener.onKeyDownFeedback();
                 topDownScroll=topTouch==1?candScrollX:toolScrollX;
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dx=topDownX-x;
-                if(Math.abs(dx)>dp(8))topDragged=true;
+                if(Math.abs(dx)>dp(16))topDragged=true;
                 if(topDragged){
                     float areaW=getWidth()-(topTouch==1?dp(44):0);
                     float content=topTouch==1?candContentW:toolContentW;
@@ -413,15 +414,16 @@ public class KeyboardView extends View{
             }
             case MotionEvent.ACTION_UP:
                 if(!topDragged&&listener!=null){
-                    listener.onKeyDownFeedback();
                     if(topTouch==1){
-                        if(expandRect!=null&&expandRect.contains(x,y))listener.onExpand();
+                        if(expandRect!=null&&expandRect.contains(topDownX,topDownY))listener.onExpand();
                         else for(int i=0;i<candRects.size();i++)
-                            if(candRects.get(i).contains(x,y)){listener.onCandidate(i);break;}
+                            if(candRects.get(i).contains(topDownX,topDownY)){listener.onCandidate(i);break;}
                     }else{
                         String[][] ts=tools();
-                        for(int i=0;i<toolRects.size()&&i<ts.length;i++)
-                            if(toolRects.get(i).contains(x,y)){listener.onTool(ts[i][1]);break;}
+                        for(int i=0;i<toolRects.size()&&i<ts.length;i++){
+                            RectF r=toolRects.get(i);
+                            if(topDownX>=r.left&&topDownX<r.right){listener.onTool(ts[i][1]);break;}
+                        }
                     }
                 }
                 topTouch=0; return true;
