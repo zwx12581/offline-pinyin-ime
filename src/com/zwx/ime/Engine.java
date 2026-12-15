@@ -23,6 +23,43 @@ public class Engine {
     // ConcurrentModificationException on the UI thread = IME crash.
     // Fix: build into local maps, publish atomically, queries return
     // empty until ready.
+    /** Standard Mandarin toneless syllable table (406 syllables).
+     *  The left column may ONLY ever show syllables from this table:
+     *  every option (same-code, confusable swap, completion, and the
+     *  typed segment itself) is filtered through it, so made-up
+     *  spellings (zhaang, xion, ng, hm, single key letters) can never
+     *  appear as tappable "pinyin" (v2.4.0 field feedback). */
+    private static final Set<String> LEGAL=new HashSet<>(Arrays.asList(
+        "a","ai","an","ang","ao","ba","bai","ban","bang","bao","bei","ben","beng","bi","bian","biao","bie","bin","bing","bo","bu","ca","cai","can","cang","cao","ce","cen","ceng","cha","chai","chan","chang","chao","che","chen","cheng","chi","chong","chou","chu","chua","chuai","chuan","chuang","chui","chun","chuo","ci","cong","cou","cu","cuan","cui","cun","cuo","da","dai","dan","dang","dao","de","dei","den","deng","di","dian","diao","die","ding","diu","dong","dou","du","duan","dui","dun","duo","e","ei","en","eng","er","fa","fan","fang","fei","fen","feng","fo","fou","fu","ga","gai","gan","gang","gao","ge","gei","gen","geng","gong","gou","gu","gua","guai","guan","guang","gui","gun","guo","ha","hai","han","hang","hao","he","hei","hen","heng","hong","hou","hu","hua","huai","huan","huang","hui","hun","huo","ji","jia","jian","jiang","jiao","jie","jin","jing","jiong","jiu","ju","juan","jue","jun","ka","kai","kan","kang","kao","ke","ken","keng","kong","kou","ku","kua","kuai","kuan","kuang","kui","kun","kuo","la","lai","lan","lang","lao","le","lei","leng","li","lia","lian","liang","liao","lie","lin","ling","liu","long","lou","lu","luan","lun","luo","lv","lve","ma","mai","man","mang","mao","me","mei","men","meng","mi","mian","miao","mie","min","ming","miu","mo","mou","mu","na","nai","nan","nang","nao","ne","nei","nen","neng","ni","nian","niang","niao","nie","nin","ning","niu","nong","nou","nu","nuan","nuo","nv","nve","o","ou","pa","pai","pan","pang","pao","pei","pen","peng","pi","pian","piao","pie","pin","ping","po","pou","pu","qi","qia","qian","qiang","qiao","qie","qin","qing","qiong","qiu","qu","quan","que","qun","ran","rang","rao","re","ren","reng","ri","rong","rou","ru","rua","ruan","rui","run","ruo","sa","sai","san","sang","sao","se","sen","seng","sha","shai","shan","shang","shao","she","shei","shen","sheng","shi","shou","shu","shua","shuai","shuan","shuang","shui","shun","shuo","si","song","sou","su","suan","sui","sun","suo","ta","tai","tan","tang","tao","te","teng","ti","tian","tiao","tie","ting","tong","tou","tu","tuan","tui","tun","tuo","wa","wai","wan","wang","wei","wen","weng","wo","wu","xi","xia","xian","xiang","xiao","xie","xin","xing","xiong","xiu","xu","xuan","xue","xun","ya","yan","yang","yao","ye","yi","yin","ying","yo","yong","you","yu","yuan","yue","yun","za","zai","zan","zang","zao","ze","zei","zen","zeng","zha","zhai","zhan","zhang","zhao","zhe","zhen","zheng","zhi","zhong","zhou","zhu","zhua","zhuai","zhuan","zhuang","zhui","zhun","zhuo","zi","zong","zou","zu","zuan","zui","zun","zuo"));
+    public static boolean isLegalSyllable(String s){return s!=null&&LEGAL.contains(s);}
+    private static final Set<String> LEGAL_CODES=new HashSet<>();
+    static{for(String s:LEGAL)LEGAL_CODES.add(digitCode(s));}
+    /** Common-character tiers (现代汉语常用字, highest-frequency first).
+     *  Lexicon scores are WORD frequencies: a very common character
+     *  that rarely stands alone as a word （思/晨/现/机/妈） scores far
+     *  below same-sound strangers and got buried in the candidate
+     *  list. Single-char candidates therefore get a character-
+     *  frequency boost on top of word frequency, exact-pinyin
+     *  priority and sentence context: ranking = 字频 x 拼音匹配 x
+     *  整句上下文. Tier1 = 700 highest-frequency single characters,
+     *  tier2 = next 1800 (常用字表 range) plus surnames/everyday
+     *  characters; derived from lexicon single-char frequency
+     *  filtered to GB2312 common characters. */
+    private static final String COMMON1=
+        "了是在的我他你有和不人这就也说都她上为对到去要中来把还会很得着个一好等地被那年能与又从给而但大将想过里多做后用时下看只以没让并吗它月于最吃再向更新可事走之前所才跟比出由听叫或见高道吧却们请当小谁日呢已使住像家问打该其死您啊起内话便钱太找点成写笑正门书带快号三如买长爱老水开拿真本天每手无路别及站先学因连进则至两此曾各讲字间另回难完者同分米头坐哪些花穿心倒自约作跑种车山二鱼女喝生受干即马杀帮忙早达送总著行张少教待按呀既名外热放仍往国美越处若副岁全称气啦条边远派四茶睡信市占位怕红应离哭拉较低元子么发脸五画错重刚区省非近病强卖段面风读第万今掉西狗变未河菜加次黑指神台部跳儿接王靠共反久刀冷酒相飞忘白南玩性转肉船火类且经属声口金搞据晚光州队旧活常满弄急均仅湖桥懂尽藏谈城药停换县传坏挂安电令办背算件提空军差词明选命直抓借黄海动清落入雨街亲随需剑建半敢场树双初关朝知脚拍任报深取留救骂系设定收唱身诗姓极男座皆除六量式师腿骑戴左党管猫饭包乱挺虽愿言抱甚改怪破线贵乘短意雪顶语杨右宽兵数洞草呆八丢东修假十妈盐血嘴爬图平龙七记洗球伤块游觉原流吓梦哦牛照某赢替望法够云枪瞧恨累啥交岛北弹烧偷凭李方断皮力响鬼几犯肯求冒躺搭须德九归贴冲合眼镇亦糖竟汤林楼追曰炒纸装呈通班度香表墙嘛文考店鸟铁主咬陪轻痛领闻必代村油熟旁搬刺撞英型物房化推吹胜笔毛周片页课青味抢蛋投躲含阿饿灯铺网食银份逼散圆床烟居机举喊理群制战票苦翻烤寄特级摸故似众养脱暖石色治支产歌煮卷慢乡踢俩兼木盖感厚亮喂底赶驻句闹斯折布俺输期官立架守隔体念倍钟射猪供足咱罢府细卡超醒哼绿稍劝具蛇调罪硬封职杯鸡步员逃猜试论贼土善率秒退朱铜蓝扔情抽赚碗塔骗辆存引祝星摆插";
+    private static final String COMMON2=
+        "郡毒酸获跨盯团解值室乃载瞎扑敌刘单查夏史族滑松利圈吻礼状娶易挑擦克汗切纯嗯根汉造欠科虎般涓浜拖项首掌院欲甲锛暗现冰广吨股象亚傻古列哥角惊丹棒器诸碰羊付题叹丁疼公吐编负疯灭牙鞋泥尚宫舞配春港毁集吴爹形忽招练章版叶置泡江田素狼权甜篇穷款粮抬齐滚圣紫操巴套紧臣节端升堂依陈偏核挖箭夹绕奇胖寺摔颇软凡组愈弦怎精帐恶乐租奖福灵民围遭脉混宝摇托扯墓骨世殿蒙醉客刷玉答苏爸伞跪牌拜横窗复瘦闯工层波吸灰湿奔音届捉志谢降艘唐户臭挥社持亿夜透敲锅沙纹矣剩绣颗轮压厂猛缺煎鄂鹿业剪承俄功排佛争攻果拔戏撒唉珍哩患移结砍尖挤罗烂余衣仗视盛薄惹费运仙害趁塞耳批堆睁额武砸跌辖握厅零订祭腰扇弯迟丝埋炸侧姊煤环遇货屋板喜伸计娘实父赴哈僧挡婚雄胡商盘尾绝补略柄瓦浅钻楚千怒劲刻休准浓税哄锁京虫莫登鼓熊朕踩奉废弱雕母恩雾韩兴欧捧矮斗鲜格纵藕吵哇涨虚营尝何芙界岂抹源刮曹质献拨富术扶掷义绑顾赤粗抛胸目帝哟晒岗烫整胃脑旗邦末脏划嫌驾扎聚致顺势闪确司瓶碎施秋参免赏辣麻镑坛尼扫沉保演瞪垂肩幅印伊窝御摘咋宋专样罚嫁阴智沿垸埃附踏微涂捡呼顿吾败弟奶迷饮杖闭孙魔险蒸决浠认洲显填烦庙瞒赵聊迎静限增测壳饶库卒撑嫩击观华斩耶渐始巨终粉哎继剧许拆己狂肥迁邪忌麦淡遂独曲陵递戒距糕寨秦饼注诏谱僭护怀园温识讯夫赛扣亡奏创飘例校槽料廊局审忠粘坤尊喀遍拼境丑密竹徒割袭蛮容诺爆磨皇思蜀尤尔湘歇肺蹲兽告辞抄然档钢辽缩财晃邀失采基证沾愣郎赌政泪舰纳乌挣炮抵秀展凶液勿挨呵宜氧佳谜鸭杩寻慌襄赐贾奴澶闲谷异困洒戳抗签削册窄阳阵催兄饱彩叉壮壁虾俱备百拐品郭峰瞅逛码宗讨娃幺涌尿梨鼻拱岭溜毕耍止拌爷碳盒滴君孔铅涔棣朵漆夺勾减联穴价鹰束律防奥钉糟壶湾唤恐馆季闷甩枚狠寒魏捐棵懒案庄震症亏标牵简膜袁伴净授斜仁亭漏露临稳钞猴健氨颈旨番跃剥钩亩孝堡噢旅冬揉扁粥垫怔录歪荆梅珠枝服吊熬颁弃嘉宁征严荣吉裂永氏叔籍棉添凑桶浮肿禁潜浣琴链误妖脊尸柳寰豆雇灌妃捏维轿俘晴眨裙氢鸿述监积针判士掘扒伏避锌卫潮岩役辟阁探辨沟晕廷荫凉柴阙痒庸贺池腹伯沪徐祖墩兜腾吼丘席皱矿柔扛镜磅庆仇嚼朗拥缠璇喘幕押议驴撕嘿魂冠咦鹅影执盗统灏筑赖宅弓劈酱堵撤腔谎纲染杂缝野妙拳陆唯搜擒忍助瓜坟捕截坑稿渡程债织规桌梁速敬暂域互乎济缘铲兰犹囊倚搁帽烈裹轴披兔谋历扭控汁景砖孤赞锦津突阔叠雷膝喵邻洛倾鞭袍陷铝绘搂扩汪泰娜岸姜帅评拟担威私剃姐轰珊榜耐农贱勇趟葬悬垮夸誉赔洪搅磕齿醋砰否罩棺缓锡摩勒什兆菌童恰渴咧遣玄胆忧巧牢敝焉径筋译柱浇碑妇荡疏肌箱剁嗨疾笨犬胪翁竖瀹峡阻豪触棍玛愁固键恭蟹川肝惨仪吕策堤闸乔肚冻拦荷盼润伪臂镖姑坚琳颤丽乖消拽粒瑜态焖扬缁翅龟察舵卿娥哨勤缚洋隐吞妻刑剂摄典酥泉坡资鲁掩溶沔隆炉蹇罐珞泽召霜瞥汞砌乾郑莲充唬卵衔菲雅栽息燕璧账晋帖贝杜磁捅宠妮枯雌挟妾委桃索粑优喔舍肠督檐厄井禀宰希抖欺尘访鼎抚藉杆稀偶夷庵惧俗渝婶鳞秃裁仓弗串呜捞艾俊觅逾肾碧挽妹拾乙灶怨窑残祀叙饰咸屏蠢寮磷镶返莱鹤赋播沈揪敏阶迈普蕲泼携允斤栏务斋茎辈溪候彼滩瀛杈逆炕舱警塌绮芯钦趋淑溅遮淮唇濂伙葱兑焦猎宣翼爪旺劫寸舌恕启岱杭澡贪喷导貌友哀崖蜂振欢鸣丸摊途卞幼蔡厮侯拒墨激革哉琼贤拴苔昏鼠汇姆筒嗤捣酶习啪兮衰谓釜後灞苗良奈屯侍驰脆岳掠邓棕咪繁浆汝辩侵衫仰祸卜棋撰旋咳嫂纪搓伐售筛哑惯眉符浪渔娟藻映遗蒜赦翘羽覆屡责叩陀贫疑钙璁庇嚷仆喇叮泛际技竞桂昆陡鸠堪窜苕郢瓷劳禾挠桩狮序靴忒炼鞑卦悟腌翠咽续艳嘻揭崇苯康褰鳙舔侨航硫予盆睿梢训楞绳隋梗卧铸模袋婆灾珂浸医荒誓丈龄舆缴辅诰凸於援澧坊彭妆逗兀刃宸斑哗袖硅泄损擅唔啄蒋秘丧匹碟凿详曼揽钓盏购挪幢萨戟虏栖篮窃董窟莎恼锰呛薛侄跺逮巢艺究舟逢姝坠侠笛扮帕钾穆腻熄奕宴碱惟逐啃伦泊示屁砂躬剌惜育拚鳌黔嫣屎卸娇迪娌浩谕杰驮浼驼斧艇瑕笼嵌畔倘拧胶渠佣傅兹迫醇晓獾奸爽坝熙匪餐瑰粤蹦凤陕鲸霍虹咯梳豫坦棱裘憋咏丐斡痰蘸丛午潭脾萧薇钠撮沐昭衬锋恒孟羞禹颂渣钛幸循塘煨凝材铃椒枕宿尺禅拂屈驱敕蓉嗣芳镍喙谏祠茨谨璋骞掐狱销频坪闽咀延掏析烘范诛漫烩享鲢攀胎乳滨牧慧锯冤浑韦妥释寿甘暮筹遵馋呸娑伽瑙姹效霸佐拎巡拣盟乞涉窖笃缸圭址宇詹卢荤肃悲宏晾箢聘椅鞍株徙纱菊丰贷蝉吏唷辇卤冈揖械博桑茬构棚企瑞适拢匾韵惠滇豹妄淫嵋促绉葛彦桨耙膳哲轨诚剿旱歼毙逸狭畅贯呗暴森颊捷瀵悔炎盲氯窦姥裤陶羹熏璺铀匠搴鳄簿幽浙胀佑薪茅蜡捆舒悉罕攒橙申阅彬黎裕梯捎螺皖栋氟摹杉藩鳖预储铮赣诀锥俞堕夔蒿辱蚁捂慈芝怡驿瓣贡饵煌榻榨澳裸盾耕脂凌择昔眯勘嗅厨慕舅晁贸慎危蕉铣咖谭耿迅漠孕恋樊寇甥益蔚甄询闵靳讶虑戈柿蛛况钥庞廉昼郝尹慰袜锻葡币姬苍夕寞厕纺植柯蹈蓬钮虞戚姚瀑缪屿阮萝蜜愤倪邮抑愉崩汽啸潘暨奋诊雍姻翟廖殖禄燥茹烛宾媒匡鲍莓沃朋赠沼祷饺啤炭伍庭邵诞旦祈衡晨噪瞿邱喻疗婴浦颜厉翔检霾昨络娄跤冀侦倦柠孩努茄冯霞钳弘淘裴鞠疫焊蒲聂畜嗽巫悦娱疲苹巩融邢寂卓舶冉栈阎桓骆峭龚研忆览辛骤仲柏验枣冶昌檬晏隧啡戎驶饥邹崔迹敖洁匙姨屠芽郁泳浴";
+    private static final Set<Character> COMMON1_SET=new HashSet<>(),COMMON2_SET=new HashSet<>();
+    static{for(char c:COMMON1.toCharArray())COMMON1_SET.add(c);
+           for(char c:COMMON2.toCharArray())COMMON2_SET.add(c);}
+    /** Character-frequency boost for single-char entries. */
+    static double commonBoost(String word){
+        if(word==null||word.length()!=1)return 0;
+        char c=word.charAt(0);
+        if(COMMON1_SET.contains(c))return 2.4;
+        if(COMMON2_SET.contains(c))return 1.5;
+        return -2.2; // not a common character: never ahead of common ones
+    }
     private volatile Map<String,List<Entry>> byPy=Collections.emptyMap();
     private volatile Map<String,Entry> byWord=Collections.emptyMap();
     private volatile Set<String> syllables=Collections.emptySet();
@@ -154,7 +191,7 @@ public class Engine {
         }
         r.close();
         addExtra(py,word,syl);
-        for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score,a.score));
+        for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
         synchronized(this){byFuzzy=null;byInitials=null;byCode=null;}
@@ -233,7 +270,7 @@ public class Engine {
     public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
 
     private double score(Entry e,String prev){
-        double s=e.score;
+        double s=e.score+commonBoost(e.word);
         Integer u=userCount.get(e.word);
         if(u!=null) s+=1.5+Math.min(6.0,1.8*Math.log1p(u)); // personal memory = top priority
         if(hotwords.contains(e.word)) s+=0.4; // online hotwords: capped, never override user habit
@@ -298,7 +335,7 @@ public class Engine {
                 boolean[] fh=new boolean[1];
                 List<Entry> es=spanEntries(py.substring(i,j),fh);
                 if(es==null) continue;
-                int lim=Math.min(es.size(),14);
+                int lim=Math.min(es.size(),24);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
                     double sc=dp[i]+score(e,curPrev)-0.95-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0); // segment + fuzzy penalty (fuzzy must never beat an exact reading: 张三 not 赞赏)
@@ -354,26 +391,39 @@ public class Engine {
             List<Entry> es=byPy.get(py.substring(0,j));
             if(es==null) continue;
             boolean full=(j==py.length());
-            for(int t=0;t<Math.min(es.size(),full?30:8);t++){
+            for(int t=0;t<Math.min(es.size(),full?80:8);t++){
                 Entry e=es.get(t);
-                double s=score(e,prev)-0.4*(e.word.length()-1)+(full?0:-1.5-0.1*(py.length()-j)); // exact-span candidates rank by frequency, no length bonus
+                // A shorter span is a DIFFERENT syllable: when the whole
+                // input is one complete syllable (jin), ji-syllable
+                // characters must not bury jin characters. In a
+                // multi-syllable sentence first-word candidates stay
+                // available with a mild penalty.
+                double partPen=full?0:(LEGAL.contains(py)?-7.0-0.5*(py.length()-j):-1.5-0.1*(py.length()-j));
+                double s=score(e,prev)-0.4*(e.word.length()-1)+partPen;
                 scored.add(new Object[]{e.word,s,j});
             }
         }
-        // prefix (incomplete syllable) matches: words whose py starts with input
+        // prefix (incomplete syllable) matches: words whose py starts with input.
+        // When the input already IS a complete syllable, completions
+        // (de->deng 等/灯, ma->mai 买不到, chen->cheng 城市) must not
+        // bury the exact-reading common characters: heavy demotion.
+        // While still typing an incomplete syllable they stay useful.
+        double prefixPenalty=LEGAL.contains(py)?11.0:5.0;
         if(py.length()>=2&&byPy instanceof TreeMap){
             int added=0;
             for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byPy).tailMap(py).entrySet()){
                 if(!en.getKey().startsWith(py))break;
                 if(en.getKey().length()>py.length()){
                     Entry e=en.getValue().get(0);
-                    scored.add(new Object[]{e.word,score(e,prev)-5.0,py.length()}); // prefix completions after exact readings
+                    scored.add(new Object[]{e.word,score(e,prev)-prefixPenalty,py.length()}); // prefix completions after exact readings
                     if(++added>400) break;
                 }
             }
         }
-        // jianpin / initials (e.g. zwx -> words with initials z,w,x)
-        if(py.length()>=2){
+        // jianpin / initials (e.g. zwx -> words with initials z,w,x).
+        // Never when the input is already a complete syllable:
+        // ba must give 把/吧/八/爸, not initials matches 不爱/变暗.
+        if(py.length()>=2&&!LEGAL.contains(py)){
             List<Entry> ini=initialsIndex().get(py);
             if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-2.2,py.length()});}
         }
@@ -417,7 +467,7 @@ public class Engine {
         byCode=new TreeMap<>();
         for(List<Entry> es:byPy.values()) for(Entry e:es)
             byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
-        for(List<Entry> l:byCode.values()) l.sort((a,b)->Double.compare(b.score,a.score));
+        for(List<Entry> l:byCode.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
     }
     /** 9-key sentence decoding: Viterbi over digit-code segments, so a long
      *  continuous code (whole sentence typed without picking words) still
@@ -447,7 +497,7 @@ public class Engine {
                 List<Entry> es=byCode.get(code.substring(i,j));
                 if(es==null) continue;
                 String forcedSyl=hasForced?forced.get(i):null;
-                int lim=forcedSyl!=null?es.size():Math.min(es.size(),14);
+                int lim=forcedSyl!=null?es.size():Math.min(es.size(),24);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
                     if(forcedSyl!=null&&!(e.syl.length==1&&e.syl[0].equals(forcedSyl)))continue;
@@ -550,10 +600,14 @@ public class Engine {
             List<Entry> es=byCode.get(code.substring(0,j));
             if(es==null)continue;
             boolean full=(j==code.length());
-            for(int t=0;t<Math.min(es.size(),full?60:8);t++){
+            for(int t=0;t<Math.min(es.size(),full?80:8);t++){
                 Entry e=es.get(t);
                 if(!entryRespectsForced(e,j,forced))continue;
-                scored.add(new Object[]{e.word,score(e,prev)-0.4*(e.word.length()-1)+(full?0:-1.5-0.1*(code.length()-j)),j});
+                // same rule as 26-key: a code that is one whole
+                // syllable (94264=xiang) demotes shorter-segment
+                // characters (94=yi/zi/xi) below xiang characters
+                double partPen=full?0:(LEGAL_CODES.contains(code)?-7.0-0.5*(code.length()-j):-1.5-0.1*(code.length()-j));
+                scored.add(new Object[]{e.word,score(e,prev)-0.4*(e.word.length()-1)+partPen,j});
             }
         }
         // longer words starting with code (association, short input)
@@ -661,42 +715,49 @@ public class Engine {
     }
     /** All plausible syllables for a tapped segment: same 9-key digit code
      *  (da/fa) plus confusable initial/final swaps (da/ta, zhe/ze, en/eng),
-     *  so the user can fix a syllable by tapping instead of retyping. */
+     *  so the user can fix a syllable by tapping instead of retyping.
+     *  EVERY option must be a real syllable from the standard table
+     *  (LEGAL): the typed segment itself is only included when it is
+     *  legal, swaps/completions are filtered, and same-code options
+     *  are complete (all legal syllables sharing the digit code). */
     public List<String> syllableOptions(String syl){
         LinkedHashSet<String> out=new LinkedHashSet<>();
         if(syl==null||syl.isEmpty()||!ready)return new ArrayList<>(out);
-        out.add(syl);
+        if(LEGAL.contains(syl))out.add(syl);
         String code=digitCode(syl);
         List<String> same=new ArrayList<>();
-        for(String sy:syllables)if(digitCode(sy).equals(code))same.add(sy);
+        for(String sy:LEGAL)if(digitCode(sy).equals(code))same.add(sy);
         same.sort((a,b)->Double.compare(sylScore(b),sylScore(a)));
         out.addAll(same);
         String[][] ini={{"zh","z"},{"ch","c"},{"sh","s"},{"d","t"},{"b","p"},{"g","k"},{"n","l"},{"f","h"},{"j","q"},{"x","q"}};
         for(String[] p:ini){
-            if(syl.startsWith(p[0])){String v=p[1]+syl.substring(p[0].length());if(syllables.contains(v))out.add(v);}
-            if(syl.startsWith(p[1])&&!syl.startsWith(p[0])){String v=p[0]+syl.substring(p[1].length());if(syllables.contains(v))out.add(v);}
+            if(syl.startsWith(p[0])){String v=p[1]+syl.substring(p[0].length());if(LEGAL.contains(v))out.add(v);}
+            if(syl.startsWith(p[1])&&!syl.startsWith(p[0])){String v=p[0]+syl.substring(p[1].length());if(LEGAL.contains(v))out.add(v);}
         }
         String[][] fin={{"eng","en"},{"ing","in"},{"ang","an"},{"iang","ian"},{"uang","uan"},{"ai","ei"},{"ao","ou"}};
         for(String[] p:fin){
-            if(syl.endsWith(p[0])){String v=syl.substring(0,syl.length()-p[0].length())+p[1];if(syllables.contains(v))out.add(v);}
-            else if(syl.endsWith(p[1])){String v=syl.substring(0,syl.length()-p[1].length())+p[0];if(syllables.contains(v))out.add(v);}
+            if(syl.endsWith(p[0])){String v=syl.substring(0,syl.length()-p[0].length())+p[1];if(LEGAL.contains(v))out.add(v);}
+            else if(syl.endsWith(p[1])){String v=syl.substring(0,syl.length()-p[1].length())+p[0];if(LEGAL.contains(v))out.add(v);}
         }
         List<String> r=new ArrayList<>(out);
-        return r.size()>24?r.subList(0,24):r;
+        return r.size()>40?r.subList(0,40):r;
     }
     /** Left-column options for the syllable currently being typed:
      *  a complete syllable gets its confusable alternatives
-     *  (syllableOptions); an incomplete tail (zh, q, p...) gets
-     *  syllable completions starting with it, so the column always
-     *  shows tappable pinyin that matches what was just typed. */
+     *  (syllableOptions); an incomplete tail (zh, q, p...) gets ALL
+     *  legal syllable completions starting with it (scrollable, most
+     *  common syllable first), so the column always shows tappable
+     *  real pinyin that matches what was just typed. A tail that no
+     *  legal syllable starts with (zhaang, xion is fine -> xiong)
+     *  yields no fake options at all. */
     public List<String> syllableOptionsOrCompletions(String syl){
         if(syl==null||syl.isEmpty()||!ready)return new ArrayList<>();
-        if(syllables.contains(syl))return syllableOptions(syl);
+        if(LEGAL.contains(syl))return syllableOptions(syl);
         List<String> out=new ArrayList<>();
-        for(String sy:syllables)if(sy.startsWith(syl))out.add(sy);
+        for(String sy:LEGAL)if(sy.startsWith(syl))out.add(sy);
         out.sort((a,b)->Double.compare(sylScore(b),sylScore(a)));
-        if(out.isEmpty())return syllableOptions(syl);
-        return out.size()>24?out.subList(0,24):out;
+        if(out.isEmpty())return new ArrayList<>(); // never invent pinyin
+        return out.size()>40?out.subList(0,40):out;
     }
     /** True if the syllable can stand alone as a forced segment
      *  (a lexicon entry whose only syllable is exactly this). */
@@ -708,7 +769,9 @@ public class Engine {
     }
     private double sylScore(String sy){
         List<Entry> es=byPy.get(sy);
-        return (es==null||es.isEmpty())?-99:es.get(0).score;
+        if(es==null||es.isEmpty())return -99;
+        Entry e=es.get(0);
+        return e.score+commonBoost(e.word);
     }
     /** Association after committing a word: words starting with last char. */
     public List<String> associate(String prev,int limit){
