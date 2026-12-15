@@ -988,6 +988,18 @@ public class ImeService extends InputMethodService{
      *  up over the keyboard main page (keyboard stays visible behind
      *  it), dragging resizes live. Reached from the layout dropdown
      *  （高度调节）; no trip into Settings needed. */
+    /** Compact tappable chip (Button's min height/padding made the
+     *  height card huge with text floating in oversized boxes). */
+    private TextView chip(String text,boolean dark){
+        TextView tv=sans(new TextView(this));
+        tv.setText(text);tv.setTextSize(13);tv.setSingleLine(true);
+        tv.setIncludeFontPadding(false);tv.setGravity(Gravity.CENTER);
+        tv.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(dark?0xFF2E2F38:0xFFF0F1F6);bg.setCornerRadius(dp(8));
+        tv.setBackground(bg);
+        return tv;
+    }
     private void showHeightOverlay(){
         hideLayoutDropdown();
         if(kb==null||root==null||root.getParent()==null)return;
@@ -1001,15 +1013,17 @@ public class ImeService extends InputMethodService{
         bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
         bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
         card.setBackground(bg);card.setElevation(dp(8));
-        card.setPadding(dp(14),dp(10),dp(14),dp(10));
+        card.setPadding(dp(10),dp(6),dp(10),dp(6));
         card.setOnClickListener(v->{}); // consume taps inside
         final int cur=Prefs.sp(this).getInt("kbHeight",100);
         final TextView label=sans(new TextView(this));
-        label.setText("键盘高度："+cur+"%（拖动即时生效）");label.setTextSize(15);
+        label.setText("键盘高度："+cur+"%（拖动即时生效）");label.setTextSize(14);
+        label.setSingleLine(true);label.setIncludeFontPadding(false);
+        label.setGravity(Gravity.CENTER_VERTICAL);
         label.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
-        card.addView(label);
+        card.addView(label,new LinearLayout.LayoutParams(-1,dp(20)));
         final SeekBar bar=new SeekBar(this);bar.setMax(70);bar.setProgress(cur-70);
-        bar.setPadding(dp(8),dp(12),dp(8),dp(12));
+        bar.setPadding(dp(4),0,dp(4),0);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
                 int pct=70+prog;
@@ -1020,23 +1034,24 @@ public class ImeService extends InputMethodService{
             public void onStartTrackingTouch(SeekBar b){}
             public void onStopTrackingTouch(SeekBar b){}
         });
-        card.addView(bar);
+        card.addView(bar,new LinearLayout.LayoutParams(-1,dp(28)));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
         for(final int pct:new int[]{80,90,100,110,120,130}){
-            Button btn=new Button(this);btn.setTypeface(Fonts.get(this));btn.setText(pct+"%");
-            btn.setTextSize(13);
+            TextView btn=chip(pct+"%",dark);
             btn.setOnClickListener(v->{
                 Prefs.sp(this).edit().putInt("kbHeight",pct).apply();
                 label.setText("键盘高度："+pct+"%（拖动即时生效）");bar.setProgress(pct-70);
                 if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
             });
-            row.addView(btn,new LinearLayout.LayoutParams(0,dp(40),1));
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(0,dp(30),1);
+            blp.setMargins(dp(2),0,dp(2),0);row.addView(btn,blp);
         }
         card.addView(row);
-        Button done=new Button(this);done.setTypeface(Fonts.get(this));done.setText("完成");
+        TextView done=chip("完成",dark);
         done.setOnClickListener(v->hideLayoutDropdown());
-        card.addView(done,new LinearLayout.LayoutParams(-1,dp(40)));
-        int w=getResources().getDisplayMetrics().widthPixels-dp(24);
+        LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,dp(30));
+        dlp.topMargin=dp(4);card.addView(done,dlp);
+        int w=getResources().getDisplayMetrics().widthPixels-dp(40);
         FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(w,-2);
         clp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
         clp.topMargin=dp(44);
@@ -1116,7 +1131,7 @@ public class ImeService extends InputMethodService{
         label.setText("当前高度："+cur+"%");
         panelBox.addView(label);
         SeekBar bar=new SeekBar(this);bar.setMax(70);bar.setProgress(cur-70);
-        bar.setPadding(dp(16),dp(10),dp(16),dp(10));
+        bar.setPadding(dp(8),0,dp(8),0);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
                 int pct=70+prog;
@@ -1127,16 +1142,17 @@ public class ImeService extends InputMethodService{
             public void onStartTrackingTouch(SeekBar b){}
             public void onStopTrackingTouch(SeekBar b){}
         });
-        panelBox.addView(bar);
+        panelBox.addView(bar,new LinearLayout.LayoutParams(-1,dp(28)));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
         for(final int pct:new int[]{80,90,100,110,120,130}){
-            Button btn=new Button(this);btn.setTypeface(Fonts.get(this));btn.setText(pct+"%");
+            TextView btn=chip(pct+"%",Prefs.dark(this));
             btn.setOnClickListener(v->{
                 Prefs.sp(this).edit().putInt("kbHeight",pct).apply();
                 label.setText("当前高度："+pct+"%");bar.setProgress(pct-70);
                 if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
             });
-            row.addView(btn,new LinearLayout.LayoutParams(0,dp(44),1));
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(0,dp(30),1);
+            blp.setMargins(dp(2),0,dp(2),0);row.addView(btn,blp);
         }
         panelBox.addView(row);
         addCloseBtn();
