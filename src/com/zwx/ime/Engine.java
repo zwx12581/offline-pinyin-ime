@@ -169,7 +169,18 @@ public class Engine {
         out.remove(py);return new ArrayList<>(out);
     }
     public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);}
-    public void loadBigram(InputStream gz)throws IOException{Map<String,Double> m=new HashMap<>();BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));String l;while((l=r.readLine())!=null){String[] p=l.split("\t");if(p.length>=3)m.put(p[0]+"\u0001"+p[1],Double.parseDouble(p[2]));}r.close();bigram=m;}
+    private volatile Map<String,List<Object[]>> bigramNext=Collections.emptyMap();
+    public void loadBigram(InputStream gz)throws IOException{
+        Map<String,Double> m=new HashMap<>();
+        Map<String,List<Object[]>> nxt=new HashMap<>();
+        BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));String l;
+        while((l=r.readLine())!=null){String[] p=l.split("\t");if(p.length>=3){
+            double v=Double.parseDouble(p[2]);
+            m.put(p[0]+"\u0001"+p[1],v);
+            nxt.computeIfAbsent(p[0],k->new ArrayList<>()).add(new Object[]{p[1],v});
+        }}
+        r.close();bigram=m;bigramNext=nxt;
+    }
     // function-word context rules: prevChar -> boosted chars for a syllable
     private static final Map<String,String> CTX=new HashMap<>();
     static{
@@ -234,7 +245,8 @@ public class Engine {
         "我饿了 wo e le -8.0","我累了 wo lei le -8.0","我困了 wo kun le -8.2",
         "好想你 hao xiang ni -8.4","想你了 xiang ni le -8.2","喜欢你 xi huan ni -7.8",
         "明天见 ming tian jian -7.8","晚安 wan an -8.0","早安 zao an -8.2",
-        "加油 jia you -8.0","集合 ji he -8.6","撤退 che tui -9.2","打团 da tuan -9.0",
+        "加油 jia you -8.0","集合 ji he -8.6","集合了 ji he le -8.2","谢谢了 xie xie le -8.2",
+        "你好吗 ni hao ma -7.8","撤退 che tui -9.2","打团 da tuan -9.0",
         "开黑 kai hei -9.4","上分 shang fen -9.4","吃鸡 chi ji -9.2","王者 wang zhe -8.8",
         "原神 yuan shen -9.0","抖音 dou yin -8.6","微信 wei xin -7.8","支付宝 zhi fu bao -8.4",
         "快递 kuai di -8.4","外卖 wai mai -8.2","奶茶 nai cha -8.4","火锅 huo guo -8.6",
@@ -773,19 +785,132 @@ public class Engine {
         Entry e=es.get(0);
         return e.score+commonBoost(e.word);
     }
-    /** Association after committing a word: words starting with last char. */
+    /** Smart association （智能联想） after committing text: the most
+     *  likely NEXT characters/words given the committed context, so
+     *  the user picks the right continuation instead of typing a
+     *  homophone typo. Three evidence sources, combined:
+     *  (1) corpus bigram next-word statistics for the last 1-3 chars;
+     *  (2) lexicon words continuing the last 1-2 chars (suffix);
+     *  (3) personal learned words (via score()). Ranked by combined
+     *  score; duplicates, punctuation and non-Chinese filtered out.
+     *  After sentence-ending punctuation, common sentence starters. */
     public List<String> associate(String prev,int limit){
-        if(!ready)return Collections.emptyList();
-        if(prev==null||prev.isEmpty()) return Collections.emptyList();
+        if(!ready||prev==null||prev.isEmpty())return Collections.emptyList();
         char last=prev.charAt(prev.length()-1);
+        if("。！？；\n".indexOf(last)>=0)
+            return new ArrayList<>(Arrays.asList("我","你","这","那","好","谢谢","好的","没问题","在吗","集合","走","来")
+                .subList(0,Math.min(limit,12)));
+        Map<String,Double> best=new HashMap<>();
+        // (1) bigram next-word: longer context match weighs more
+        for(int k=Math.min(3,prev.length());k>=1;k--){
+            String tail=prev.substring(prev.length()-k);
+            List<Object[]> nxt=bigramNext.get(tail);
+            if(nxt==null)continue;
+            for(Object[] o:nxt){
+                String w=(String)o[0];
+                if(w.isEmpty()||w.length()>4)continue;
+                double sc=(Double)o[1]*1.15+0.55*k;
+                Entry e=byWord.get(w);
+                if(e!=null)sc+=0.28*(e.score+commonBoost(w));
+                // function words / pronouns are rarely the wanted
+                // continuation; keep them available but behind content words
+                if(w.length()==1&&"的了是我你他她在不和也就都还".indexOf(w.charAt(0))>=0)sc-=1.6;
+                if(w.length()==1&&prev.indexOf(w)>=0&&"我你他她".indexOf(w.charAt(0))>=0)sc-=2.0;
+                Integer u=userCount.get(w);
+                if(u!=null)sc+=1.5+Math.min(4.0,1.5*Math.log1p(u));
+                best.merge(w,sc,Math::max);
+            }
+        }
+        // (2) lexicon continuation: committed tail + candidate = known word.
+        // Two-char tail first; one-char continuations are demoted when
+        // a two-char continuation exists （谢谢->你 beats 谢->谢你，
+        // 集合->了 beats 合->合作）, but stay strong when none does
+        // （买->菜/东西）. Rare-word continuations （饿->饿狼/饿鬼）
+        // and suffixes with uncommon characters are dropped.
+        boolean tail2Found=prev.length()>=2&&byWord.containsKey(prev.substring(prev.length()-2));
+        for(int k=Math.min(2,prev.length());k>=1;k--){
+            String tail=prev.substring(prev.length()-k);
+            for(Entry e:byWord.values()){
+                if(e.word.length()>k&&e.word.length()<=k+3&&e.word.startsWith(tail)&&e.score>=-11.5){
+                    String suf=e.word.substring(k);
+                    boolean common=true;
+                    for(char c:suf.toCharArray())if(commonBoost(""+c)<0){common=false;break;}
+                    if(!common)continue;
+                    if(k==2)tail2Found=true;
+                    // normalized onto the bigram score scale, else
+                    // lexicon continuations （打->电话, 吃->饭, 买->菜）
+                    // never surface above corpus function words
+                    double sc=4.6+0.5*e.score+0.3*(score(e,prev)-e.score)
+                        +1.6+0.5*k-0.35*suf.length();
+                    if(byWord.containsKey(suf))sc+=1.2; // suffix is a word itself （电话/东西）
+                    if(suf.length()==1)sc-=0.7;
+                    if(contextRule(prev,suf)>0)sc+=2.0; // 买菜/吃糖/唱歌-type collocations
+                    if(k==1&&tail2Found)sc-=4.5;
+                    best.merge(suf,sc,Math::max);
+                }
+            }
+        }
         List<Object[]> scored=new ArrayList<>();
-        for(Entry e:byWord.values()){
-            if(e.word.length()>1&&e.word.charAt(0)==last)
-                scored.add(new Object[]{e.word.substring(1),score(e,prev)});
+        for(Map.Entry<String,Double> en:best.entrySet()){
+            String w=en.getKey();
+            if(w.isEmpty()||w.length()>4)continue;
+            boolean han=true;
+            for(char c:w.toCharArray())if(c<0x4e00||c>0x9fff){han=false;break;}
+            if(!han)continue;
+            if(prev.endsWith(w)&&w.length()>1)continue; // don't repeat what was just typed
+            scored.add(new Object[]{w,en.getValue()});
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
-        LinkedHashSet<String> out=new LinkedHashSet<>();
-        for(Object[] o:scored){out.add((String)o[0]); if(out.size()>=limit)break;}
-        return new ArrayList<>(out);
+        List<String> out=new ArrayList<>();
+        for(Object[] o:scored){out.add((String)o[0]);if(out.size()>=limit)break;}
+        return out;
+    }
+    /** Left-column options for the FIRST (next unconfirmed) character
+     *  of the composing sentence, ranked by how likely each syllable
+     *  is given the committed context AND the following syllables:
+     *  the decoder's own first syllable first, then options whose
+     *  best character / word-with-next-syllable fits the context.
+     *  All options are legal syllables from the standard table. */
+    public List<String> syllableOptionsRanked(String[] syls,String prev){
+        if(syls==null||syls.length==0||!ready)return new ArrayList<>();
+        String first=syls[0];
+        List<String> opts=syllableOptionsOrCompletions(first);
+        if(opts.size()<=1)return opts;
+        String next=syls.length>1?syls[1]:null;
+        if(next!=null)ensureByCode();
+        List<Object[]> scored=new ArrayList<>();
+        for(String opt:opts){
+            double sc=0;
+            if(opt.equals(first))sc+=30.0; // whole-sentence decoder's pick: always first
+            if(!digitCode(opt).equals(digitCode(first)))sc-=0.9; // confusable swap, not same keys
+            // best standalone character for this syllable in context
+            List<Entry> es=byPy.get(opt);
+            if(es!=null){
+                double b=-1e18;
+                for(int t=0;t<Math.min(es.size(),30);t++){
+                    Entry e=es.get(t);
+                    if(e.syl.length==1)b=Math.max(b,score(e,prev));
+                }
+                if(b>-1e17)sc+=0.45*b;
+            }
+            // word formed with the next syllable (exact, or same 9-key
+            // code as the decoded next syllable)
+            if(next!=null){
+                double b=-1e18;
+                List<Entry> exact=byPy.get(opt+next);
+                if(exact!=null)for(Entry e:exact)b=Math.max(b,score(e,prev)+2.2);
+                List<Entry> coded=byCode.get(digitCode(opt)+digitCode(next));
+                if(coded!=null)for(int t=0;t<Math.min(coded.size(),40);t++){
+                    Entry e=coded.get(t);
+                    if(e.syl.length>=2&&e.syl[0].equals(opt))b=Math.max(b,score(e,prev)+1.4);
+                }
+                if(b>-1e17)sc+=0.5*b;
+            }
+            scored.add(new Object[]{opt,sc});
+        }
+        scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        List<String> out=new ArrayList<>();
+        for(Object[] o:scored)out.add((String)o[0]);
+        return out;
     }
 }

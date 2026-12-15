@@ -55,6 +55,7 @@ public class KeyboardView extends View{
     private boolean swiping=false, cursorSliding=false, batchDeleted=false, longFired=false;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Runnable repeatDel, longPress;
+    private boolean repeatDelFired=false; // long-press delete in progress
     private final List<PointF> trail=new ArrayList<>();
     // v2.2 long-press popup state; popupItems[0] is the default (digit), drawn at
     // the right end nearest the finger, symbols extend to its left.
@@ -691,8 +692,14 @@ public class KeyboardView extends View{
                 if(idx>=0){
                     String code=codes.get(idx), sub=subs.get(idx);
                     if(code.equals("DEL")){
+                        // long-press repeats are DEL_LONG, not DEL: the
+                        // service limits them to the current sentence
+                        // only (composing, or last committed sentence),
+                        // never earlier text. Single tap stays DEL.
+                        repeatDelFired=false;
                         repeatDel=new Runnable(){public void run(){
-                            if(listener!=null)listener.onKey("DEL");
+                            repeatDelFired=true;
+                            if(listener!=null)listener.onKey("DEL_LONG");
                             handler.postDelayed(this,90);
                         }};
                         handler.postDelayed(repeatDel,450);
@@ -762,6 +769,8 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 stopRepeat(); stopLong();
+                if(repeatDelFired&&listener!=null)listener.onKey("DEL_LONG_END");
+                repeatDelFired=false;
                 if(popupActive()){
                     // release commits the highlighted digit/symbol; cancelled
                     // (slid down) or ACTION_CANCEL commits nothing

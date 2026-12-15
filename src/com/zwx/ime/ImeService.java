@@ -23,29 +23,32 @@ public class ImeService extends InputMethodService{
     private int selStart=-1,selEnd=-1; // selected syllable span in composing
     private void clearSel(){selStart=selEnd=-1;leftOptStart=leftOptEnd=-1;
         if(kb!=null){kb.setSelectedSyl(-1);kb.setLeftOptions(null);kb.setLeftOptCurrent(null);}}
-    /** Left column follows typing (Baidu style): while composing, it
-     *  shows the tappable pinyin options for the syllable currently
-     *  being typed (last syllable) instead of punctuation; tapping one
-     *  replaces just that syllable. An explicitly tapped syllable in
-     *  the bubble keeps its own options until deselected. When not
-     *  composing the punctuation column returns. */
+    /** Left column = the NEXT UNCONFIRMED character's pinyin options.
+     *  While a sentence is composing, the column shows every legal
+     *  syllable the first character could be (ranked by context
+     *  likelihood, most likely first; scrollable, tap to lock that
+     *  syllable). Each time a character/word is picked, the remaining
+     *  composing advances and the column automatically moves to the
+     *  next character's options. Only when the last character is
+     *  confirmed (composing empty) does the symbol column return.
+     *  An explicitly tapped syllable in the bubble temporarily owns
+     *  the column until deselected. */
     private void updateLeftColumn(String disp,String comp){
         if(kb==null)return;
         if(selStart>=0)return; // explicit syllable selection owns the column
         if(comp==null||comp.isEmpty()||disp==null||disp.isEmpty()||english||passwordField||handMode){
-            leftOptStart=leftOptEnd=-1;kb.setLeftOptions(null);kb.setLeftOptCurrent(null);return;
+            leftOptStart=leftOptEnd=-1;kb.setLeftOptions(null);kb.setLeftOptCurrent(null);kb.setSelectedSyl(-1);return;
         }
         String[] syls=disp.split("'");
-        String last=syls[syls.length-1];
-        if(last.isEmpty())return;
-        int sum=0;for(String sy:syls)sum+=sy.length();
+        String first=syls[0];
+        if(first.isEmpty())return;
         // syllable letter counts map 1:1 onto composing chars in both
         // layouts (26-key letters; 9-key one digit per letter)
-        int end=Math.min(comp.length(),sum);
-        int start=Math.max(0,end-last.length());
-        leftOptStart=start;leftOptEnd=end;
-        kb.setLeftOptCurrent(last);
-        kb.setLeftOptions(engine.syllableOptionsOrCompletions(last));
+        leftOptStart=0;
+        leftOptEnd=Math.min(comp.length(),first.length());
+        kb.setSelectedSyl(0); // bubble highlights the character being confirmed
+        kb.setLeftOptCurrent(first);
+        kb.setLeftOptions(engine.syllableOptionsRanked(syls,lastCommitted));
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
@@ -208,19 +211,13 @@ public class ImeService extends InputMethodService{
                 if(ic()!=null)ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,dir>0?KeyEvent.KEYCODE_DPAD_RIGHT:KeyEvent.KEYCODE_DPAD_LEFT));
             }
             public void onBatchDelete(){
-                composing.setLength(0);forcedSyl.clear();
-                if(ic()!=null){
-                    CharSequence before=ic().getTextBeforeCursor(200,0);
-                    if(before!=null){
-                        String s=before.toString();
-                        int cut=s.length();
-                        for(int i=s.length()-1;i>=0;i--){
-                            char ch=s.charAt(i);
-                            if("。！？；\n".indexOf(ch)>=0){cut=s.length()-i-1;break;}
-                            if(i==0)cut=s.length();
-                        }
-                        if(cut>0)ic().deleteSurroundingText(cut,0);
-                    }
+                // swipe batch-delete obeys the same rule as long-press:
+                // only the current sentence, never earlier text
+                if(composing.length()>0){
+                    composing.setLength(0);forcedSyl.clear();clearSel();
+                }else if(ic()!=null){
+                    int cut=currentSentenceDeletable();
+                    if(cut>0)ic().deleteSurroundingText(cut,0);
                 }
                 refreshCandidates();
             }
@@ -339,6 +336,52 @@ public class ImeService extends InputMethodService{
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
         if(text.length()>=1&&text.charAt(0)>0x4e00){engine.learn(text);saveUser();}
+    }
+    /** Characters of the CURRENT sentence before the cursor: text
+     *  after the previous sentence-ending punctuation (。！？； or
+     *  newline), including this sentence's own trailing punctuation
+     *  if present. Earlier sentences are never counted. */
+    private int currentSentenceDeletable(){
+        if(ic()==null)return 0;
+        CharSequence before=ic().getTextBeforeCursor(300,0);
+        if(before==null||before.length()==0)return 0;
+        String s=before.toString();
+        int end=s.length(), i=end;
+        if(i>0&&"。！？；…\n".indexOf(s.charAt(i-1))>=0)i--; // own trailing punct belongs to this sentence
+        int start=0;
+        for(int j=i-1;j>=0;j--){
+            if("。！？；\n".indexOf(s.charAt(j))>=0){start=j+1;break;}
+        }
+        return end-start;
+    }
+    // Long-press delete scope, fixed when the long-press starts:
+    // composing sentence -> only the composing pinyin, stop when it
+    // is gone; no composing -> only the current committed sentence,
+    // stop at its start. Earlier text is never deleted by holding
+    // the key (single taps still delete one char normally).
+    private int longDelRemaining=-1;
+    private boolean longDelComposingOnly=false;
+    private long longDelLast=0;
+    private void deleteLongStep(){
+        long now=System.currentTimeMillis();
+        if(longDelRemaining<0||now-longDelLast>600){
+            longDelComposingOnly=composing.length()>0;
+            longDelRemaining=longDelComposingOnly?composing.length():currentSentenceDeletable();
+        }
+        longDelLast=now;
+        if(longDelRemaining<=0)return; // current sentence gone: hold deletes nothing more
+        if(longDelComposingOnly){
+            if(composing.length()==0){longDelRemaining=0;return;}
+            deleteOne(); // composing non-empty: never reaches editor text
+            longDelRemaining--;
+        }else{
+            if(composing.length()>0||ic()==null){longDelRemaining=0;return;}
+            ic().deleteSurroundingText(1,0);
+            longDelRemaining--;
+            CharSequence before=ic().getTextBeforeCursor(20,0);
+            lastCommitted=before==null?"":before.toString();
+            refreshCandidates();
+        }
     }
     private void deleteOne(){
         if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
@@ -459,7 +502,7 @@ public class ImeService extends InputMethodService{
                 String disp; List<Engine.Cand> cands=new ArrayList<>();
                 if(comp.isEmpty()){
                     disp="";
-                    if(isAssoc)for(String w:engine.associate(last,10))cands.add(new Engine.Cand(w,0));
+                    if(isAssoc)for(String w:engine.associate(last,14))cands.add(new Engine.Cand(w,0));
                     if(cands.isEmpty())for(String w:Arrays.asList("，","。","？","！","、","；","：","…"))cands.add(new Engine.Cand(w,0));
                 }else if(isEnglish){
                     disp=comp;
@@ -714,6 +757,11 @@ public class ImeService extends InputMethodService{
             case "DEL":
                 if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
                 deleteOne();return;
+            case "DEL_LONG":
+                if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
+                deleteLongStep();return;
+            case "DEL_LONG_END":
+                longDelRemaining=-1;return;
             case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSel();refreshCandidates();return;
             case "ENTER": enter();return;
             case "SPACE": if(composing.length()>0)pickFirst();else commit(" ");return;
