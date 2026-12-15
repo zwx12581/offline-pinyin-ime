@@ -21,7 +21,7 @@ public class ImeService extends InputMethodService{
     private void setComp(String t){compText=t==null?"":t;if(kb!=null)kb.setCompText(compText);}
     private StringBuilder composing=new StringBuilder();
     private int selStart=-1,selEnd=-1; // selected syllable span in composing
-    private void clearSel(){selStart=selEnd=-1;if(kb!=null)kb.setSelectedSyl(-1);}
+    private void clearSel(){selStart=selEnd=-1;if(kb!=null){kb.setSelectedSyl(-1);kb.setLeftOptions(null);}}
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
     private String lastCommitted="";
@@ -138,6 +138,7 @@ public class ImeService extends InputMethodService{
         root.addView(panelBox);
         kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
+        kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
         kb.listener=new KeyboardView.Listener(){
             public void onKey(String code){try{ImeService.this.onKey(code);}catch(Throwable t){logError("onKey "+code,t);}}
             public void onSwipe(String letters){
@@ -174,15 +175,27 @@ public class ImeService extends InputMethodService{
             public void onTool(String act){try{ImeService.this.onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
             public void onExpand(){try{ImeService.this.onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
             public void onSyllable(int idx){
-                // tap a pinyin syllable in the floating bubble: select its
-                // span; backspace deletes just it, typing replaces just it
+                // tap a syllable in the floating bubble: select it and the
+                // left column shows its options (da/ta/fa...); tap again
+                // to deselect (punctuation column returns). Backspace
+                // deletes just it, typing replaces just it.
                 String[] syls=compText.split("'");
                 if(idx<0||idx>=syls.length)return;
                 int start=0;
                 for(int i=0;i<idx;i++)start+=syls[i].length();
+                if(selStart==start){clearSel();feedback();return;}
                 selStart=start;selEnd=Math.min(composing.length(),start+syls[idx].length());
-                if(kb!=null)kb.setSelectedSyl(idx);
+                if(kb!=null){
+                    kb.setSelectedSyl(idx);
+                    kb.setLeftOptions(engine.syllableOptions(syls[idx]));
+                }
                 feedback();
+            }
+            public void onSyllableOption(String opt){
+                if(selStart<0||selEnd>composing.length())return;
+                String repl=(nine&&!english&&!passwordField)?Engine.digitCode(opt):opt;
+                composing.replace(selStart,selEnd,repl);
+                clearSel();feedback();refreshCandidates();
             }
         };
         root.addView(kb);
@@ -524,6 +537,7 @@ public class ImeService extends InputMethodService{
             else if(composing.length()>0){String t=composing.toString();composing.setLength(0);commit(t);}
             commit(code.substring(code.indexOf(':')+1));refreshCandidates();return;
         }
+        if(code.startsWith("SYLOPT:")){kb.listener.onSyllableOption(code.substring(7));return;}
         if(code.startsWith("9:")){nineKey(code.charAt(2));return;}
         if(code.length()==1){
             char ch=code.charAt(0);
@@ -638,6 +652,9 @@ public class ImeService extends InputMethodService{
             // pick up keyboard-height changes made in settings
             float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
             if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}
+            Fonts.reload(); // pick up font choice/size from settings
+            kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
+            clearSel();
             refreshCandidates();
         }
     }

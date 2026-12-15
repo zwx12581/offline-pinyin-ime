@@ -58,6 +58,29 @@ public class SettingsActivity extends Activity{
             public void onStopTrackingTouch(SeekBar b){}
         });
         root.addView(kbh);
+        // font choice + size (v2.3, applies next time keyboard opens)
+        root.addView(label("字体（选完重新打开键盘即生效）"));
+        RadioGroup frg=new RadioGroup(this); frg.setOrientation(RadioGroup.VERTICAL);
+        String[] fonts={"内置字体（推荐，不受手机主题影响）","系统字体（跟随手机主题，可能变手写体）","系统衬线字体","系统等宽字体"};
+        for(int i=0;i<fonts.length;i++){RadioButton rb=new RadioButton(this);rb.setText(fonts[i]);rb.setId(100+i);frg.addView(rb);}
+        frg.check(100+sp.getInt("fontChoice",0));
+        TextView fontPreview=new TextView(this);
+        fontPreview.setText("预览：为什么啊 da ta 123 ABC");
+        fontPreview.setTextSize(20);
+        frg.setOnCheckedChangeListener((g,id)->{
+            sp.edit().putInt("fontChoice",id-100).apply();
+            Fonts.reload();fontPreview.setTypeface(Fonts.get(this));
+        });
+        root.addView(frg);
+        root.addView(fontPreview);
+        root.addView(label("字号"));
+        RadioGroup srg=new RadioGroup(this); srg.setOrientation(RadioGroup.HORIZONTAL);
+        int[] scales={90,100,110,120};
+        for(int i=0;i<scales.length;i++){RadioButton rb=new RadioButton(this);rb.setText(scales[i]+"%");rb.setId(200+i);srg.addView(rb);}
+        int curScale=sp.getInt("fontScale",100);
+        for(int i=0;i<scales.length;i++)if(scales[i]==curScale)srg.check(200+i);
+        srg.setOnCheckedChangeListener((g,id)->sp.edit().putInt("fontScale",scales[id-200]).apply());
+        root.addView(srg);
         // network switch default OFF
         root.addView(label("联网（默认关闭；关闭时零网络请求，排序只用本地记忆+语言模型）"));
         Switch net=new Switch(this); net.setText("允许联网更新模型/词库");
@@ -141,7 +164,7 @@ public class SettingsActivity extends Activity{
 
         root.addView(label("关于与第三方声明"));
         TextView about=new TextView(this);
-        about.setText("离线拼音输入法 v2.2.3\n"
+        about.setText("离线拼音输入法 v2.3.0\n"
           +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
           +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
           +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"

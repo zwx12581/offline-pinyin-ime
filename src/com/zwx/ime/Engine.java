@@ -205,7 +205,7 @@ public class Engine {
                 int lim=Math.min(es.size(),14);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
-                    double sc=dp[i]+score(e,curPrev)-0.8-(fuzzyEntries.contains(e)?1.6:0); // segment + fuzzy penalty
+                    double sc=dp[i]+score(e,curPrev)-0.8-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?1.6:0); // segment + fuzzy penalty
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e.word;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
                 }
             }
@@ -279,7 +279,7 @@ public class Engine {
         return out.size()>limit+4?out.subList(0,limit+4):out;
     }
     /** 9-key: digit code -> candidates. Code from pinyin letters mapping. */
-    private static String digitCode(String py){
+    public static String digitCode(String py){
         StringBuilder sb=new StringBuilder();
         for(char c:py.toCharArray()){
             if(c>='a'&&c<='c')sb.append('2'); else if(c<='f')sb.append('3');
@@ -317,7 +317,7 @@ public class Engine {
                 int lim=Math.min(es.size(),14);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
-                    double sc=dp[i]+score(e,ctx[i])-0.8;
+                    double sc=dp[i]+score(e,ctx[i])-0.8-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
@@ -383,7 +383,7 @@ public class Engine {
             }
         }
         // longer words starting with code (association, short input)
-        if(code.length()>=2&&best.isEmpty()){
+        if(code.length()>=1&&best.isEmpty()){
             int added=0;
             for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byCode).tailMap(code).entrySet()){
                 if(!en.getKey().startsWith(code))break;
@@ -433,11 +433,50 @@ public class Engine {
             if(!pre.isEmpty()){
                 List<String> syl=new ArrayList<>();
                 for(Entry e:pre)syl.addAll(Arrays.asList(e.syl));
-                // never show the raw digit tail: composing must be pinyin only
+                // undecodable tail: show each key's first letter so the
+                // composing bubble is never blank / input never looks lost
+                for(int i=cut;i<code.length();i++)syl.add(keyLetter(code.charAt(i)));
                 return String.join("'",syl);
             }
         }
-        return "";
+        // nothing decodable yet (e.g. first tap on PQRS): show key letters
+        List<String> syl=new ArrayList<>();
+        for(int i=0;i<code.length();i++)syl.add(keyLetter(code.charAt(i)));
+        return String.join("'",syl);
+    }
+    private static String keyLetter(char d){
+        switch(d){case '2':return "a";case '3':return "d";case '4':return "g";
+        case '5':return "j";case '6':return "m";case '7':return "p";
+        case '8':return "t";case '9':return "w";default:return ""+d;}
+    }
+    /** All plausible syllables for a tapped segment: same 9-key digit code
+     *  (da/fa) plus confusable initial/final swaps (da/ta, zhe/ze, en/eng),
+     *  so the user can fix a syllable by tapping instead of retyping. */
+    public List<String> syllableOptions(String syl){
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        if(syl==null||syl.isEmpty()||!ready)return new ArrayList<>(out);
+        out.add(syl);
+        String code=digitCode(syl);
+        List<String> same=new ArrayList<>();
+        for(String sy:syllables)if(digitCode(sy).equals(code))same.add(sy);
+        same.sort((a,b)->Double.compare(sylScore(b),sylScore(a)));
+        out.addAll(same);
+        String[][] ini={{"zh","z"},{"ch","c"},{"sh","s"},{"d","t"},{"b","p"},{"g","k"},{"n","l"},{"f","h"},{"j","q"},{"x","q"}};
+        for(String[] p:ini){
+            if(syl.startsWith(p[0])){String v=p[1]+syl.substring(p[0].length());if(syllables.contains(v))out.add(v);}
+            if(syl.startsWith(p[1])&&!syl.startsWith(p[0])){String v=p[0]+syl.substring(p[1].length());if(syllables.contains(v))out.add(v);}
+        }
+        String[][] fin={{"eng","en"},{"ing","in"},{"ang","an"},{"iang","ian"},{"uang","uan"},{"ai","ei"},{"ao","ou"}};
+        for(String[] p:fin){
+            if(syl.endsWith(p[0])){String v=syl.substring(0,syl.length()-p[0].length())+p[1];if(syllables.contains(v))out.add(v);}
+            else if(syl.endsWith(p[1])){String v=syl.substring(0,syl.length()-p[1].length())+p[0];if(syllables.contains(v))out.add(v);}
+        }
+        List<String> r=new ArrayList<>(out);
+        return r.size()>8?r.subList(0,8):r;
+    }
+    private double sylScore(String sy){
+        List<Entry> es=byPy.get(sy);
+        return (es==null||es.isEmpty())?-99:es.get(0).score;
     }
     /** Association after committing a word: words starting with last char. */
     public List<String> associate(String prev,int limit){

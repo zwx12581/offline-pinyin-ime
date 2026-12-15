@@ -29,15 +29,19 @@ public class KeyboardView extends View{
         default void onTool(String act){}
         default void onExpand(){}
         default void onSyllable(int index){}
+        default void onSyllableOption(String opt){}
     }
     public Listener listener;
     public boolean dark=false, nine=false, english=false, shift=false;
-    public float heightScale=1f; // user keyboard-height setting (0.7-1.4)
+    public float heightScale=1f;
+    public float fontScale=1f; // user font-size setting
+    private float fs(float v){return dp(v)*fontScale;} // user keyboard-height setting (0.7-1.4)
     public int mode=0; //0 normal 1 symbol 2 number 3 calc 4 game
     public boolean symbol(){return mode==1;}
     private final List<RectF> rects=new ArrayList<>();
     private final List<String> codes=new ArrayList<>(), labels=new ArrayList<>(), subs=new ArrayList<>();
     private int pressed=-1;
+    private int downIdx=-1; // key where finger landed; drift never changes it
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private float downX,downY,lastX; private long downTime;
     private final StringBuilder swipePath=new StringBuilder();
@@ -119,13 +123,15 @@ public class KeyboardView extends View{
     private final List<RectF> candRects=new ArrayList<>();
     private final List<RectF> sylRects=new ArrayList<>();
     private int selectedSyl=-1;
+    private List<String> leftOptions=new ArrayList<>();
+    public void setLeftOptions(List<String> opts){leftOptions=opts==null?new ArrayList<>():new ArrayList<>(opts);invalidate();}
     public void setSelectedSyl(int i){selectedSyl=i;invalidate();}
     private final List<RectF> toolRects=new ArrayList<>();
     private RectF expandRect=null;
     private float candContentW=0, toolContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
     private float topDownX, topDownY, topDownScroll; private boolean topDragged;
-    public float topHeightDp(){return 86f;} // 48 candidate + 38 toolbar
+    public float topHeightDp(){return 118f;} // 32 pinyin bubble + 48 candidate + 38 toolbar
     public void setCompText(String t){compText=t==null?"":t;invalidate();}
     public void setCandidates(String comp,List<String> cands,boolean hand){
         compText=comp==null?"":comp; topCands=cands==null?new ArrayList<>():new ArrayList<>(cands); handTop=hand;
@@ -140,7 +146,7 @@ public class KeyboardView extends View{
      *  stale pressed index/popup from the old layout can never be drawn
      *  or committed against the new key list). */
     public void resetTouchState(){
-        pressed=-1;swiping=false;cursorSliding=false;batchDeleted=false;longFired=false;
+        pressed=-1;downIdx=-1;swiping=false;cursorSliding=false;batchDeleted=false;longFired=false;
         popupItems=null;popupSel=-1;popupAnchor=null;
         topTouch=0;topDragged=false;candScrollX=0;toolScrollX=0;
         swipePath.setLength(0);trail.clear();
@@ -188,14 +194,21 @@ public class KeyboardView extends View{
             // Baidu 9-key: left punctuation column / centre 3x3 / right func column
             float sideW=(W-pad*2-gap*4)*0.165f;
             float midW=(W-pad*2-gap*4-sideW*2)/3f;
-            String[] punct={"，","。","？","！"};
-            // left column total height == centre 3 rows total (3*kh-gap,
-            // from first row top to third row bottom), split into 4 equal
-            // keys; never extends into the bottom row
+            // left column: punctuation normally; when a pinyin syllable is
+            // tapped, it becomes that syllable's option list (da/ta/fa...)
+            // so a wrong syllable is fixed by tapping, no retyping
             float pgap=gap*0.7f;
-            float ph=((kh*3-gap)-pgap*3)/4f;
-            for(int i=0;i<4;i++)
-                add(pad,dp(topHeightDp())+dp(6)+i*(ph+pgap),sideW,ph,punct[i],punct[i],"");
+            if(!leftOptions.isEmpty()){
+                int n=Math.min(8,leftOptions.size());
+                float ph=((kh*3-gap)-pgap*(n-1))/n;
+                for(int i=0;i<n;i++)
+                    add(pad,dp(topHeightDp())+dp(6)+i*(ph+pgap),sideW,ph,"SYLOPT:"+leftOptions.get(i),leftOptions.get(i),"");
+            }else{
+                String[] punct={"，","。","？","！"};
+                float ph=((kh*3-gap)-pgap*3)/4f;
+                for(int i=0;i<4;i++)
+                    add(pad,dp(topHeightDp())+dp(6)+i*(ph+pgap),sideW,ph,punct[i],punct[i],"");
+            }
             String[][] letters={{"@#","ABC","DEF"},{"GHI","JKL","MNO"},{"PQRS","TUV","WXYZ"}};
             for(int r=0;r<3;r++)for(int c=0;c<3;c++){
                 int digit=r*3+c+1;
@@ -285,10 +298,11 @@ public class KeyboardView extends View{
             p.setColor(send?0xFFFFFFFF:fg());
             p.setTextAlign(Paint.Align.CENTER);
             float size;
-            if(code.startsWith("9:")||label.equals("@#"))size=dp(19);
-            else if(label.length()==1)size=dp(20);
-            else if(label.length()==2)size=dp(16);
-            else size=dp(14);
+            if(code.startsWith("SYLOPT:"))size=fs(15);
+            else if(code.startsWith("9:")||label.equals("@#"))size=fs(19);
+            else if(label.length()==1)size=fs(20);
+            else if(label.length()==2)size=fs(16);
+            else size=fs(14);
             p.setTextSize(size);
             Paint.FontMetrics fm=p.getFontMetrics();
             cv.drawText(label,r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
@@ -321,86 +335,83 @@ public class KeyboardView extends View{
         return new RectF(left,top,left+w,top+h);
     }
 
-    /** Candidate row (pinyin left, candidates centre, expand right) +
-     *  always-visible toolbar (handwriting/voice/9-26 switch/clipboard/
-     *  phrases/emoji/calc/game/vault). Toolbar stays visible while typing. */
+    /** Top strip, Baidu style:
+     *  row 1 (32dp): floating pinyin bubble at upper-left, syllables
+     *    individually tappable (tap = select, left column then shows
+     *    that syllable's options, backspace deletes just it);
+     *  row 2 (48dp): candidates + expand;
+     *  row 3 (38dp): always-visible toolbar. */
     private void drawTop(Canvas cv){
         float W=getWidth();
-        // --- candidate row 0..48dp ---
-        float rowH=dp(48);
-        candRects.clear();
+        float bubbleH=dp(32), rowH=dp(48);
+        candRects.clear(); sylRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.get(getContext()));
-        // composing pinyin: floating bubble at upper-left of candidate
-        // row, syllable segments individually tappable for editing
-        sylRects.clear();
-        float compW=0;
+        // --- floating pinyin bubble, upper-left ---
         if(!compText.isEmpty()){
             String[] syls=compText.split("'");
-            p.setTextSize(dp(16));p.setTextAlign(Paint.Align.CENTER);
-            float total=dp(16);
-            for(String sy:syls)total+=p.measureText(sy)+dp(10);
-            compW=Math.min(W*0.62f,total);
-            // bubble
+            p.setTextSize(fs(16));p.setTextAlign(Paint.Align.CENTER);
+            float total=dp(20);
+            for(String sy:syls)total+=p.measureText(sy)+dp(12);
+            float compW=Math.min(W-dp(12),total);
             p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
-            cv.drawRoundRect(new RectF(dp(6),dp(6),compW-dp(2),rowH-dp(6)),dp(10),dp(10),p);
-            float sx=dp(14);
+            cv.drawRoundRect(new RectF(dp(6),dp(3),dp(6)+compW,bubbleH-dp(3)),dp(13),dp(13),p);
+            float sx=dp(16);
             Paint.FontMetrics fm=p.getFontMetrics();
             for(int i=0;i<syls.length;i++){
-                float w=p.measureText(syls[i])+dp(10);
-                RectF r=new RectF(sx-dp(5),dp(6),sx+w-dp(5),rowH-dp(6));
+                float w=p.measureText(syls[i])+dp(12);
+                RectF r=new RectF(sx-dp(6),dp(3),sx+w-dp(6),bubbleH-dp(3));
                 sylRects.add(r);
                 if(i==selectedSyl){
                     p.setColor(0xFF3B7DFF);
-                    cv.drawRoundRect(r,dp(8),dp(8),p);
+                    cv.drawRoundRect(r,dp(10),dp(10),p);
                     p.setColor(0xFFFFFFFF);
                 }else p.setColor(dark?0xFF9DB8E8:0xFF3B7DFF);
-                cv.drawText(syls[i],r.centerX(),rowH/2-(fm.ascent+fm.descent)/2,p);
+                cv.drawText(syls[i],r.centerX(),bubbleH/2-(fm.ascent+fm.descent)/2,p);
                 sx+=w;
-                if(sx>compW)break;
+                if(sx>W-dp(12))break;
             }
         }
-        // expand button, right
+        // --- candidate row ---
+        float cy=bubbleH;
         float expW=dp(44);
-        expandRect=new RectF(W-expW,0,W,rowH);
+        expandRect=new RectF(W-expW,cy,W,cy+rowH);
         p.setColor(dark?0xFFC9CDD6:0xFF444854);
-        p.setTextSize(dp(18));p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(fs(18));p.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics fm2=p.getFontMetrics();
-        cv.drawText("∨",expandRect.centerX(),rowH/2-(fm2.ascent+fm2.descent)/2,p);
-        // candidates, horizontally scrollable between pinyin and expand
-        float areaL=compW, areaR=W-expW;
-        cv.save();cv.clipRect(areaL,0,areaR,rowH);
+        cv.drawText("∨",expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
+        float areaL=0, areaR=W-expW;
+        cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
         float x=areaL-candScrollX;
         for(int i=0;i<topCands.size();i++){
             String c=topCands.get(i);
-            p.setTextSize(dp(19));
+            p.setTextSize(fs(19));
             p.setTypeface(i==0?Fonts.bold(getContext()):Fonts.get(getContext()));
             float w=p.measureText(c)+dp(28);
-            RectF r=new RectF(x,0,x+w,rowH);
+            RectF r=new RectF(x,cy,x+w,cy+rowH);
             candRects.add(r);
             p.setColor(i==0?0xFF3B7DFF:fg());
             p.setTextAlign(Paint.Align.CENTER);
             Paint.FontMetrics fm=p.getFontMetrics();
-            cv.drawText(c,r.centerX(),rowH/2-(fm.ascent+fm.descent)/2,p);
+            cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);
             x+=w;
         }
         p.setTypeface(Fonts.get(getContext()));
         candContentW=x+candScrollX-areaL;
         cv.restore();
-        // divider
         p.setColor(dark?0xFF26282F:0xFFD9DDE6);
-        cv.drawRect(0,rowH-dp(1),W,rowH,p);
-        // --- toolbar 48..86dp, always visible ---
-        float ty=rowH, th=dp(38);
+        cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);
+        // --- toolbar, always visible ---
+        float ty=cy+rowH, th=dp(38);
         toolRects.clear();
         cv.save();cv.clipRect(0,ty,W,ty+th);
         float tx=dp(4)-toolScrollX;
-        p.setTextSize(dp(14));p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(fs(14));p.setTextAlign(Paint.Align.CENTER);
         for(String[] t:tools()){
             float w=p.measureText(t[0])+dp(28);
             RectF r=new RectF(tx,ty,tx+w,ty+th);
             toolRects.add(r);
             boolean isLayout=t[1].equals("LAYOUT");
-            if(isLayout){ // highlight the 9/26 switch so it is easy to find
+            if(isLayout){
                 p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
                 cv.drawRoundRect(new RectF(r.left+dp(3),r.top+dp(5),r.right-dp(3),r.bottom-dp(5)),dp(8),dp(8),p);
             }
@@ -418,7 +429,7 @@ public class KeyboardView extends View{
         float x=e.getX(),y=e.getY();
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:
-                topTouch=y<dp(48)?1:2; topDownX=x; topDownY=y; topDragged=false;
+                topTouch=y<dp(80)?1:2; topDownX=x; topDownY=y; topDragged=false;
                 if(listener!=null)listener.onKeyDownFeedback();
                 topDownScroll=topTouch==1?candScrollX:toolScrollX;
                 return true;
@@ -501,13 +512,28 @@ public class KeyboardView extends View{
         try{return touchInner(e);}catch(Throwable t){android.util.Log.e("OfflineIME","onTouch nine="+nine+" mode="+mode,t);resetTouchState();invalidate();return true;}
     }
     private boolean touchInner(MotionEvent e){
+        // fast two-thumb typing: second finger lands before first lifts.
+        // Commit the first key immediately, then treat the new finger as
+        // a fresh DOWN, so no keystroke is ever lost.
+        if(e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN){
+            int pi=e.getActionIndex();
+            if(downIdx>=0&&downIdx<codes.size()&&listener!=null&&!popupActive()
+               &&!codes.get(downIdx).equals("DEL")&&!codes.get(downIdx).equals("SPACE"))
+                listener.onKey(codes.get(downIdx));
+            stopRepeat();stopLong();
+            MotionEvent syn=MotionEvent.obtain(e);
+            syn.setAction(MotionEvent.ACTION_DOWN);
+            syn.setLocation(e.getX(pi),e.getY(pi));
+            boolean r=touchInner(syn); syn.recycle(); return r;
+        }
+        if(e.getActionMasked()==MotionEvent.ACTION_POINTER_UP)return true;
         float x=e.getX(),y=e.getY();
         if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
             return onTopTouch(e);
         int idx=idxAt(x,y);
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:{
-                pressed=idx; downX=lastX=x; downY=y; downTime=System.currentTimeMillis();
+                pressed=idx; downIdx=idx; downX=lastX=x; downY=y; downTime=System.currentTimeMillis();
                 swiping=false; cursorSliding=false; batchDeleted=false; longFired=false;
                 popupItems=null; popupSel=-1; popupAnchor=null;
                 swipePath.setLength(0); trail.clear(); trail.add(new PointF(x,y));
@@ -536,7 +562,7 @@ public class KeyboardView extends View{
                                 if(listener!=null)listener.onKeyDownFeedback();
                                 invalidate();
                             };
-                            handler.postDelayed(longPress,380);
+                            handler.postDelayed(longPress,550);
                         }
                     }
                 }
@@ -581,7 +607,8 @@ public class KeyboardView extends View{
                         if(swipePath.length()>=3&&Math.hypot(x-downX,y-downY)>dp(46))swiping=true;
                     }
                 }
-                if(!swiping&&idx!=pressed){pressed=idx;}
+                // finger drift must not retarget/drop the key (v2.3 fix:
+                // wrong-key commits like da->re'a and lost input)
                 invalidate(); return true;
             }
             case MotionEvent.ACTION_UP:
@@ -598,12 +625,12 @@ public class KeyboardView extends View{
                 if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null&&!longFired){
                     if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
                     else if(cursorSliding||batchDeleted){/* gesture consumed */}
-                    else if(pressed>=0&&idx==pressed){
-                        if(!(codes.get(pressed).equals("DEL")&&System.currentTimeMillis()-downTime>450))
-                            listener.onKey(codes.get(pressed));
+                    else if(downIdx>=0&&downIdx<codes.size()){
+                        if(!(codes.get(downIdx).equals("DEL")&&System.currentTimeMillis()-downTime>450))
+                            listener.onKey(codes.get(downIdx));
                     }
                 }
-                pressed=-1; swiping=false; trail.clear(); invalidate(); return true;
+                pressed=-1; downIdx=-1; swiping=false; trail.clear(); invalidate(); return true;
         }
         return super.onTouchEvent(e);
     }
