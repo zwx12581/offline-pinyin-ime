@@ -340,9 +340,18 @@ public class Engine {
      *  continuous code (whole sentence typed without picking words) still
      *  yields candidates instead of an empty bar. Returns best entries. */
     private String cache9Code=null,cache9Prev=null; private List<Entry> cache9Best=null;
-    public synchronized List<Entry> decodeBest9(String code,String prev){
+    public List<Entry> decodeBest9(String code,String prev){return decodeBest9(code,prev,null);}
+    /** Forced syllables (start index in digit code -> syllable the user
+     *  explicitly tapped in the left column). Without this, picking a
+     *  same-code option (da->fa, both digit code 32) changed nothing:
+     *  the digit string was identical, so decoding kept picking the
+     *  original syllable and the tap looked dead (v2.3.1 field bug).
+     *  A forced span must decode as exactly that syllable; no word may
+     *  cross its boundaries. */
+    public synchronized List<Entry> decodeBest9(String code,String prev,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return Collections.emptyList();
-        if(code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null)return cache9Best;
+        boolean hasForced=forced!=null&&!forced.isEmpty();
+        if(!hasForced&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null)return cache9Best;
         ensureByCode();
         int n=code.length();
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
@@ -351,21 +360,53 @@ public class Engine {
         for(int i=0;i<n;i++){
             if(dp[i]<=-1e17) continue;
             for(int j=i+1;j<=Math.min(n,i+24);j++){
+                if(hasForced&&!forcedSpanOk(forced,i,j))continue;
                 List<Entry> es=byCode.get(code.substring(i,j));
                 if(es==null) continue;
-                int lim=Math.min(es.size(),14);
+                String forcedSyl=hasForced?forced.get(i):null;
+                int lim=forcedSyl!=null?es.size():Math.min(es.size(),14);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
+                    if(forcedSyl!=null&&!(e.syl.length==1&&e.syl[0].equals(forcedSyl)))continue;
                     double sc=dp[i]+score(e,ctx[i])-0.8-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
         }
-        if(dp[n]<=-1e17){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();return cache9Best;}
+        if(dp[n]<=-1e17){
+            if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();}
+            return Collections.emptyList();
+        }
         LinkedList<Entry> out=new LinkedList<>();
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
-        cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;
+        if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;}
         return out;
+    }
+    /** Transition i->j must not cross a forced syllable span, and a
+     *  transition starting at a forced span must cover exactly it. */
+    private static boolean forcedSpanOk(Map<Integer,String> forced,int i,int j){
+        for(Map.Entry<Integer,String> en:forced.entrySet()){
+            int s=en.getKey(),e=s+en.getValue().length();
+            if(i==s){if(j!=e)return false;}
+            else if(i<s&&j>s)return false;
+            else if(i>s&&i<e)return false;
+        }
+        return true;
+    }
+    /** Does entry e placed at code offset 0 respect forced spans inside
+     *  the consumed range [0,consumed)? Spans starting at/after the
+     *  consumed range stay composing and are fine. */
+    private static boolean entryRespectsForced(Entry e,int consumed,Map<Integer,String> forced){
+        if(forced==null||forced.isEmpty())return true;
+        for(Map.Entry<Integer,String> en:forced.entrySet()){
+            int s=en.getKey(),end=s+en.getValue().length();
+            if(s>=consumed)continue;
+            if(end>consumed)return false;
+            int off=0;boolean ok=false;
+            for(String sy:e.syl){if(off==s&&sy.equals(en.getValue())){ok=true;break;}off+=sy.length();}
+            if(!ok)return false;
+        }
+        return true;
     }
     public static class NineResult{public String py="";public List<String> cands=new ArrayList<>();}
     /** One decode for both composing pinyin display and candidates.
@@ -383,11 +424,14 @@ public class Engine {
         return out;
     }
     public List<Cand> candidates9C(String code,String prev,int limit){
+        return candidates9C(code,prev,limit,null);
+    }
+    public List<Cand> candidates9C(String code,String prev,int limit,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return new ArrayList<>();
         ensureByCode();
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         // best whole-sentence decode first (long continuous 9-key input)
-        List<Entry> best=decodeBest9(code,prev);
+        List<Entry> best=decodeBest9(code,prev,forced);
         if(!best.isEmpty()){
             StringBuilder sb=new StringBuilder();
             for(Entry e:best)sb.append(e.word);
@@ -395,7 +439,7 @@ public class Engine {
         }else if(code.length()>2){
             // incomplete tail: decode longest prefix + association for the tail
             for(int cut=code.length()-1;cut>=1;cut--){
-                List<Entry> pre=decodeBest9(code.substring(0,cut),prev);
+                List<Entry> pre=decodeBest9(code.substring(0,cut),prev,forced);
                 if(pre.isEmpty())continue;
                 StringBuilder sb=new StringBuilder();
                 for(Entry e:pre)sb.append(e.word);
@@ -423,8 +467,9 @@ public class Engine {
             List<Entry> es=byCode.get(code.substring(0,j));
             if(es==null)continue;
             boolean full=(j==code.length());
-            for(int t=0;t<Math.min(es.size(),full?30:8);t++){
+            for(int t=0;t<Math.min(es.size(),full?60:8);t++){
                 Entry e=es.get(t);
+                if(!entryRespectsForced(e,j,forced))continue;
                 scored.add(new Object[]{e.word,score(e,prev)+(full?0:-1.5-0.1*(code.length()-j)),j});
             }
         }
@@ -465,29 +510,38 @@ public class Engine {
     /** Best-matching pinyin for a 9-key digit code (for composing display).
      *  Long codes are sentence-decoded so the display shows pinyin, never the
      *  raw digit string; an undecodable tail is shown after the decoded part. */
-    public String bestPy9(String code,String prev){
+    public String bestPy9(String code,String prev){return bestPy9(code,prev,null);}
+    public String bestPy9(String code,String prev,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return "";
         ensureByCode();
-        List<Entry> best=decodeBest9(code,prev);
+        List<Entry> best=decodeBest9(code,prev,forced);
         if(!best.isEmpty()){
             List<String> syl=new ArrayList<>();
             for(Entry e:best)syl.addAll(Arrays.asList(e.syl));
             return String.join("'",syl);
         }
         for(int cut=code.length()-1;cut>=1;cut--){
-            List<Entry> pre=decodeBest9(code.substring(0,cut),prev);
+            List<Entry> pre=decodeBest9(code.substring(0,cut),prev,forced);
             if(!pre.isEmpty()){
                 List<String> syl=new ArrayList<>();
                 for(Entry e:pre)syl.addAll(Arrays.asList(e.syl));
                 // undecodable tail: show each key's first letter so the
                 // composing bubble is never blank / input never looks lost
-                for(int i=cut;i<code.length();i++)syl.add(keyLetter(code.charAt(i)));
+                for(int i=cut;i<code.length();){
+                    String f=forced!=null?forced.get(i):null;
+                    if(f!=null){syl.add(f);i+=f.length();}
+                    else{syl.add(keyLetter(code.charAt(i)));i++;}
+                }
                 return String.join("'",syl);
             }
         }
         // nothing decodable yet (e.g. first tap on PQRS): show key letters
         List<String> syl=new ArrayList<>();
-        for(int i=0;i<code.length();i++)syl.add(keyLetter(code.charAt(i)));
+        for(int i=0;i<code.length();){
+            String f=forced!=null?forced.get(i):null;
+            if(f!=null){syl.add(f);i+=f.length();}
+            else{syl.add(keyLetter(code.charAt(i)));i++;}
+        }
         return String.join("'",syl);
     }
     private static String keyLetter(char d){
@@ -518,7 +572,7 @@ public class Engine {
             else if(syl.endsWith(p[1])){String v=syl.substring(0,syl.length()-p[1].length())+p[0];if(syllables.contains(v))out.add(v);}
         }
         List<String> r=new ArrayList<>(out);
-        return r.size()>8?r.subList(0,8):r;
+        return r.size()>24?r.subList(0,24):r;
     }
     /** Left-column options for the syllable currently being typed:
      *  a complete syllable gets its confusable alternatives
@@ -532,7 +586,15 @@ public class Engine {
         for(String sy:syllables)if(sy.startsWith(syl))out.add(sy);
         out.sort((a,b)->Double.compare(sylScore(b),sylScore(a)));
         if(out.isEmpty())return syllableOptions(syl);
-        return out.size()>8?out.subList(0,8):out;
+        return out.size()>24?out.subList(0,24):out;
+    }
+    /** True if the syllable can stand alone as a forced segment
+     *  (a lexicon entry whose only syllable is exactly this). */
+    public boolean hasSyllableEntry(String sy){
+        List<Entry> es=byPy.get(sy);
+        if(es==null)return false;
+        for(Entry e:es)if(e.syl.length==1&&e.syl[0].equals(sy))return true;
+        return false;
     }
     private double sylScore(String sy){
         List<Entry> es=byPy.get(sy);

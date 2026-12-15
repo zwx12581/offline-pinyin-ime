@@ -61,6 +61,29 @@ public class ImeService extends InputMethodService{
     // the rest of the sentence (v2.3.0 field bug).
     private String candForComposing=null;
     private int leftOptStart=-1,leftOptEnd=-1; // span the left column options replace
+    // Syllables the user explicitly tapped in the left column
+    // (start index in composing digit code -> syllable). Decoding and
+    // display must honour them: a same-code pick (da->fa, both 32)
+    // leaves the digit string unchanged, so without this lock the
+    // decoder kept the old syllable and the tap looked dead.
+    private final TreeMap<Integer,String> forcedSyl=new TreeMap<>();
+    private Map<Integer,String> forcedSnapshot(){
+        return forcedSyl.isEmpty()?null:new TreeMap<>(forcedSyl);
+    }
+    /** Drop/shift forced spans after [a,b) in composing is replaced by
+     *  newLen chars (or deleted when newLen=0). */
+    private void adjustForced(int a,int b,int newLen){
+        if(forcedSyl.isEmpty())return;
+        TreeMap<Integer,String> next=new TreeMap<>();
+        int delta=newLen-(b-a);
+        for(Map.Entry<Integer,String> en:forcedSyl.entrySet()){
+            int st=en.getKey(),en2=st+en.getValue().length();
+            if(en2<=a)next.put(st,en.getValue());
+            else if(st>=b)next.put(st+delta,en.getValue());
+            // overlapping the replaced span: dropped (caller re-adds)
+        }
+        forcedSyl.clear();forcedSyl.putAll(next);
+    }
     private final java.util.concurrent.ExecutorService candExec=java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile int candGen=0;
     // Coalescing: only the LATEST candidate request ever computes.
@@ -183,7 +206,7 @@ public class ImeService extends InputMethodService{
                 if(ic()!=null)ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,dir>0?KeyEvent.KEYCODE_DPAD_RIGHT:KeyEvent.KEYCODE_DPAD_LEFT));
             }
             public void onBatchDelete(){
-                composing.setLength(0);
+                composing.setLength(0);forcedSyl.clear();
                 if(ic()!=null){
                     CharSequence before=ic().getTextBeforeCursor(200,0);
                     if(before!=null){
@@ -229,9 +252,40 @@ public class ImeService extends InputMethodService{
             public void onSyllableOption(String opt){
                 int a=selStart>=0?selStart:leftOptStart;
                 int b=selStart>=0?selEnd:leftOptEnd;
-                if(a<0||b<=a||b>composing.length())return;
-                String repl=(nine&&!english&&!passwordField)?Engine.digitCode(opt):opt;
+                if(a<0||b<=a||b>composing.length()){
+                    // span went stale (refresh raced the tap): fall back
+                    // to the last syllable of the current display
+                    String[] syls=compText.split("'");
+                    String last=syls.length>0?syls[syls.length-1]:"";
+                    if(last.isEmpty()||composing.length()==0)return;
+                    b=composing.length();a=Math.max(0,b-last.length());
+                }
+                boolean ninePy=nine&&!english&&!passwordField;
+                String repl=ninePy?Engine.digitCode(opt):opt;
+                // Lock the whole visible segmentation, not just the
+                // tapped syllable: otherwise the decoder may flip a
+                // neighbouring syllable to another same-code reading
+                // (gan->hao) when the tapped one changes. What the
+                // user sees stays; only the tapped syllable changes.
+                // Incomplete tail letters (no standalone entry) are
+                // left free so typing can still complete them.
+                TreeMap<Integer,String> lock=new TreeMap<>();
+                if(ninePy){
+                    String[] syls=compText.split("'");
+                    int sum=0;for(String sy:syls)sum+=sy.length();
+                    if(sum==composing.length()){
+                        int off=0,delta=repl.length()-(b-a);
+                        for(String sy:syls){
+                            int st=off;off+=sy.length();
+                            if(st==a)lock.put(a,opt);
+                            else if(engine.hasSyllableEntry(sy))
+                                lock.put(st+(st>=b?delta:0),sy);
+                        }
+                    }
+                }
+                adjustForced(a,b,repl.length());
                 composing.replace(a,b,repl);
+                if(ninePy){forcedSyl.putAll(lock);forcedSyl.put(a,opt);}
                 clearSel();feedback();refreshCandidates();
             }
         };
@@ -286,9 +340,10 @@ public class ImeService extends InputMethodService{
     }
     private void deleteOne(){
         if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
+            adjustForced(selStart,selEnd,0);
             composing.delete(selStart,selEnd);clearSel();pendingKey="";pendingIdx=-1;refreshCandidates();return;
         }
-        if(composing.length()>0){composing.deleteCharAt(composing.length()-1);pendingKey="";pendingIdx=-1;refreshCandidates();}
+        if(composing.length()>0){adjustForced(composing.length()-1,composing.length(),0);composing.deleteCharAt(composing.length()-1);pendingKey="";pendingIdx=-1;refreshCandidates();}
         else if(ic()!=null)ic().deleteSurroundingText(1,0);
     }
     private void enter(){
@@ -302,7 +357,7 @@ public class ImeService extends InputMethodService{
             for(String w:engine.englishCandidates(comp,limit))out.add(new Engine.Cand(w,comp.length()));
             return out;
         }
-        return nine?engine.candidates9C(comp,lastCommitted,limit)
+        return nine?engine.candidates9C(comp,lastCommitted,limit,forcedSnapshot())
                    :engine.candidatesC(comp,lastCommitted,limit);
     }
     /** Commit the first candidate for the CURRENT composing string.
@@ -353,13 +408,14 @@ public class ImeService extends InputMethodService{
         int consumed=cand.consumed;
         pendingKey="";pendingIdx=-1;clearSel();
         if(consumed<=0||consumed>=composing.length()){
-            composing.setLength(0);
+            composing.setLength(0);forcedSyl.clear();
             commit(cand.text);
             setComp("");
         }else{
             // partial pick: commit this word, keep the remaining
             // pinyin composing for the next pick (Baidu behaviour)
             String rest=composing.substring(consumed);
+            adjustForced(0,consumed,0);
             composing.setLength(0);composing.append(rest);
             commit(cand.text); // replaces the editor composing region
             setComp(nine?"":engine.segmentDisplay(rest));
@@ -370,7 +426,7 @@ public class ImeService extends InputMethodService{
         if(composing.length()==0)return "";
         if(nine&&!english&&!passwordField){
             // composing in the editor must be pinyin, never the digit code
-            return engine.bestPy9(composing.toString(),lastCommitted).replaceAll("[0-9]","");
+            return engine.bestPy9(composing.toString(),lastCommitted,forcedSnapshot()).replaceAll("[0-9]","");
         }
         if(english||passwordField)return composing.toString();
         return engine.segmentDisplay(composing.toString());
@@ -387,6 +443,7 @@ public class ImeService extends InputMethodService{
         final int gen=++candGen;
         final String comp=composing.toString(), last=lastCommitted;
         final boolean isNine=nine,isEnglish=english;
+        final Map<Integer,String> forced=forcedSnapshot();
         // show pinyin immediately for 26-key (cheap segmentation);
         // 9-key display arrives with the (coalesced, latest-only) result
         if(!comp.isEmpty()&&!isNine){
@@ -406,8 +463,8 @@ public class ImeService extends InputMethodService{
                     disp=comp;
                     for(String w:engine.englishCandidates(comp,20))cands.add(new Engine.Cand(w,comp.length()));
                 }else if(isNine){
-                    disp=engine.bestPy9(comp,last).replaceAll("[0-9]","");
-                    cands=engine.candidates9C(comp,last,30);
+                    disp=engine.bestPy9(comp,last,forced).replaceAll("[0-9]","");
+                    cands=engine.candidates9C(comp,last,30,forced);
                 }else{
                     disp=engine.segmentDisplay(comp);
                     cands=engine.candidatesC(comp,last,30);
@@ -600,7 +657,7 @@ public class ImeService extends InputMethodService{
             case "DEL":
                 if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
                 deleteOne();return;
-            case "CLEAR": composing.setLength(0);clearSel();refreshCandidates();return;
+            case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSel();refreshCandidates();return;
             case "ENTER": enter();return;
             case "SPACE": if(composing.length()>0)pickFirst();else commit(" ");return;
             case "SHIFT": kb.shift=!kb.shift;kb.invalidate();return;
@@ -616,10 +673,11 @@ public class ImeService extends InputMethodService{
                     // (letters <-> digit code) instead of discarding it
                     if(composing.length()>0&&!english&&!passwordField){
                         String conv=toNine?Engine.digitCode(composing.toString())
-                            :engine.bestPy9(composing.toString(),lastCommitted).replace("'","");
+                            :engine.bestPy9(composing.toString(),lastCommitted,forcedSnapshot()).replace("'","");
                         composing.setLength(0);composing.append(conv);
                     }
                     nine=toNine;
+                    forcedSyl.clear();
                     pendingKey="";pendingIdx=-1;clearSel();
                     gameMode=false;
                     if(kb!=null){kb.nine=nine;kb.mode=0;kb.resetTouchState();}
@@ -645,7 +703,8 @@ public class ImeService extends InputMethodService{
             if(composing.length()>0)commitAllComposing();
             commit(code.substring(code.indexOf(':')+1));refreshCandidates();return;
         }
-        if(code.startsWith("SYLOPT:")){kb.listener.onSyllableOption(code.substring(7));return;}
+        if(code.startsWith("SYLOPT:")){String rest=code.substring(7);int c=rest.indexOf(':');kb.listener.onSyllableOption(c>=0?rest.substring(c+1):rest);return;}
+        if(code.equals("SYLOPT_EMPTY"))return;
         if(code.startsWith("9:")){nineKey(code.charAt(2));return;}
         if(code.length()==1){
             char ch=code.charAt(0);
@@ -655,7 +714,7 @@ public class ImeService extends InputMethodService{
                     if(kb.shift){kb.shift=false;kb.invalidate();}
                 }else commit(code);
             }else if(Character.isLetter(ch)){
-                if(selStart>=0&&selEnd<=composing.length()){composing.replace(selStart,selEnd,""+ch);clearSel();}
+                if(selStart>=0&&selEnd<=composing.length()){adjustForced(selStart,selEnd,1);composing.replace(selStart,selEnd,""+ch);clearSel();}
                 else composing.append(ch);
                 refreshCandidates();
             }else{
@@ -668,7 +727,7 @@ public class ImeService extends InputMethodService{
     private static final String[] NINE_LETTERS={"","","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
     private void nineKey(char digit){
         if(!english&&!passwordField){
-            if(selStart>=0&&selEnd<=composing.length()){composing.replace(selStart,selEnd,""+digit);clearSel();}
+            if(selStart>=0&&selEnd<=composing.length()){adjustForced(selStart,selEnd,1);composing.replace(selStart,selEnd,""+digit);clearSel();}
             else composing.append(digit);
             refreshCandidates();return;
         }
@@ -745,7 +804,7 @@ public class ImeService extends InputMethodService{
     }
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
-        composing.setLength(0);
+        composing.setLength(0);forcedSyl.clear();
         int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
         int cls=info.inputType&InputType.TYPE_MASK_CLASS;
         passwordField=(cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
