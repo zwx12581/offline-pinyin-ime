@@ -21,6 +21,11 @@ public class ImeService extends InputMethodService{
     private void setComp(String t){compText=t==null?"":t;if(kb!=null)kb.setCompText(compText);}
     private StringBuilder composing=new StringBuilder();
     private int selStart=-1,selEnd=-1; // selected syllable span in composing
+    // Insertion point inside the composing string after the user taps
+    // a syllable / deletes letters from it: retyping must go back to
+    // THAT position, not append at the end of the sentence (v2.5.2
+    // field bug). -1 = append at end (normal typing).
+    private int editPos=-1;
     // Composing index where the syllable the left column is currently
     // confirming starts. Picking a pinyin option in the left column
     // advances it to the NEXT syllable automatically (user never has
@@ -30,6 +35,7 @@ public class ImeService extends InputMethodService{
     private int leftTargetStart=0;
     private void clearSel(){selStart=selEnd=-1;leftOptStart=leftOptEnd=-1;
         if(kb!=null){kb.setSelectedSyl(-1);kb.setLeftOptions(null);kb.setLeftOptCurrent(null);}}
+    private void clearSelAndEdit(){clearSel();editPos=-1;}
     /** Left column = the NEXT UNCONFIRMED character's pinyin options.
      *  While a sentence is composing, the column shows every legal
      *  syllable the first character could be (ranked by context
@@ -42,7 +48,25 @@ public class ImeService extends InputMethodService{
      *  the column until deselected. */
     private void updateLeftColumn(String disp,String comp){
         if(kb==null)return;
-        if(selStart>=0)return; // explicit syllable selection owns the column
+        if(selStart>=0){
+            // explicit syllable selection owns the column; keep its
+            // options/highlight in sync as letters are deleted/retyped
+            String[] ss=disp==null?new String[0]:disp.split("'");
+            int sum2=0;for(String sy:ss)sum2+=sy.length();
+            if(sum2==comp.length()&&ss.length>0){
+                int idx2=0,start2=0;
+                while(idx2<ss.length-1&&start2+ss[idx2].length()<=selStart){
+                    start2+=ss[idx2].length();idx2++;
+                }
+                leftOptStart=start2;
+                leftOptEnd=Math.min(comp.length(),start2+ss[idx2].length());
+                kb.setSelectedSyl(idx2);
+                kb.setLeftOptCurrent(ss[idx2]);
+                kb.setLeftOptions(engine.syllableOptionsRanked(
+                    Arrays.copyOfRange(ss,idx2,ss.length),lastCommitted));
+            }
+            return;
+        }
         if(comp==null||comp.isEmpty()||disp==null||disp.isEmpty()||english||passwordField||handMode){
             if(comp==null||comp.isEmpty())leftTargetStart=0;
             leftOptStart=leftOptEnd=-1;kb.setLeftOptions(null);kb.setLeftOptCurrent(null);kb.setSelectedSyl(-1);return;
@@ -247,13 +271,13 @@ public class ImeService extends InputMethodService{
                 // field bug).
                 if(longDelRemaining>=0){
                     if(composing.length()>0){
-                        composing.setLength(0);forcedSyl.clear();clearSel();
+                        composing.setLength(0);forcedSyl.clear();clearSelAndEdit();
                         leftTargetStart=0;longDelRemaining=0;
                     }
                     refreshCandidates();return;
                 }
                 if(composing.length()>0){
-                    composing.setLength(0);forcedSyl.clear();clearSel();leftTargetStart=0;
+                    composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;
                 }else if(ic()!=null){
                     int cut=currentSentenceDeletable();
                     if(cut>0)ic().deleteSurroundingText(cut,0);
@@ -277,8 +301,9 @@ public class ImeService extends InputMethodService{
                 if(idx<0||idx>=syls.length)return;
                 int start=0;
                 for(int i=0;i<idx;i++)start+=syls[i].length();
-                if(selStart==start){clearSel();updateLeftColumn(compText,composing.toString());feedback();return;}
+                if(selStart==start){clearSelAndEdit();updateLeftColumn(compText,composing.toString());feedback();return;}
                 selStart=start;selEnd=Math.min(composing.length(),start+syls[idx].length());
+                editPos=selEnd; // delete/retype acts at this syllable
                 leftOptStart=selStart;leftOptEnd=selEnd;
                 if(kb!=null){
                     kb.setSelectedSyl(idx);
@@ -324,7 +349,7 @@ public class ImeService extends InputMethodService{
                 adjustForced(a,b,repl.length());
                 composing.replace(a,b,repl);
                 if(ninePy){forcedSyl.putAll(lock);forcedSyl.put(a,opt);}
-                clearSel();
+                clearSelAndEdit();
                 // confirmed: left column + bubble highlight jump to
                 // the NEXT syllable on their own, no manual switching
                 leftTargetStart=a+repl.length();
@@ -419,8 +444,16 @@ public class ImeService extends InputMethodService{
             // delete composing chars directly; deleteOne() could fall
             // through to editor text once composing empties
             if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
-                adjustForced(selStart,selEnd,0);
-                composing.delete(selStart,selEnd);clearSel();
+                int at=selEnd-1;
+                adjustForced(at,at+1,0);
+                composing.deleteCharAt(at);
+                selEnd--;editPos=at;leftTargetStart=selStart;
+                if(selEnd<=selStart)clearSel(); // editPos retained
+            }else if(editPos>=0&&editPos<=composing.length()){
+                if(editPos==0){longDelRemaining=0;refreshCandidates();return;}
+                adjustForced(editPos-1,editPos,0);
+                composing.deleteCharAt(editPos-1);
+                editPos--;leftTargetStart=Math.min(editPos,composing.length());
             }else{
                 adjustForced(composing.length()-1,composing.length(),0);
                 composing.deleteCharAt(composing.length()-1);
@@ -440,10 +473,25 @@ public class ImeService extends InputMethodService{
     }
     private void deleteOne(){
         if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
-            int at=selStart;
-            adjustForced(selStart,selEnd,0);
-            composing.delete(selStart,selEnd);clearSel();pendingKey="";pendingIdx=-1;
-            leftTargetStart=Math.min(at,composing.length());
+            // ONE letter per tap (the last letter of the selected
+            // syllable), never the whole syllable at once (v2.5.2
+            // field bug). Selection shrinks; when its last letter is
+            // gone, editPos stays at that spot so retyping inserts
+            // there instead of at the end of the sentence.
+            int at=selEnd-1;
+            adjustForced(at,at+1,0);
+            composing.deleteCharAt(at);pendingKey="";pendingIdx=-1;
+            selEnd--;editPos=at;
+            leftTargetStart=selStart;
+            if(selEnd<=selStart)clearSel(); // editPos retained
+            refreshCandidates();return;
+        }
+        if(editPos>0&&editPos<=composing.length()){
+            // deleting at the retype position (syllable already gone)
+            adjustForced(editPos-1,editPos,0);
+            composing.deleteCharAt(editPos-1);pendingKey="";pendingIdx=-1;
+            editPos--;leftTargetStart=Math.min(editPos,composing.length());
+            if(composing.length()==0){leftTargetStart=0;editPos=-1;}
             refreshCandidates();return;
         }
         if(composing.length()>0){
@@ -485,7 +533,7 @@ public class ImeService extends InputMethodService{
     private void pickFirst(){
         if(composing.length()==0)return;
         if(passwordField){ // never dictionary-correct a password
-            String t=composing.toString();composing.setLength(0);pendingKey="";pendingIdx=-1;clearSel();
+            String t=composing.toString();composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
             commit(t);setComp("");refreshCandidates();return;
         }
         if(composing.toString().equals(candForComposing)&&!currentCandObjs.isEmpty()){
@@ -497,7 +545,7 @@ public class ImeService extends InputMethodService{
         }catch(Throwable t){logError("pickFirstSync",t);}
         String raw=composing.toString();
         String disp=composingDisplay();
-        composing.setLength(0);pendingKey="";pendingIdx=-1;clearSel();
+        composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
         commit(disp.isEmpty()?raw:disp);
         setComp("");refreshCandidates();
     }
@@ -512,7 +560,7 @@ public class ImeService extends InputMethodService{
             if(composing.length()>=before){ // no progress: commit as-is
                 String raw=composing.toString();
                 String disp=composingDisplay();
-                composing.setLength(0);pendingKey="";pendingIdx=-1;clearSel();
+                composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
                 commit(disp.isEmpty()?raw:disp);
                 setComp("");refreshCandidates();
                 break;
@@ -522,7 +570,7 @@ public class ImeService extends InputMethodService{
     private void pick(Engine.Cand cand){
         if(composing.length()==0){commit(cand.text);setComp("");refreshCandidates();return;}
         int consumed=cand.consumed;
-        pendingKey="";pendingIdx=-1;clearSel();
+        pendingKey="";pendingIdx=-1;clearSelAndEdit();
         if(consumed<=0||consumed>=composing.length()){
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
             commit(cand.text);
@@ -575,7 +623,8 @@ public class ImeService extends InputMethodService{
                 if(comp.isEmpty()){
                     disp="";
                     if(isAssoc)for(String w:engine.associate(last,14))cands.add(new Engine.Cand(w,0));
-                    if(cands.isEmpty())for(String w:Arrays.asList("，","。","？","！","、","；","：","…"))cands.add(new Engine.Cand(w,0));
+                    // idle (not typing): no symbol row on top; symbols
+                    // live in the left column / symbol keyboard
                 }else if(isEnglish){
                     disp=comp;
                     for(String w:engine.englishCandidates(comp,20))cands.add(new Engine.Cand(w,comp.length()));
@@ -797,6 +846,7 @@ public class ImeService extends InputMethodService{
     }
     private void onTool(String act){
         switch(act){
+            case "HIDE": requestHideSelf(0);return;
             case "HAND": setHandMode(true);return;
             case "ASSOC":
                 // 智能联想 toggle: state visible on the key （开/关 +
@@ -836,7 +886,7 @@ public class ImeService extends InputMethodService{
                 deleteLongStep();return;
             case "DEL_LONG_END":
                 longDelRemaining=-1;return;
-            case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSel();leftTargetStart=0;refreshCandidates();return;
+            case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "SPACE": if(composing.length()>0)pickFirst();else commit(" ");return;
             case "SHIFT": kb.shift=!kb.shift;kb.invalidate();return;
@@ -857,7 +907,7 @@ public class ImeService extends InputMethodService{
                     }
                     nine=toNine;
                     forcedSyl.clear();leftTargetStart=0;
-                    pendingKey="";pendingIdx=-1;clearSel();
+                    pendingKey="";pendingIdx=-1;clearSelAndEdit();
                     gameMode=false;
                     if(kb!=null){kb.nine=nine;kb.mode=0;kb.resetTouchState();}
                     hidePanel();
@@ -871,7 +921,7 @@ public class ImeService extends InputMethodService{
             case "HAND": setHandMode(true);return;
             case "LANG":
                 if(composing.length()>0)commitAllComposing();
-                english=!english;pendingKey="";pendingIdx=-1;clearSel();
+                english=!english;pendingKey="";pendingIdx=-1;clearSelAndEdit();
                 // 9-key Chinese -> English shows 26-key English;
                 // back to Chinese restores 9-key (kb.effectiveNine)
                 if(kb!=null){kb.english=english;kb.mode=0;kb.resetTouchState();kb.requestLayout();kb.invalidate();}
@@ -905,8 +955,7 @@ public class ImeService extends InputMethodService{
                     if(kb.shift){kb.shift=false;kb.invalidate();}
                 }else commit(code);
             }else if(Character.isLetter(ch)){
-                if(selStart>=0&&selEnd<=composing.length()){leftTargetStart=selStart;adjustForced(selStart,selEnd,1);composing.replace(selStart,selEnd,""+ch);clearSel();}
-                else composing.append(ch);
+                insertComposingChar(ch);
                 refreshCandidates();
             }else{
                 if(composing.length()>0)commitAllComposing();
@@ -915,11 +964,27 @@ public class ImeService extends InputMethodService{
             }
         }
     }
+    /** Type one pinyin letter / 9-key digit. With a syllable selected
+     *  (or after deleting letters from it) the character is INSERTED
+     *  at editPos inside the composing string and the selection grows
+     *  to cover the retyped syllable; otherwise it appends at the end. */
+    private void insertComposingChar(char ch){
+        if(editPos>=0&&editPos<=composing.length()){
+            adjustForced(editPos,editPos,1);
+            composing.insert(editPos,ch);
+            if(selStart>=0&&editPos>=selStart&&editPos<=selEnd)selEnd++;
+            else if(selStart<0){selStart=editPos;selEnd=editPos+1;}
+            leftTargetStart=selStart>=0?selStart:editPos;
+            editPos++;
+            if(editPos>=composing.length()&&selStart<0)editPos=-1;
+        }else{
+            composing.append(ch);
+        }
+    }
     private static final String[] NINE_LETTERS={"","","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
     private void nineKey(char digit){
         if(!english&&!passwordField){
-            if(selStart>=0&&selEnd<=composing.length()){leftTargetStart=selStart;adjustForced(selStart,selEnd,1);composing.replace(selStart,selEnd,""+digit);clearSel();}
-            else composing.append(digit);
+            insertComposingChar(digit);
             refreshCandidates();return;
         }
         // English / password 9-key: multi-tap cycles letters, never shows digits
@@ -1015,7 +1080,7 @@ public class ImeService extends InputMethodService{
             kb.resetPunctScroll();
             Fonts.reload(); // pick up font choice/size from settings
             kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
-            clearSel();
+            clearSelAndEdit();
             refreshCandidates();
         }
     }

@@ -188,7 +188,7 @@ public class KeyboardView extends View{
         candScrollX=0; invalidate();
     }
     private String[][] tools(){
-        return new String[][]{{"手写","HAND"},{"语音","VOICE"},{english?(nine?"中文9键":"中文26键"):(nine?"26键":"9键"),"LAYOUT"},{"高度","HEIGHT"},
+        return new String[][]{{"⌄收起","HIDE"},{"手写","HAND"},{"语音","VOICE"},{english?(nine?"中文9键":"中文26键"):(nine?"26键":"9键"),"LAYOUT"},{"高度","HEIGHT"},
             {"剪贴板","CLIP"},{"短语","PHRASE"},{"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"密码库","VAULT"}};
     }
     public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}

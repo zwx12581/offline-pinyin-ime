@@ -258,6 +258,109 @@ public class Engine {
         "下雨了 xia yu le -8.2","天晴了 tian qing le -8.6","降温了 jiang wen le -8.8",
         "热死了 re si le -8.8","冷死了 leng si le -8.8","饿死了 e si le -8.8",
         "累死了 lei si le -8.8","困死了 kun si le -9.0","忙死了 mang si le -9.0",
+        // Everyday vocabulary the corpus lexicon underweights: in
+        // 9-key same-code decoding these lost to corpus strangers
+        // (校长->现象, 超市->表示, 拼音->琴心, 隐私->银器), so the
+        // bubble showed the wrong syllables for ordinary sentences.
+        "校长 xiao zhang -7.2","超市 chao shi -6.9","拼音 pin yin -7.6","隐私 yin si -7.8",
+        "候选 hou xuan -8.2","排序 pai xu -8.4","整句 zheng ju -8.6","输入 shu ru -7.8",
+        "输入法 shu ru fa -7.8","常用字 chang yong zi -8.4","错别字 cuo bie zi -8.6",
+        "联想 lian xiang -8.4","左侧 zuo ce -8.8","长按 chang an -8.8","删除 shan chu -8.2",
+        "早上 zao shang -6.9","跑步 pao bu -8.2","干活 gan huo -8.6","少年 shao nian -7.8",
+        "朝阳 zhao yang -8.6","长安 chang an -8.4","江南 jiang nan -8.4","江苏 jiang su -8.2",
+        "山西 shan xi -8.4","陕西 shan xi -8.4","贵州 gui zhou -8.6","福建 fu jian -8.6",
+        "西藏 xi zang -8.6","小狗 xiao gou -8.6","洗澡 xi zao -8.4","外面 wai mian -7.4",
+        "上车 shang che -8.4","学习 xue xi -4.9","保护 bao hu -6.0","重量 zhong liang -8.4",
+        "人参 ren shen -9.0","窗户 chuang hu -8.2","朝向 chao xiang -9.0","长得 zhang de -6.2",
+        "北京 bei jing -7.0","上海 shang hai -7.2","广州 guang zhou -7.8","深圳 shen zhen -7.8",
+        "天津 tian jin -8.0","重庆 chong qing -8.0","成都 cheng du -8.0","武汉 wu han -8.2",
+        "西安 xi an -8.0","南京 nan jing -8.0","杭州 hang zhou -8.0","苏州 su zhou -8.4",
+        "河南 he nan -8.2","河北 he bei -8.2","山东 shan dong -8.2","广东 guang dong -8.0",
+        "湖南 hu nan -8.2","湖北 hu bei -8.2","四川 si chuan -8.2","云南 yun nan -8.4",
+        "辽宁 liao ning -8.6","吉林 ji lin -8.6","黑龙江 hei long jiang -8.6","新疆 xin jiang -8.4",
+        "内蒙古 nei meng gu -8.8","海南 hai nan -8.4","安徽 an hui -8.6","江西 jiang xi -8.4",
+        "浙江 zhe jiang -8.2","广西 guang xi -8.4","甘肃 gan su -8.8","青海 qing hai -8.6",
+        "宁夏 ning xia -8.8","学校 xue xiao -7.4","老师 lao shi -7.2","学生 xue sheng -7.4",
+        "同学 tong xue -7.6","朋友 peng you -7.2","公司 gong si -7.4","老板 lao ban -7.8",
+        "同事 tong shi -7.8","工作 gong zuo -7.2","上班 shang ban -7.6","下班 xia ban -7.6",
+        "开会 kai hui -7.8","医院 yi yuan -7.8","医生 yi sheng -7.8","药店 yao dian -8.6",
+        "银行 yin hang -7.8","饭店 fan dian -8.2","酒店 jiu dian -8.0","机场 ji chang -8.2",
+        "火车 huo che -8.0","汽车 qi che -7.8","地铁 di tie -8.0","公交 gong jiao -8.4",
+        "出租车 chu zu che -8.4","手机 shou ji -7.4","电脑 dian nao -7.8","电视 dian shi -7.8",
+        "冰箱 bing xiang -8.6","洗衣机 xi yi ji -8.8","空调 kong tiao -8.2","沙发 sha fa -8.6",
+        "桌子 zhuo zi -8.4","椅子 yi zi -8.6","床上 chuang shang -8.4","厨房 chu fang -8.4",
+        "厕所 ce suo -8.4","阳台 yang tai -8.6","客厅 ke ting -8.4","卧室 wo shi -8.6",
+        "早饭 zao fan -8.2","午饭 wu fan -8.2","晚饭 wan fan -8.2","面条 mian tiao -8.4",
+        "饺子 jiao zi -8.4","包子 bao zi -8.4","馒头 man tou -8.6","米饭 mi fan -8.2",
+        "蔬菜 shu cai -8.4","水果 shui guo -8.2","苹果 ping guo -8.2","香蕉 xiang jiao -8.6",
+        "西瓜 xi gua -8.6","葡萄 pu tao -8.8","草莓 cao mei -8.8","鸡蛋 ji dan -8.2",
+        "牛奶 niu nai -8.2","面包 mian bao -8.2","蛋糕 dan gao -8.4","糖果 tang guo -8.8",
+        "爸爸 ba ba -7.4","妈妈 ma ma -7.4","哥哥 ge ge -7.8","姐姐 jie jie -7.8",
+        "弟弟 di di -7.8","妹妹 mei mei -7.8","爷爷 ye ye -8.0","奶奶 nai nai -8.0",
+        "孩子 hai zi -7.2","女儿 nv er -8.0","儿子 er zi -8.0","老婆 lao po -7.8",
+        "老公 lao gong -7.8","家人 jia ren -8.0","亲戚 qin qi -8.6","邻居 lin ju -8.6",
+        "早上好 zao shang hao -7.2","晚上好 wan shang hao -7.2","中午 zhong wu -8.0",
+        "下午 xia wu -7.8","上午 shang wu -7.8","夜里 ye li -8.6","半夜 ban ye -8.4",
+        "周末 zhou mo -8.0","星期 xing qi -7.8","生日 sheng ri -7.8","节日 jie ri -8.4",
+        "春节 chun jie -8.2","国庆 guo qing -8.4","放假 fang jia -8.0","休息 xiu xi -7.8",
+        "睡觉 shui jiao -7.6","起床 qi chuang -8.0","洗脸 xi lian -8.6","刷牙 shua ya -8.8",
+        "穿衣 chuan yi -8.8","走路 zou lu -8.2","跑步 pao bu -8.2","游泳 you yong -8.4",
+        "打球 da qiu -8.6","钓鱼 diao yu -8.8","爬山 pa shan -8.8","旅游 lv you -8.2",
+        "回家 hui jia -7.6","出门 chu men -8.0","进门 jin men -8.4","开门 kai men -8.2",
+        "关门 guan men -8.2","开车 kai che -8.0","坐车 zuo che -8.2","骑车 qi che -8.4",
+        "买东西 mai dong xi -8.0","卖东西 mai dong xi -8.4","花钱 hua qian -8.4","赚钱 zhuan qian -8.4",
+        "便宜 pian yi -7.6","贵了 gui le -8.6","好吃 hao chi -7.6","好喝 hao he -8.4",
+        "好看 hao kan -7.6","好听 hao ting -8.2","好玩 hao wan -8.2","舒服 shu fu -8.0",
+        "难受 nan shou -8.4","头疼 tou teng -8.6","肚子 du zi -8.2","感冒 gan mao -8.4",
+        "发烧 fa shao -8.6","咳嗽 ke sou -8.8","累了 lei le -8.4","饿了 e le -8.4",
+        "困了 kun le -8.6","渴了 ke le -8.8","开心 kai xin -7.8","难过 nan guo -8.2",
+        "生气 sheng qi -8.2","害怕 hai pa -8.2","担心 dan xin -8.0","放心 fang xin -8.0",
+        "高兴 gao xing -7.8","快乐 kuai le -7.8","幸福 xing fu -8.2","平安 ping an -8.2",
+        "健康 jian kang -8.0","安全 an quan -7.8","危险 wei xian -8.2","小心 xiao xin -7.8",
+        "注意 zhu yi -7.6","记得 ji de -7.8","忘记 wang ji -8.0","知道 zhi dao -7.2",
+        "明白 ming bai -7.8","懂了 dong le -8.4","学会 xue hui -8.2","教会 jiao hui -8.8",
+        "说话 shuo hua -7.8","聊天 liao tian -8.0","打电话 da dian hua -7.4","发消息 fa xiao xi -8.2",
+        "看书 kan shu -8.2","写字 xie zi -8.4","读书 du shu -8.2","听歌 ting ge -8.4",
+        "唱歌 chang ge -7.4","跳舞 tiao wu -8.4","画画 hua hua -8.6","拍照 pai zhao -8.4",
+        "录像 lu xiang -8.8","直播 zhi bo -8.4","游戏 you xi -7.8","电影 dian ying -7.8",
+        "电视剧 dian shi ju -8.4","新闻 xin wen -8.0","天气 tian qi -7.6","下雨 xia yu -8.0",
+        "下雪 xia xue -8.4","刮风 gua feng -8.6","晴天 qing tian -8.4","阴天 yin tian -8.6",
+        "太阳 tai yang -7.8","月亮 yue liang -8.2","星星 xing xing -8.4","云彩 yun cai -8.8",
+        "大海 da hai -8.4","河流 he liu -8.8","大山 da shan -8.6","森林 sen lin -8.6",
+        "草原 cao yuan -8.6","沙漠 sha mo -8.8","城市 cheng shi -7.8","农村 nong cun -8.2",
+        "村子 cun zi -8.6","镇上 zhen shang -8.8","县城 xian cheng -8.6","省会 sheng hui -8.8",
+        "首都 shou du -8.2","祖国 zu guo -8.4","人民 ren min -7.8","国家 guo jia -7.6",
+        "政府 zheng fu -7.8","警察 jing cha -8.2","军人 jun ren -8.6","农民 nong min -8.4",
+        "工人 gong ren -8.2","商人 shang ren -8.6","司机 si ji -8.4","厨师 chu shi -8.8",
+        "护士 hu shi -8.6","记者 ji zhe -8.4","演员 yan yuan -8.4","歌手 ge shou -8.6",
+        "明天 ming tian -7.2","今天 jin tian -7.0","昨天 zuo tian -7.6","现在 xian zai -7.4",
+        "刚才 gang cai -8.0","马上 ma shang -7.8","已经 yi jing -7.4","正在 zheng zai -7.8",
+        "还是 hai shi -7.4","或者 huo zhe -7.8","因为 yin wei -7.6","所以 suo yi -7.6",
+        "但是 dan shi -7.4","如果 ru guo -7.6","虽然 sui ran -8.0","然后 ran hou -7.6",
+        "接着 jie zhe -8.4","最后 zui hou -7.8","首先 shou xian -8.2","其实 qi shi -7.8",
+        "真的 zhen de -7.6","觉得 jue de -7.6","希望 xi wang -7.8","应该 ying gai -7.6",
+        "可以 ke yi -7.2","需要 xu yao -7.6","想要 xiang yao -8.0","打算 da suan -8.2",
+        "准备 zhun bei -7.8","开始 kai shi -7.6","结束 jie shu -8.0","继续 ji xu -8.0",
+        "停止 ting zhi -8.4","完成 wan cheng -8.0","成功 cheng gong -8.0","失败 shi bai -8.4",
+        "问题 wen ti -7.4","办法 ban fa -8.0","方法 fang fa -8.0","事情 shi qing -7.6",
+        "东西 dong xi -7.6","地方 di fang -7.8","时间 shi jian -7.4","时候 shi hou -7.6",
+        "机会 ji hui -8.0","关系 guan xi -7.8","情况 qing kuang -7.8","原因 yuan yin -8.0",
+        "结果 jie guo -7.8","影响 ying xiang -8.0","变化 bian hua -8.2","发展 fa zhan -7.8",
+        "社会 she hui -7.8","经济 jing ji -7.8","文化 wen hua -8.0","历史 li shi -8.0",
+        "未来 wei lai -8.0","世界 shi jie -7.8","生活 sheng huo -7.6","重复 chong fu -8.2",
+        "充电器 chong dian qi -8.4","怎么样 zen me yang -7.2","贵州 gui zhou -8.2",
+        "我们 wo men -6.8","你们 ni men -7.2","他们 ta men -7.0","她们 ta men -7.6",
+        "自己 zi ji -7.4","大家 da jia -7.4","别人 bie ren -7.8","有人 you ren -7.8",
+        "没人 mei ren -8.2","什么 shen me -7.0","怎么 zen me -7.2","为什么 wei shen me -7.2",
+        "哪里 na li -7.6","哪个 na ge -7.8","谁的 shui de -8.4","多少 duo shao -7.4",
+        "几个 ji ge -7.8","很多 hen duo -7.4","很少 hen shao -8.2","一点 yi dian -7.6",
+        "一些 yi xie -7.6","全部 quan bu -7.8","所有 suo you -7.6","每个 mei ge -7.8",
+        "任何 ren he -8.2","其他 qi ta -7.8","另外 ling wai -8.2","特别 te bie -7.8",
+        "非常 fei chang -7.6","十分 shi fen -8.2","相当 xiang dang -8.2","比较 bi jiao -7.8",
+        "更加 geng jia -8.2","越来越 yue lai yue -8.0","差不多 cha bu duo -7.8","几乎 ji hu -8.2",
+        "乌龟 wu gui -8.8","小猫 xiao mao -8.6","小鸟 xiao niao -8.6","金鱼 jin yu -8.8",
+        "兔子 tu zi -8.8","老虎 lao hu -8.6","狮子 shi zi -8.8","大象 da xiang -8.8",
+        "熊猫 xiong mao -8.6","猴子 hou zi -8.8","马儿 ma er -9.0","牛儿 niu er -9.0",
     };
     private void addExtra(Map<String,List<Entry>> py,Map<String,Entry> word,Set<String> syl){
         for(String row:EXTRA){
@@ -339,10 +442,15 @@ public class Engine {
     }
     /** Viterbi best sentence for full pinyin string. Returns list of words. */
     public List<String> decodeBest(String py,String prev){
+        List<String> out=new ArrayList<>();
+        for(Entry e:decodeBestEntries(py,prev))out.add(e.word);
+        return out;
+    }
+    public List<Entry> decodeBestEntries(String py,String prev){
         if(!ready||py==null||py.isEmpty())return Collections.emptyList();
         int n=py.length();
         double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
-        int[] back=new int[n+1]; String[] bw=new String[n+1]; String[] ctx=new String[n+1]; ctx[0]=prev==null?"":prev;
+        int[] back=new int[n+1]; Entry[] bw=new Entry[n+1]; String[] ctx=new String[n+1]; ctx[0]=prev==null?"":prev;
         for(int i=0;i<n;i++){
             if(dp[i]<=-1e17) continue;
             String curPrev = ctx[i];
@@ -353,13 +461,18 @@ public class Engine {
                 int lim=Math.min(es.size(),24);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
-                    double sc=dp[i]+score(e,curPrev)-0.95-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0); // segment + fuzzy penalty (fuzzy must never beat an exact reading: 张三 not 赞赏)
-                    if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e.word;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
+                    // Strong segment penalty (was -0.95): inside a
+                    // sentence a word/long syllable must not be carved
+                    // into common single characters (ping'an displayed
+                    // pin'gan, wan'an as wa'nan) just because the pieces
+                    // are frequent. Fuzzy must never beat exact.
+                    double sc=dp[i]+score(e,curPrev)-3.2-0.6*e.syl.length-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0);
+                    if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
                 }
             }
         }
         if(dp[n]<=-1e17) return Collections.emptyList();
-        LinkedList<String> out=new LinkedList<>();
+        LinkedList<Entry> out=new LinkedList<>();
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
         return out;
     }
@@ -488,6 +601,7 @@ public class Engine {
      *  continuous code (whole sentence typed without picking words) still
      *  yields candidates instead of an empty bar. Returns best entries. */
     private String cache9Code=null,cache9Prev=null; private List<Entry> cache9Best=null;
+    private double cache9Score=-1e18,lastDecode9Score=-1e18;
     public List<Entry> decodeBest9(String code,String prev){return decodeBest9(code,prev,null);}
     /** Forced syllables (start index in digit code -> syllable the user
      *  explicitly tapped in the left column). Without this, picking a
@@ -499,7 +613,7 @@ public class Engine {
     public synchronized List<Entry> decodeBest9(String code,String prev,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return Collections.emptyList();
         boolean hasForced=forced!=null&&!forced.isEmpty();
-        if(!hasForced&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null)return cache9Best;
+        if(!hasForced&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null){lastDecode9Score=cache9Score;return cache9Best;}
         ensureByCode();
         int n=code.length();
         // A code that IS one whole legal syllable (94264=zhang/xiang,
@@ -533,18 +647,19 @@ public class Engine {
                     // sentence a long syllable/word (zhang, shuang)
                     // must not be carved into common-char pieces
                     // (xia'ni) just because the pieces are frequent.
-                    double sc=dp[i]+score(e,ctx[i])-5.0-1.0*e.syl.length-(e.py.length()==1?1.4:0);
+                    double sc=dp[i]+score(e,ctx[i])-6.0-1.5*e.syl.length-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
         }
+        lastDecode9Score=dp[n];
         if(dp[n]<=-1e17){
-            if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();}
+            if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();cache9Score=dp[n];}
             return Collections.emptyList();
         }
         LinkedList<Entry> out=new LinkedList<>();
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
-        if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;}
+        if(!hasForced){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;cache9Score=dp[n];}
         return out;
     }
     /** Transition i->j must not cross a forced syllable span, and a
@@ -670,6 +785,28 @@ public class Engine {
     public String segmentDisplay(String py){
         if(py==null||py.isEmpty())return "";
         if(!ready)return py;
+        // Bubble segmentation must agree with the whole-sentence
+        // decoder (word-aware): the old syllable-only DP shifted
+        // boundaries (ping'an -> pin'gan, wan'an -> wa'nan,
+        // chang'an -> chan'gan) even when the candidate was right.
+        List<Entry> dec=decodeBestEntries(py,"");
+        String decDisp=null;
+        if(!dec.isEmpty()){
+            List<String> syl=new ArrayList<>();
+            for(Entry e:dec)syl.addAll(Arrays.asList(e.syl));
+            if(String.join("",syl).equals(py))decDisp=String.join("'",syl);
+        }
+        String dpDisp=segmentDisplayDP(py);
+        if(decDisp==null)return dpDisp;
+        // While the last syllable is incomplete the word decoder
+        // splits it (tia -> ti'a, yon -> yo'n); the syllable DP keeps
+        // the tail whole. Fewer segments wins; on a tie the word
+        // decoder's boundaries (ping'an) win.
+        if(dpDisp!=null&&dpDisp.split("'").length<decDisp.split("'").length)
+            return dpDisp;
+        return decDisp;
+    }
+    private String segmentDisplayDP(String py){
         int n=py.length();
         double[] dp=new double[n+1];Arrays.fill(dp,-1e18);dp[0]=0;
         int[] back=new int[n+1];
@@ -679,9 +816,9 @@ public class Engine {
                 String seg=py.substring(i,j);
                 double sc;
                 if(LEGAL.contains(seg))
-                    sc=dp[i]+2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-1.0;
+                    sc=dp[i]+2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-5.0;
                 else if(j==n&&seg.length()>=2&&isSyllablePrefix(seg))
-                    sc=dp[i]+2.0*seg.length()-2.5; // incomplete tail, kept whole
+                    sc=dp[i]+2.0*seg.length()-5.5; // incomplete tail, kept whole (tia, not ti'a)
                 else continue;
                 if(sc>dp[j]){dp[j]=sc;back[j]=i;}
             }
@@ -689,7 +826,7 @@ public class Engine {
         if(dp[n]<=-1e17){
             // no clean segmentation: longest complete prefix + raw tail
             for(int cut=n-1;cut>=1;cut--){
-                String head=segmentDisplay(py.substring(0,cut));
+                String head=segmentDisplayDP(py.substring(0,cut));
                 if(head.indexOf('\'')>=0||LEGAL.contains(head))
                     return head+"'"+py.substring(cut);
             }
@@ -707,14 +844,81 @@ public class Engine {
      *  Long codes are sentence-decoded so the display shows pinyin, never the
      *  raw digit string; an undecodable tail is shown after the decoded part. */
     public String bestPy9(String code,String prev){return bestPy9(code,prev,null);}
+    /** Most common legal syllable whose digit code starts with the
+     *  (incomplete) tail code, or null. Display shows it truncated to
+     *  the tail length (typing tian: tail code 842 -> "tia"). */
+    private String bestSameCodeSyllable(String code){
+        String bs=null;double bsc=-1e18;
+        for(String sy:LEGAL)if(digitCode(sy).equals(code)){
+            double sc=sylScore(sy);
+            if(sc>bsc){bsc=sc;bs=sy;}
+        }
+        return bs;
+    }
+    private String tailCompletion(String tailCode){
+        String bs=null;double bsc=-1e18;
+        for(String sy:LEGAL){
+            String c=digitCode(sy);
+            if(c.length()>tailCode.length()&&c.startsWith(tailCode)){
+                double sc=sylScore(sy);
+                if(sc>bsc){bsc=sc;bs=sy;}
+            }
+        }
+        return bs;
+    }
     public String bestPy9(String code,String prev,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return "";
         ensureByCode();
         List<Entry> best=decodeBest9(code,prev,forced);
-        if(!best.isEmpty()){
-            List<String> syl=new ArrayList<>();
-            for(Entry e:best)syl.addAll(Arrays.asList(e.syl));
-            return String.join("'",syl);
+        double fullScore=best.isEmpty()?-1e18:lastDecode9Score;
+        // Tail-aware display: while the last syllable is still being
+        // typed, the full-code decoder re-segments the COMPLETED part
+        // to absorb the tail digits (ming't -> ni'niu, jin'tia ->
+        // li'mu'ha, hai'zi'zha -> hai'yi'xia): the bubble visibly
+        // split syllables the user had already typed correctly.
+        // Compare against "decoded prefix + incomplete tail kept as
+        // ONE segment" and prefer it when it scores better.
+        {
+            int n=code.length();
+            List<String> bestTailSyl=null;double bestTailScore=-1e18;
+            for(int tailLen=1;tailLen<=6&&tailLen<=n;tailLen++){
+                int cut=n-tailLen;
+                String tailCode=code.substring(cut);
+                if(forced!=null&&forced.containsKey(cut))continue;
+                // tail may be an incomplete syllable (tia) or a
+                // complete one the decoder split (women+ming ->
+                // wo'men'ni'ni); either way it stays ONE segment
+                boolean completeTail=LEGAL_CODES.contains(tailCode);
+                String comp=completeTail?bestSameCodeSyllable(tailCode)
+                                         :tailCompletion(tailCode);
+                if(comp==null)continue;
+                List<Entry> pre=cut==0?Collections.emptyList()
+                    :decodeBest9(code.substring(0,cut),prev,forced);
+                if(cut>0&&pre.isEmpty())continue;
+                double preScore=cut==0?0:lastDecode9Score;
+                // tail segment: same segment penalty as a syllable,
+                // plus the completion's frequency pro-rated by how
+                // much of it has been typed
+                double tailScore=-7.5+sylScore(comp)
+                    *(completeTail?1.0:(double)tailLen/comp.length());
+                double total=preScore+tailScore;
+                if(total>bestTailScore){
+                    bestTailScore=total;
+                    bestTailSyl=new ArrayList<>();
+                    for(Entry e:pre)bestTailSyl.addAll(Arrays.asList(e.syl));
+                    bestTailSyl.add(completeTail?comp:comp.substring(0,tailLen));
+                }
+            }
+            // margin: a complete last syllable (nizaiganma) must not
+            // be re-read as prefix+tail (ni'zai'gan'm)
+            if(bestTailSyl!=null&&bestTailScore>fullScore+2.0)
+                return String.join("'",bestTailSyl);
+            if(!best.isEmpty()){
+                List<String> syl=new ArrayList<>();
+                for(Entry e:best)syl.addAll(Arrays.asList(e.syl));
+                return String.join("'",syl);
+            }
+            if(bestTailSyl!=null)return String.join("'",bestTailSyl);
         }
         if(LEGAL_CODES.contains(code)){
             // whole code is one legal syllable but no lexicon entry
