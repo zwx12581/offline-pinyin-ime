@@ -149,12 +149,37 @@ public class Engine {
     }
     public List<String> wubiCandidates(String code,int limit){return codeCandidates(wubiTable,code,limit);}
     public List<String> strokeCandidates(String code,int limit){return codeCandidates(strokeTable,code,limit);}
-    /** English candidates for mixed input: exact word first, then prefix completions. */
+    /** English candidates: dictionary frequency order, re-ranked by
+     *  personal learned frequency (local only, never uploaded).
+     *  A word the user commits often rises: type part of it and it
+     *  moves to the front of the association list. Words the user
+     *  typed that are not in the dictionary are learned too and
+     *  complete from their prefix once used. */
     public List<String> englishCandidates(String input,int limit){
         List<String> out=new ArrayList<>();
         if(input==null||input.isEmpty())return out;
-        for(String w:englishWords)if(w.equals(input)){out.add(w);break;}
-        for(String w:englishWords){if(w.startsWith(input)&&!w.equals(input)){out.add(w);if(out.size()>=limit)break;}}
+        String in=input.toLowerCase(Locale.ROOT);
+        List<Object[]> scored=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<englishWords.size();i++){
+            String w=englishWords.get(i);
+            if(!w.startsWith(in))continue;
+            double sc=-Math.log(i+1.0); // dictionary order = frequency
+            if(w.equals(in))sc+=0.5;
+            Integer u=userCount.get(w);
+            if(u!=null)sc+=1.5+2.5*Math.log1p(u); // personal memory first
+            scored.add(new Object[]{w,sc});seen.add(w);
+        }
+        for(Map.Entry<String,Integer> e:userCount.entrySet()){
+            String w=e.getKey();
+            if(seen.contains(w)||!w.startsWith(in))continue;
+            if(!w.matches("[a-z][a-z']*"))continue; // learned English only
+            double sc=-9.0+1.5+2.5*Math.log1p(e.getValue());
+            if(w.equals(in))sc+=0.5;
+            scored.add(new Object[]{w,sc});
+        }
+        scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        for(Object[] o:scored){out.add((String)o[0]);if(out.size()>=limit)break;}
         return out;
     }
     /** Swipe decoding: word pinyin / english word as subsequence of swipe path, same first/last letter. */

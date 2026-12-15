@@ -15,6 +15,7 @@ public class ImeService extends InputMethodService{
     private KeyboardView kb;
     private HandwritingView hw;
     private LinearLayout root,panelBox;
+    private FrameLayout layoutDrop; // layout dropdown overlay on the keyboard main page
     private boolean composingShown=false;
     private String pendingKey=""; private int pendingIdx=-1; private long pendingTime=0;
     private String compText="";
@@ -383,7 +384,13 @@ public class ImeService extends InputMethodService{
         }
         root.addView(hwBar);
         refreshCandidates();
-        return root;
+        // Frame so the layout dropdown can pop up OVER the keyboard
+        // main page (keyboard stays visible behind it) instead of
+        // replacing it with a separate panel page.
+        FrameLayout frame=new FrameLayout(this);
+        frame.setClipChildren(false);frame.setClipToPadding(false);
+        frame.addView(root,new FrameLayout.LayoutParams(-1,-2));
+        return frame;
     }
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
     /** Record (never crash on) unexpected errors: logcat + lastCrash pref
@@ -410,6 +417,16 @@ public class ImeService extends InputMethodService{
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
         if(text.length()>=1&&text.charAt(0)>0x4e00){engine.learn(text);saveUser();}
+        else if(english){
+            // English personal memory (local only): whole committed
+            // words are learned, so a frequently used word rises to
+            // the front of the abc association list from its prefix.
+            // Single letters (letter-by-letter mode) are not learned.
+            boolean learned=false;
+            for(String w:text.toLowerCase(Locale.ROOT).split("[^a-z']+"))
+                if(w.length()>=2){engine.learn(w);learned=true;}
+            if(learned)saveUser();
+        }
     }
     /** Characters of the CURRENT sentence before the cursor: text
      *  after the previous sentence-ending punctuation (。！？； or
@@ -689,7 +706,71 @@ public class ImeService extends InputMethodService{
     }
     // ---------- panels ----------
     private String openPanel="";
-    private void hidePanel(){openPanel="";if(panelBox!=null){panelBox.setVisibility(View.GONE);panelBox.removeAllViews();}if(kb!=null)kb.setVisibility(handMode?View.GONE:View.VISIBLE);}
+    private void hidePanel(){openPanel="";hideLayoutDropdown();if(panelBox!=null){panelBox.setVisibility(View.GONE);panelBox.removeAllViews();}if(kb!=null)kb.setVisibility(handMode?View.GONE:View.VISIBLE);}
+    private void hideLayoutDropdown(){
+        if(layoutDrop!=null&&layoutDrop.getParent()!=null)
+            ((ViewGroup)layoutDrop.getParent()).removeView(layoutDrop);
+        layoutDrop=null;
+    }
+    /** Layout dropdown ON the keyboard main page: tapping the layout
+     *  button drops this list over the keyboard (which stays visible
+     *  behind it); tap an item and the keyboard becomes that layout,
+     *  tap anywhere else to dismiss. No separate page. */
+    private void toggleLayoutDropdown(){
+        if(layoutDrop!=null){hideLayoutDropdown();return;}
+        if(kb==null||kb.getParent()==null)return;
+        ViewGroup frame=(ViewGroup)root.getParent();
+        if(frame==null)return;
+        boolean dark=Prefs.dark(this);
+        layoutDrop=new FrameLayout(this);
+        layoutDrop.setOnClickListener(v->hideLayoutDropdown()); // outside tap
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
+        card.setBackground(bg);card.setElevation(dp(8));
+        card.setPadding(0,dp(6),0,dp(6));
+        card.setOnClickListener(v->{}); // consume taps inside the card
+        String[][] items={
+            {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
+            {"笔画","STROKE"},{"手写","HAND"},{"语音转文字","VOICE"}};
+        for(int i=0;i<items.length;i++){
+            String[] it=items[i];
+            boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english&&!handMode)
+                ||(it[1].equals("26")&&inputKind==0&&!nine&&!handMode)
+                ||(it[1].equals("WUBI")&&inputKind==1&&!handMode)
+                ||(it[1].equals("STROKE")&&inputKind==2&&!handMode)
+                ||(it[1].equals("HAND")&&handMode);
+            TextView tv=sans(new TextView(this));
+            tv.setText((cur?"✓ ":"    ")+it[0]);tv.setTextSize(17);
+            tv.setPadding(dp(18),dp(13),dp(18),dp(13));
+            tv.setTextColor(cur?0xFF3B82F6:(dark?0xFFF2F3F5:0xFF22242A));
+            tv.setOnClickListener(v->{
+                hideLayoutDropdown();hidePanel();
+                switch(it[1]){
+                    case "9": if(handMode)setHandMode(false);setInputKind(0,true);break;
+                    case "26": if(handMode)setHandMode(false);setInputKind(0,false);break;
+                    case "WUBI": if(handMode)setHandMode(false);setInputKind(1,false);break;
+                    case "STROKE": if(handMode)setHandMode(false);setInputKind(2,false);break;
+                    case "HAND": setHandMode(true);break;
+                    case "VOICE": startVoice();break;
+                }
+            });
+            card.addView(tv,new LinearLayout.LayoutParams(-1,-2));
+            if(i<items.length-1){
+                View div=new View(this);
+                div.setBackgroundColor(dark?0xFF33343E:0xFFE6E8EE);
+                LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,1);
+                dlp.leftMargin=dp(18);card.addView(div,dlp);
+            }
+        }
+        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(dp(210),-2);
+        clp.gravity=Gravity.TOP|Gravity.END;
+        clp.topMargin=dp(44);clp.rightMargin=dp(6); // drops from the layout button
+        layoutDrop.addView(card,clp);
+        frame.addView(layoutDrop,new FrameLayout.LayoutParams(-1,-1));
+    }
     private void showPanel(String name){
         if(openPanel.equals(name)){hidePanel();return;}
         openPanel=name;
@@ -697,7 +778,6 @@ public class ImeService extends InputMethodService{
         kb.setVisibility(View.GONE);
         switch(name){
             case "EXPAND": panelExpand();break;
-            case "LAYOUTMENU": panelLayoutMenu();break;
             case "HEIGHT": panelHeight();break;
             case "CLIP": panelClip();break;
             case "PHRASE": panelPhrase();break;
@@ -714,35 +794,6 @@ public class ImeService extends InputMethodService{
         ScrollView sv=new ScrollView(this);sv.addView(content);
         sv.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(220)));
         return sv;
-    }
-    /** Layout dropdown: tap the layout button, pick from the list,
-     *  keyboard becomes that layout immediately. */
-    private void panelLayoutMenu(){
-        panelBox.addView(panelTitle("选择输入方式"));
-        String[][] items={
-            {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
-            {"笔画","STROKE"},{"手写","HAND"},{"语音转文字","VOICE"}};
-        for(String[] it:items){
-            boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english)
-                ||(it[1].equals("26")&&inputKind==0&&!nine)
-                ||(it[1].equals("WUBI")&&inputKind==1)
-                ||(it[1].equals("STROKE")&&inputKind==2);
-            Button b=new Button(this);b.setTypeface(Fonts.get(this));
-            b.setText((cur?"✓ ":"")+it[0]);b.setTextSize(17);
-            b.setOnClickListener(v->{
-                hidePanel();
-                switch(it[1]){
-                    case "9": setInputKind(0,true);break;
-                    case "26": setInputKind(0,false);break;
-                    case "WUBI": setInputKind(1,false);break;
-                    case "STROKE": setInputKind(2,false);break;
-                    case "HAND": setHandMode(true);break;
-                    case "VOICE": startVoice();break;
-                }
-            });
-            panelBox.addView(b,new LinearLayout.LayoutParams(-1,dp(52)));
-        }
-        addCloseBtn();
     }
     private void setInputKind(int kind,boolean nineLayout){
         if(composing.length()>0)commitAllComposing();
@@ -934,7 +985,7 @@ public class ImeService extends InputMethodService{
                 refreshCandidates();return;
             case "VOICE_START": startVoice();return;
             case "VOICE_END": stopVoice();return;
-            case "LAYOUT": showPanel("LAYOUTMENU");return;
+            case "LAYOUT": toggleLayoutDropdown();return;
             case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": case "HEIGHT": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
@@ -1169,6 +1220,7 @@ public class ImeService extends InputMethodService{
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;
+        hideLayoutDropdown();
         int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
         int cls=info.inputType&InputType.TYPE_MASK_CLASS;
         passwordField=(cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
