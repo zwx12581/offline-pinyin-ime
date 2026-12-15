@@ -58,7 +58,7 @@ public class KeyboardView extends View{
     /** 9-key digit -> digit + lower/upper letters of that key (no symbols).
      *  Slide to select, release to commit. */
     private static final String[][] NINE_POPUP={
-        {"1"},                               // 1 (@# key): digit only
+        {"1","@","#"},                       // 1 (@# key): digit + the @ # on the key face
         {"2","a","b","c","A","B","C"},       // 2 ABC
         {"3","d","e","f","D","E","F"},       // 3 DEF
         {"4","g","h","i","G","H","I"},       // 4 GHI
@@ -155,9 +155,17 @@ public class KeyboardView extends View{
     private void setCurLeftScroll(float v){if(leftPunct())punctScroll=v;else leftScroll=v;}
     public void setLeftOptions(List<String> opts){
         List<String> next=opts==null?new ArrayList<>():new ArrayList<>(opts);
-        if(!next.equals(leftOptions)){leftOptions=next;leftScroll=0;leftPressedIdx=-1;}
+        if(!next.equals(leftOptions)){
+            // returning to the symbol column after typing pinyin:
+            // always back to the start (，。？！ on top), never left
+            // wherever it was scrolled to before typing
+            if(next.isEmpty()&&!leftOptions.isEmpty())punctScroll=0;
+            leftOptions=next;leftScroll=0;leftPressedIdx=-1;
+        }
         invalidate();
     }
+    /** Symbol column back to its first four (，。？！). */
+    public void resetPunctScroll(){punctScroll=0;invalidate();}
     public void setLeftOptCurrent(String cur){leftOptCurrent=cur;invalidate();}
     public void setSelectedSyl(int i){selectedSyl=i;invalidate();}
     private final List<RectF> toolRects=new ArrayList<>();
@@ -172,7 +180,7 @@ public class KeyboardView extends View{
         candScrollX=0; invalidate();
     }
     private String[][] tools(){
-        return new String[][]{{"手写","HAND"},{"语音","VOICE"},{nine?"26键":"9键","LAYOUT"},
+        return new String[][]{{"手写","HAND"},{"语音","VOICE"},{nine?"26键":"9键","LAYOUT"},{"高度","HEIGHT"},
             {"剪贴板","CLIP"},{"短语","PHRASE"},{"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"密码库","VAULT"}};
     }
     public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}

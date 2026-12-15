@@ -505,6 +505,7 @@ public class ImeService extends InputMethodService{
         kb.setVisibility(View.GONE);
         switch(name){
             case "EXPAND": panelExpand();break;
+            case "HEIGHT": panelHeight();break;
             case "CLIP": panelClip();break;
             case "PHRASE": panelPhrase();break;
             case "EMOJI": panelEmoji();break;
@@ -523,17 +524,63 @@ public class ImeService extends InputMethodService{
     }
     private void panelExpand(){
         panelBox.addView(panelTitle("全部候选（点选上屏）"));
-        GridLayout grid=new GridLayout(this);grid.setColumnCount(4);
         List<Engine.Cand> all=currentCandObjs;
         if(composing.length()>0)all=freshCands(60);
+        // Flow layout: candidates pack by their own width, each row
+        // filled to the screen edge (the old fixed 4-column grid left
+        // half of every row blank), tight row spacing.
+        LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(dp(6),dp(2),dp(6),dp(2));
+        int screenW=getResources().getDisplayMetrics().widthPixels-dp(12);
+        LinearLayout row=null; int rowW=0;
         for(Engine.Cand c:all){
             TextView tv=sans(new TextView(this));tv.setText(c.text);tv.setTextSize(18);
-            tv.setPadding(dp(12),dp(10),dp(12),dp(10));
+            tv.setPadding(dp(10),dp(5),dp(10),dp(5));
             tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
             tv.setOnClickListener(v->{hidePanel();pick(c);});
-            grid.addView(tv);
+            tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),
+                       View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            int w=tv.getMeasuredWidth();
+            if(row==null||rowW+w>screenW){
+                row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+                rows.addView(row);rowW=0;
+            }
+            row.addView(tv);rowW+=w;
         }
-        panelBox.addView(panelScroll(wrap(grid)));
+        panelBox.addView(panelScroll(rows));
+        addCloseBtn();
+    }
+    /** Keyboard height, adjustable right from the toolbar (live). */
+    private void panelHeight(){
+        panelBox.addView(panelTitle("键盘高度（拖动即时生效，9键/26键都适用）"));
+        final TextView label=panelTitle("");
+        final int cur=Prefs.sp(this).getInt("kbHeight",100);
+        label.setText("当前高度："+cur+"%");
+        panelBox.addView(label);
+        SeekBar bar=new SeekBar(this);bar.setMax(70);bar.setProgress(cur-70);
+        bar.setPadding(dp(16),dp(10),dp(16),dp(10));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                int pct=70+prog;
+                Prefs.sp(ImeService.this).edit().putInt("kbHeight",pct).apply();
+                label.setText("当前高度："+pct+"%");
+                if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        panelBox.addView(bar);
+        LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+        for(final int pct:new int[]{80,90,100,110,120,130}){
+            Button btn=new Button(this);btn.setTypeface(Fonts.get(this));btn.setText(pct+"%");
+            btn.setOnClickListener(v->{
+                Prefs.sp(this).edit().putInt("kbHeight",pct).apply();
+                label.setText("当前高度："+pct+"%");bar.setProgress(pct-70);
+                if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
+            });
+            row.addView(btn,new LinearLayout.LayoutParams(0,dp(44),1));
+        }
+        panelBox.addView(row);
         addCloseBtn();
     }
     private LinearLayout wrap(View v){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.addView(v);return l;}
@@ -636,7 +683,7 @@ public class ImeService extends InputMethodService{
             case "HAND": setHandMode(true);return;
             case "VOICE": toggleVoice();return;
             case "LAYOUT": onKey("LAYOUT");return;
-            case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": showPanel(act);return;
+            case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": case "HEIGHT": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
             case "GAME":
@@ -821,6 +868,7 @@ public class ImeService extends InputMethodService{
             // pick up keyboard-height changes made in settings
             float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
             if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}
+            kb.resetPunctScroll();
             Fonts.reload(); // pick up font choice/size from settings
             kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
             clearSel();

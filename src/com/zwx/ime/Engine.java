@@ -153,11 +153,79 @@ public class Engine {
             for(String x:sy) syl.add(x);
         }
         r.close();
+        addExtra(py,word,syl);
         for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score,a.score));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
         synchronized(this){byFuzzy=null;byInitials=null;byCode=null;}
         ready=true;
+    }
+
+    /** Polyphonic single chars (lexicon carries one reading per word)
+     *  and common spoken collocations the corpus lexicon misses or
+     *  underweights (吃糖/买菜/唱歌/超市...). Without these the decoder
+     *  picks same-sound strangers (池塘 for 吃糖, 买才 for 买菜) and
+     *  common readings simply do not exist (长 chang, 行 hang).
+     *  Format: word syllables score; existing entries are raised to
+     *  at least the given score, never lowered. */
+    private static final String[] EXTRA={
+        "长 chang -8.6","行 hang -9.2","乐 yue -10.2","重 chong -9.8","还 huan -8.8",
+        "都 du -8.2","为 wei -6.2","得 dei -7.4","着 zhao -9.4","发 fa -7.2",
+        "少 shao -8.0","教 jiao -7.6","觉 jiao -9.6","空 kong -8.4","藏 zang -10.4",
+        "薄 bo -11.2","系 ji -10.6","结 jie -9.0","散 san -9.2","盛 cheng -11.4",
+        "省 xing -10.8","曾 zeng -9.6","参 shen -11.0","差 chai -10.6","差 ci -11.4",
+        "朝 zhao -10.2","调 tiao -9.8","转 zhuan -8.6","量 liang -9.0","难 nan -7.8",
+        "看 kan -6.4","好 hao -6.2","恶 wu -11.6","中 zhong -5.4","间 jian -7.8",
+        "更 geng -6.8","便 pian -9.8","强 qiang -8.2","劲 jing -11.2","率 shuai -11.0",
+        "泊 bo -11.8","迫 pai -11.6","亲 qing -11.2","切 qie -10.2","数 shu -9.0",
+        "载 zai -10.4","折 she -11.4","铺 pu -10.2","啊 a -5.6","嗯 en -7.2","嗯 ng -8.4",
+        "吃糖 chi tang -7.6","买菜 mai cai -7.6","唱歌 chang ge -7.2","超市 chao shi -7.8",
+        "张三 zhang san -8.2","上网 shang wang -8.0","在家上网 zai jia shang wang -8.6",
+        "来晚了 lai wan le -7.2","上车 shang che -7.2","长大 zhang da -7.2","很长 hen chang -7.6",
+        "买个 mai ge -7.4","为什么啊 wei shen me a -7.2","晚上好 wan shang hao -7.4",
+        "早上好 zao shang hao -7.4","我爱你 wo ai ni -6.8","我爱 wo ai -7.0","爱我 ai wo -7.6","很冷 hen leng -7.2",
+        "去超市 qu chao shi -8.0","买手机 mai shou ji -8.0","打电话 da dian hua -7.4",
+        "发微信 fa wei xin -8.0","看电视 kan dian shi -8.0","玩游戏 wan you xi -8.0",
+        "打游戏 da you xi -7.8","点外卖 dian wai mai -8.2","叫外卖 jiao wai mai -8.2",
+        "上班了 shang ban le -8.0","下班了 xia ban le -8.0","回家了 hui jia le -7.8",
+        "吃饭了 chi fan le -7.8","睡觉了 shui jiao le -7.8","起床了 qi chuang le -8.0",
+        "洗澡了 xi zao le -8.4","出门了 chu men le -8.2","到家了 dao jia le -8.0",
+        "知道了 zhi dao le -7.2","没问题 mei wen ti -7.2","没关系 mei guan xi -7.2",
+        "对不起 dui bu qi -7.2","谢谢你 xie xie ni -7.2","辛苦了 xin ku le -8.0",
+        "太好了 tai hao le -7.6","真的吗 zhen de ma -7.8","怎么样 zen me yang -7.4",
+        "多少钱 duo shao qian -7.4","在哪里 zai na li -7.6","怎么走 zen me zou -8.0",
+        "我饿了 wo e le -8.0","我累了 wo lei le -8.0","我困了 wo kun le -8.2",
+        "好想你 hao xiang ni -8.4","想你了 xiang ni le -8.2","喜欢你 xi huan ni -7.8",
+        "明天见 ming tian jian -7.8","晚安 wan an -8.0","早安 zao an -8.2",
+        "加油 jia you -8.0","集合 ji he -8.6","撤退 che tui -9.2","打团 da tuan -9.0",
+        "开黑 kai hei -9.4","上分 shang fen -9.4","吃鸡 chi ji -9.2","王者 wang zhe -8.8",
+        "原神 yuan shen -9.0","抖音 dou yin -8.6","微信 wei xin -7.8","支付宝 zhi fu bao -8.4",
+        "快递 kuai di -8.4","外卖 wai mai -8.2","奶茶 nai cha -8.4","火锅 huo guo -8.6",
+        "烧烤 shao kao -8.8","啤酒 pi jiu -8.8","咖啡 ka fei -8.6","可乐 ke le -8.8",
+        "手机 shou ji -7.6","电脑 dian nao -8.2","耳机 er ji -8.8","充电器 chong dian qi -9.0",
+        "下雨了 xia yu le -8.2","天晴了 tian qing le -8.6","降温了 jiang wen le -8.8",
+        "热死了 re si le -8.8","冷死了 leng si le -8.8","饿死了 e si le -8.8",
+        "累死了 lei si le -8.8","困死了 kun si le -9.0","忙死了 mang si le -9.0",
+    };
+    private void addExtra(Map<String,List<Entry>> py,Map<String,Entry> word,Set<String> syl){
+        for(String row:EXTRA){
+            String[] p=row.split(" ");
+            double sc=Double.parseDouble(p[p.length-1]);
+            String[] sy=Arrays.copyOfRange(p,1,p.length-1);
+            String key=String.join("",sy);
+            List<Entry> es=py.computeIfAbsent(key,k->new ArrayList<>());
+            Entry found=null;
+            for(Entry e:es)if(e.word.equals(p[0])){found=e;break;}
+            if(found!=null){if(sc>found.score)found.score=sc;}
+            else{
+                Entry e=new Entry(p[0],sy,sc);
+                es.add(e);
+                // byWord keeps the strongest entry per word
+                Entry cur=word.get(p[0]);
+                if(cur==null||sc>cur.score)word.put(p[0],e);
+            }
+            for(String x:sy)syl.add(x);
+        }
     }
     public int size(){return byWord.size();}
     public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);}
@@ -174,13 +242,21 @@ public class Engine {
             for(int k=Math.min(3,prev.length());k>=1;k--){
                 String combo=prev.substring(prev.length()-k)+e.word;
                 Entry c=byWord.get(combo);
-                if(c!=null){ s+=2.2+0.3*k; break; }
+                if(c!=null){ s+=2.0+0.3*k; break; }
             }
-            for(int k=Math.min(4,prev.length());k>=1;k--){Double bg=bigram.get(prev.substring(prev.length()-k)+"\u0001"+e.word);if(bg!=null){s+=bg;break;}}
+            // strongest bigram over all prev-tail lengths, capped: the
+            // raw 0.7*log1p(count) weight (up to ~5.5) swamped unigram
+            // frequency and flipped common words to corpus strangers
+            double bestBg=0;
+            for(int k=Math.min(4,prev.length());k>=1;k--){
+                Double bg=bigram.get(prev.substring(prev.length()-k)+"\u0001"+e.word);
+                if(bg!=null&&bg>bestBg)bestBg=bg;
+            }
+            s+=Math.min(3.2,bestBg);
             s+=contextRule(prev,e.word);
         }
         // prefer longer words slightly (fewer segments = more coherent)
-        s+=0.55*(e.word.length()-1);
+        s+=0.4*(e.word.length()-1);
         return s;
     }
     private double contextRule(String prev,String w){
@@ -195,6 +271,18 @@ public class Engine {
         // 他/她/它 after verbs of saying etc. keep neutral; 她 boosted after 女/姐/妹/妈/姑娘
         if(w.equals("她")&&"女姐妹妈婆姨".indexOf(last)>=0) return 2.0;
         if(w.equals("它")&&"猫狗鸟鱼车书手机电脑".indexOf(last)>=0) return 1.5;
+        // sentence-final particles after question words
+        if(w.equals("啊")&&"么呢吧呀谁哪".indexOf(last)>=0) return 3.4;
+        if(w.equals("吗")&&"么".indexOf(last)>=0) return -1.5;
+        if(w.equals("呢")&&"么".indexOf(last)>=0) return 1.2;
+        // common verb-object endings
+        if(w.equals("菜")&&last=='买') return 2.0;
+        if(w.equals("糖")&&last=='吃') return 2.0;
+        if(w.equals("歌")&&last=='唱') return 2.0;
+        if(w.equals("车")&&"上开坐骑".indexOf(last)>=0) return 1.8;
+        if(w.equals("饭")&&"吃做".indexOf(last)>=0) return 1.6;
+        if(w.equals("觉")&&last=='睡') return 2.0;
+        if(w.equals("门")&&"开关出进".indexOf(last)>=0) return 1.4;
         return 0;
     }
     /** Viterbi best sentence for full pinyin string. Returns list of words. */
@@ -213,7 +301,7 @@ public class Engine {
                 int lim=Math.min(es.size(),14);
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
-                    double sc=dp[i]+score(e,curPrev)-0.8-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?1.6:0); // segment + fuzzy penalty
+                    double sc=dp[i]+score(e,curPrev)-0.95-(e.py.length()==1?1.4:0)-(fuzzyEntries.contains(e)?3.2:0); // segment + fuzzy penalty (fuzzy must never beat an exact reading: 张三 not 赞赏)
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e.word;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
                 }
             }
@@ -268,7 +356,7 @@ public class Engine {
             boolean full=(j==py.length());
             for(int t=0;t<Math.min(es.size(),full?30:8);t++){
                 Entry e=es.get(t);
-                double s=score(e,prev)+(full?0:-1.5-0.1*(py.length()-j));
+                double s=score(e,prev)-0.4*(e.word.length()-1)+(full?0:-1.5-0.1*(py.length()-j)); // exact-span candidates rank by frequency, no length bonus
                 scored.add(new Object[]{e.word,s,j});
             }
         }
@@ -279,7 +367,7 @@ public class Engine {
                 if(!en.getKey().startsWith(py))break;
                 if(en.getKey().length()>py.length()){
                     Entry e=en.getValue().get(0);
-                    scored.add(new Object[]{e.word,score(e,prev)-2.5,py.length()});
+                    scored.add(new Object[]{e.word,score(e,prev)-5.0,py.length()}); // prefix completions after exact readings
                     if(++added>400) break;
                 }
             }
@@ -287,27 +375,22 @@ public class Engine {
         // jianpin / initials (e.g. zwx -> words with initials z,w,x)
         if(py.length()>=2){
             List<Entry> ini=initialsIndex().get(py);
-            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-0.8,py.length()});}
+            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-2.2,py.length()});}
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         for(Object[] o:scored){
             cand.putIfAbsent((String)o[0],new Cand((String)o[0],(Integer)o[2]));
             if(cand.size()>=limit) break;
         }
-        // typo correction: if best decode weak/empty, try corrected pinyin
-        if(py.length()>=3){
+        // typo correction: ONLY when the exact pinyin does not decode
+        // at all. Running it always inserted deletion variants (zhang
+        // -> hang 杭) as candidate #2 and buried the common readings.
+        if(py.length()>=3&&best.isEmpty()){
             for(String v:corrections(py)){
                 List<String> cb=decodeBest(v,prev);
                 if(!cb.isEmpty()){
                     String joined=String.join("",cb);
-                    if(!cand.containsKey(joined)){
-                        // insert corrected sentence right after first candidate
-                        LinkedHashMap<String,Cand> nc=new LinkedHashMap<>();
-                        int idx=0;
-                        for(Map.Entry<String,Cand> en:cand.entrySet()){nc.put(en.getKey(),en.getValue());if(++idx==1)nc.put(joined,new Cand(joined,py.length()));}
-                        if(nc.size()==cand.size())nc.put(joined,new Cand(joined,py.length()));
-                        cand=nc;
-                    }
+                    cand.putIfAbsent(joined,new Cand(joined,py.length()));
                     break;
                 }
             }
@@ -368,7 +451,7 @@ public class Engine {
                 for(int t=0;t<lim;t++){
                     Entry e=es.get(t);
                     if(forcedSyl!=null&&!(e.syl.length==1&&e.syl[0].equals(forcedSyl)))continue;
-                    double sc=dp[i]+score(e,ctx[i])-0.8-(e.py.length()==1?1.4:0);
+                    double sc=dp[i]+score(e,ctx[i])-0.95-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
@@ -470,7 +553,7 @@ public class Engine {
             for(int t=0;t<Math.min(es.size(),full?60:8);t++){
                 Entry e=es.get(t);
                 if(!entryRespectsForced(e,j,forced))continue;
-                scored.add(new Object[]{e.word,score(e,prev)+(full?0:-1.5-0.1*(code.length()-j)),j});
+                scored.add(new Object[]{e.word,score(e,prev)-0.4*(e.word.length()-1)+(full?0:-1.5-0.1*(code.length()-j)),j});
             }
         }
         // longer words starting with code (association, short input)
@@ -480,7 +563,7 @@ public class Engine {
                 if(!en.getKey().startsWith(code))break;
                 if(en.getKey().length()>code.length()){
                     Entry e=en.getValue().get(0);
-                    scored.add(new Object[]{e.word,score(e,prev)-2.0,code.length()});
+                    scored.add(new Object[]{e.word,score(e,prev)-3.5,code.length()});
                     if(++added>300) break;
                 }
             }
@@ -492,20 +575,47 @@ public class Engine {
         }
         return new ArrayList<>(cand.values());
     }
-    /** Display form of composing pinyin with syllable separators, e.g. ni'hao. */
+    /** Display form of composing pinyin with syllable separators, e.g. ni'hao.
+     *  DP segmentation, not greedy: a 4-6 letter syllable (ming, zhang,
+     *  shuang) stays ONE segment, and a still-being-typed tail that is
+     *  a syllable prefix (zhan on the way to zhang) also stays one
+     *  segment instead of splitting into zha'n. Segment score favours
+     *  longer, common syllables and fewer segments. */
     public String segmentDisplay(String py){
         if(py==null||py.isEmpty())return "";
-        StringBuilder out=new StringBuilder();
-        int i=0;
-        while(i<py.length()){
-            int best=0;
-            for(int j=Math.min(py.length(),i+6);j>i;j--)
-                if(syllables.contains(py.substring(i,j))){best=j;break;}
-            if(best==0){out.append(py.substring(i));break;}
-            if(out.length()>0)out.append('\'');
-            out.append(py,i,best); i=best;
+        if(!ready)return py;
+        int n=py.length();
+        double[] dp=new double[n+1];Arrays.fill(dp,-1e18);dp[0]=0;
+        int[] back=new int[n+1];
+        for(int i=0;i<n;i++){
+            if(dp[i]<=-1e17)continue;
+            for(int j=i+1;j<=Math.min(n,i+6);j++){
+                String seg=py.substring(i,j);
+                double sc;
+                if(syllables.contains(seg))
+                    sc=dp[i]+2.0*seg.length()+Math.max(-6,sylScore(seg))*0.15-1.0;
+                else if(j==n&&seg.length()>=2&&isSyllablePrefix(seg))
+                    sc=dp[i]+2.0*seg.length()-2.5; // incomplete tail, kept whole
+                else continue;
+                if(sc>dp[j]){dp[j]=sc;back[j]=i;}
+            }
         }
-        return out.toString();
+        if(dp[n]<=-1e17){
+            // no clean segmentation: longest complete prefix + raw tail
+            for(int cut=n-1;cut>=1;cut--){
+                String head=segmentDisplay(py.substring(0,cut));
+                if(head.indexOf('\'')>=0||syllables.contains(head))
+                    return head+"'"+py.substring(cut);
+            }
+            return py;
+        }
+        LinkedList<String> parts=new LinkedList<>();
+        for(int j=n;j>0;j=back[j])parts.addFirst(py.substring(back[j],j));
+        return String.join("'",parts);
+    }
+    private boolean isSyllablePrefix(String seg){
+        for(String sy:syllables)if(sy.length()>seg.length()&&sy.startsWith(seg))return true;
+        return false;
     }
     /** Best-matching pinyin for a 9-key digit code (for composing display).
      *  Long codes are sentence-decoded so the display shows pinyin, never the
