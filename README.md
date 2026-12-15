@@ -76,6 +76,8 @@
 - **jieba** 词库 — MIT License。https://github.com/fxsjy/jieba
 - **Tatoeba** 中文例句语料（bigram 训练）— CC-BY 2.0 FR。https://tatoeba.org
 - **MakeMeAHanzi** 笔画数据 — LGPL / Arphic 字体数据条款。https://github.com/skishore/makemeahanzi
+- **Noto Sans CJK SC**（子集内置，约 2.8MB）— SIL Open Font License 1.1，
+  许可证全文见 APK 内 assets/FONT-LICENSE.txt。https://github.com/notofonts/noto-cjk
 - 皮肤与图标为自绘，未使用任何第三方输入法素材或商标。
 
 ## 许可证

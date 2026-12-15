@@ -25,6 +25,9 @@ public class KeyboardView extends View{
         default void onCursorMove(int dir){}
         default void onBatchDelete(){}
         default void onKeyDownFeedback(){}
+        default void onCandidate(int index){}
+        default void onTool(String act){}
+        default void onExpand(){}
     }
     public Listener listener;
     public boolean dark=false, nine=false, english=false, shift=false;
@@ -103,7 +106,32 @@ public class KeyboardView extends View{
         if(code.length()==1&&Character.isLetter(code.charAt(0)))return letterPopup(code.charAt(0));
         return null;
     }
-    public KeyboardView(Context c){super(c);p.setTypeface(Typeface.SANS_SERIF);}
+    // ---- top strip: candidate row + always-visible toolbar, drawn on the
+    // same canvas as the keys. (Previously separate TextViews above the
+    // keyboard; on the user's HyperOS phone they rendered blank/invisible,
+    // hiding pinyin, candidates and the 9/26-key switch. Canvas drawing
+    // uses the exact path that renders the keys, so it cannot vanish.)
+    private String compText="";
+    private List<String> topCands=new ArrayList<>();
+    private boolean handTop=false;
+    private float candScrollX=0, toolScrollX=0;
+    private final List<RectF> candRects=new ArrayList<>();
+    private final List<RectF> toolRects=new ArrayList<>();
+    private RectF expandRect=null;
+    private float candContentW=0, toolContentW=0;
+    private int topTouch=0; //0 none 1 candidate row 2 toolbar
+    private float topDownX, topDownScroll; private boolean topDragged;
+    public float topHeightDp(){return 86f;} // 48 candidate + 38 toolbar
+    public void setCompText(String t){compText=t==null?"":t;invalidate();}
+    public void setCandidates(String comp,List<String> cands,boolean hand){
+        compText=comp==null?"":comp; topCands=new ArrayList<>(cands); handTop=hand;
+        candScrollX=0; invalidate();
+    }
+    private String[][] tools(){
+        return new String[][]{{"手写","HAND"},{"语音","VOICE"},{nine?"26键":"9键","LAYOUT"},
+            {"剪贴板","CLIP"},{"短语","PHRASE"},{"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"},{"密码库","VAULT"}};
+    }
+    public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}
     private int bg(){return dark?0xFF17181C:0xFFECEEF3;}
     private int keyBg(boolean func){return dark?(func?0xFF26282F:0xFF34373F):(func?0xFFD9DDE6:0xFFFFFFFF);}
     private int fg(){return dark?0xFFF2F3F5:0xFF22242A;}
@@ -113,18 +141,18 @@ public class KeyboardView extends View{
         int width=MeasureSpec.getSize(w);
         float kh=width*0.122f;
         float scale=((mode==4)?0.8f:1f)*Math.max(0.7f,Math.min(1.4f,heightScale));
-        setMeasuredDimension(width,(int)((kh*4+dp(16))*scale));
+        setMeasuredDimension(width,(int)((kh*4+dp(16))*scale+dp(topHeightDp())));
     }
     private float dp(float v){return v*getResources().getDisplayMetrics().density;}
     private void build(){
         rects.clear();codes.clear();labels.clear();subs.clear();
         float W=getWidth(),pad=dp(6),gap=dp(6);
-        float kh=(getHeight()-dp(12))/4f;
+        float kh=(getHeight()-dp(topHeightDp())-dp(12))/4f;
         if(mode==1){
             String[] rows={"1234567890","@#¥%&*+-=","，。！？、；："};
             for(int r=0;r<3;r++){
                 String row=rows[r]; float kw=(W-pad*2-gap*(row.length()-1))/row.length();
-                for(int i=0;i<row.length();i++) add(pad+i*(kw+gap),dp(6)+r*kh,kw,kh-gap,""+row.charAt(i),""+row.charAt(i),"");
+                for(int i=0;i<row.length();i++) add(pad+i*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,""+row.charAt(i),""+row.charAt(i),"");
             }
             bottomRow(W,kh,pad,gap,0); return;
         }
@@ -138,7 +166,7 @@ public class KeyboardView extends View{
                 String t=grid[r][c];
                 String code=t.equals("DEL")?"DEL":t.equals("ENTER")?"ENTER":t.equals("ABC")?"ABC":(mode==3?"CALC:"+t:t);
                 String label=t.equals("DEL")?"⌫":t.equals("ENTER")?"换行":t.equals("ABC")?"返回":t.equals("C")?"清空":t;
-                add(pad+c*(kw+gap),dp(6)+r*kh,kw,kh-gap,code,label,"");
+                add(pad+c*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,code,label,"");
             }
             return;
         }
@@ -153,19 +181,19 @@ public class KeyboardView extends View{
             float pgap=gap*0.7f;
             float ph=((kh*3-gap)-pgap*3)/4f;
             for(int i=0;i<4;i++)
-                add(pad,dp(6)+i*(ph+pgap),sideW,ph,punct[i],punct[i],"");
+                add(pad,dp(topHeightDp())+dp(6)+i*(ph+pgap),sideW,ph,punct[i],punct[i],"");
             String[][] letters={{"@#","ABC","DEF"},{"GHI","JKL","MNO"},{"PQRS","TUV","WXYZ"}};
             for(int r=0;r<3;r++)for(int c=0;c<3;c++){
                 int digit=r*3+c+1;
-                float x=pad+sideW+gap+c*(midW+gap), y=dp(6)+r*kh;
+                float x=pad+sideW+gap+c*(midW+gap), y=dp(topHeightDp())+dp(6)+r*kh;
                 if(r==0&&c==0) add(x,y,midW,kh-gap,"SYM","@#","1");
                 else add(x,y,midW,kh-gap,"9:"+digit,letters[r][c],""+digit);
             }
             float rx=W-pad-sideW;
-            add(rx,dp(6),sideW,kh-gap,"DEL","⌫","");
-            add(rx,dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
+            add(rx,dp(topHeightDp())+dp(6),sideW,kh-gap,"DEL","⌫","");
+            add(rx,dp(topHeightDp())+dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
             // enter spans row 3 + bottom row, Baidu style
-            add(rx,dp(6)+2*kh,sideW,kh*2-gap,"ENTER","换行","");
+            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,kh*2-gap,"ENTER","换行","");
             bottomRow(W,kh,pad,gap,sideW);
             return;
         }
@@ -178,17 +206,17 @@ public class KeyboardView extends View{
             float x=pad+(10-row.length())*(kw+gap)/2f;
             if(r==2){
                 float sw=(W-pad*2-gap*8-kw*7)/2f;
-                add(pad,dp(6)+2*kh,sw,kh-gap,"SHIFT","⇧","");
+                add(pad,dp(topHeightDp())+dp(6)+2*kh,sw,kh-gap,"SHIFT","⇧","");
                 x=pad+sw+gap;
                 for(int i=0;i<row.length();i++){
                     String ch=""+row.charAt(i);
-                    add(x+i*(kw+gap),dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,"");
+                    add(x+i*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,"");
                 }
-                add(W-pad-sw,dp(6)+2*kh,sw,kh-gap,"DEL","⌫","");
+                add(W-pad-sw,dp(topHeightDp())+dp(6)+2*kh,sw,kh-gap,"DEL","⌫","");
             }else{
                 for(int i=0;i<row.length();i++){
                     String ch=""+row.charAt(i);
-                    add(x+i*(kw+gap),dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,
+                    add(x+i*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,
                         r==0?""+digits.charAt(i):"");
                 }
             }
@@ -198,10 +226,10 @@ public class KeyboardView extends View{
     /** Baidu bottom row: 符号 | 123 | 空格(拼音/English) | 中/英 | 换行.
      *  In 9-key the enter key already occupies the right column (sideW>0). */
     private void bottomRow(float W,float kh,float pad,float gap,float sideW){
-        float y=dp(6)+3*kh, h=kh-gap;
+        float y=dp(topHeightDp())+dp(6)+3*kh, h=kh-gap;
         if(mode==4){
             float u=(W-pad*2-gap*4)/10f, x=pad;
-            String[][] keys={{"GAME_EXIT","退出游戏","1.8"},{"SPACE","空格","3.6"},{"VOICE","🎤","1.1"},{"LANG",english?"EN":"中/英","1.4"},{"ENTER","发送","2.1"}};
+            String[][] keys={{"GAME_EXIT","退出游戏","1.8"},{"SPACE","空格","3.6"},{"VOICE","语音","1.1"},{"LANG",english?"EN":"中/英","1.4"},{"ENTER","发送","2.1"}};
             for(String[] k:keys){float w=u*Float.parseFloat(k[2]);add(x,y,w,h,k[0],k[1],"");x+=w+gap;}
             return;
         }
@@ -214,7 +242,7 @@ public class KeyboardView extends View{
         for(String[] k:keys){
             if(sideW>0&&k[0].equals("ENTER"))continue; // tall enter already placed
             float w=u*Float.parseFloat(k[2]);
-            add(x,y,w,h,k[0],k[1],k[0].equals("SPACE")?"🎤":"");
+            add(x,y,w,h,k[0],k[1],"");
             x+=w+gap;
         }
     }
@@ -224,6 +252,7 @@ public class KeyboardView extends View{
     protected void onDraw(Canvas cv){
         build();
         cv.drawColor(bg());
+        drawTop(cv);
         if(swiping&&trail.size()>1){
             p.setColor(accent());p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(3));
             Path path=new Path();
@@ -273,6 +302,120 @@ public class KeyboardView extends View{
         float top=popupAnchor.top-h-dp(8);
         return new RectF(left,top,left+w,top+h);
     }
+
+    /** Candidate row (pinyin left, candidates centre, expand right) +
+     *  always-visible toolbar (handwriting/voice/9-26 switch/clipboard/
+     *  phrases/emoji/calc/game/vault). Toolbar stays visible while typing. */
+    private void drawTop(Canvas cv){
+        float W=getWidth();
+        // --- candidate row 0..48dp ---
+        float rowH=dp(48);
+        candRects.clear();
+        p.setStyle(Paint.Style.FILL);
+        // composing pinyin, left, blue, ellipsised from the left if long
+        float compW=compText.isEmpty()?0:Math.min(W*0.34f,dp(150));
+        if(!compText.isEmpty()){
+            p.setColor(dark?0xFF9DB8E8:0xFF3B7DFF);
+            p.setTextSize(dp(16));p.setTextAlign(Paint.Align.LEFT);
+            String t=compText;
+            while(t.length()>1&&p.measureText(t)>compW-dp(16))t=t.substring(1);
+            Paint.FontMetrics fm=p.getFontMetrics();
+            cv.drawText(t,dp(12),rowH/2-(fm.ascent+fm.descent)/2,p);
+        }
+        // expand button, right
+        float expW=dp(44);
+        expandRect=new RectF(W-expW,0,W,rowH);
+        p.setColor(dark?0xFFC9CDD6:0xFF444854);
+        p.setTextSize(dp(18));p.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics fm2=p.getFontMetrics();
+        cv.drawText("∨",expandRect.centerX(),rowH/2-(fm2.ascent+fm2.descent)/2,p);
+        // candidates, horizontally scrollable between pinyin and expand
+        float areaL=compW, areaR=W-expW;
+        cv.save();cv.clipRect(areaL,0,areaR,rowH);
+        float x=areaL-candScrollX;
+        for(int i=0;i<topCands.size();i++){
+            String c=topCands.get(i);
+            p.setTextSize(dp(19));
+            p.setTypeface(i==0?Fonts.bold(getContext()):Fonts.get(getContext()));
+            float w=p.measureText(c)+dp(28);
+            RectF r=new RectF(x,0,x+w,rowH);
+            candRects.add(r);
+            p.setColor(i==0?0xFF3B7DFF:fg());
+            p.setTextAlign(Paint.Align.CENTER);
+            Paint.FontMetrics fm=p.getFontMetrics();
+            cv.drawText(c,r.centerX(),rowH/2-(fm.ascent+fm.descent)/2,p);
+            x+=w;
+        }
+        p.setTypeface(Fonts.get(getContext()));
+        candContentW=x+candScrollX-areaL;
+        cv.restore();
+        // divider
+        p.setColor(dark?0xFF26282F:0xFFD9DDE6);
+        cv.drawRect(0,rowH-dp(1),W,rowH,p);
+        // --- toolbar 48..86dp, always visible ---
+        float ty=rowH, th=dp(38);
+        toolRects.clear();
+        cv.save();cv.clipRect(0,ty,W,ty+th);
+        float tx=dp(4)-toolScrollX;
+        p.setTextSize(dp(14));p.setTextAlign(Paint.Align.CENTER);
+        for(String[] t:tools()){
+            float w=p.measureText(t[0])+dp(28);
+            RectF r=new RectF(tx,ty,tx+w,ty+th);
+            toolRects.add(r);
+            boolean isLayout=t[1].equals("LAYOUT");
+            if(isLayout){ // highlight the 9/26 switch so it is easy to find
+                p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
+                cv.drawRoundRect(new RectF(r.left+dp(3),r.top+dp(5),r.right-dp(3),r.bottom-dp(5)),dp(8),dp(8),p);
+            }
+            p.setColor(isLayout?0xFF3B7DFF:(dark?0xFFC9CDD6:0xFF444854));
+            Paint.FontMetrics fm=p.getFontMetrics();
+            cv.drawText(t[0],r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
+            tx+=w;
+        }
+        toolContentW=tx+toolScrollX-dp(4);
+        cv.restore();
+        p.setColor(dark?0xFF26282F:0xFFD9DDE6);
+        cv.drawRect(0,ty+th-dp(1),W,ty+th,p);
+    }
+    private boolean onTopTouch(MotionEvent e){
+        float x=e.getX(),y=e.getY();
+        switch(e.getAction()){
+            case MotionEvent.ACTION_DOWN:
+                topTouch=y<dp(48)?1:2; topDownX=x; topDragged=false;
+                topDownScroll=topTouch==1?candScrollX:toolScrollX;
+                return true;
+            case MotionEvent.ACTION_MOVE:{
+                float dx=topDownX-x;
+                if(Math.abs(dx)>dp(8))topDragged=true;
+                if(topDragged){
+                    float areaW=getWidth()-(topTouch==1?dp(44):0);
+                    float content=topTouch==1?candContentW:toolContentW;
+                    float max=Math.max(0,content-areaW+dp(20));
+                    float v=Math.max(0,Math.min(max,topDownScroll+dx));
+                    if(topTouch==1)candScrollX=v;else toolScrollX=v;
+                    invalidate();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+                if(!topDragged&&listener!=null){
+                    listener.onKeyDownFeedback();
+                    if(topTouch==1){
+                        if(expandRect!=null&&expandRect.contains(x,y))listener.onExpand();
+                        else for(int i=0;i<candRects.size();i++)
+                            if(candRects.get(i).contains(x,y)){listener.onCandidate(i);break;}
+                    }else{
+                        String[][] ts=tools();
+                        for(int i=0;i<toolRects.size()&&i<ts.length;i++)
+                            if(toolRects.get(i).contains(x,y)){listener.onTool(ts[i][1]);break;}
+                    }
+                }
+                topTouch=0; return true;
+            case MotionEvent.ACTION_CANCEL:
+                topTouch=0; return true;
+        }
+        return true;
+    }
     private void drawPopup(Canvas cv){
         RectF r=popupRect();
         float cell=r.width()/popupItems.length;
@@ -312,6 +455,8 @@ public class KeyboardView extends View{
     }
     public boolean onTouchEvent(MotionEvent e){
         float x=e.getX(),y=e.getY();
+        if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
+            return onTopTouch(e);
         int idx=idxAt(x,y);
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:{

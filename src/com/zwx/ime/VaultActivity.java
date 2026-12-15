@@ -23,7 +23,7 @@ public class VaultActivity extends Activity{
         vault=new Vault(this);
         pick=getIntent().getBooleanExtra("pick",false);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(40,40,40,40);
-        ScrollView sv=new ScrollView(this);sv.addView(root);setContentView(sv);
+        ScrollView sv=new ScrollView(this);sv.addView(root);Fonts.apply(sv);setContentView(sv);
         TextView t=new TextView(this);t.setText(pick?"选择要填充的密码":"本地密码库");t.setTextSize(22);root.addView(t);
         TextView s=new TextView(this);s.setText("只存本机 · Keystore 加密 · 不联网不同步");root.addView(s);
         authenticate();
@@ -107,6 +107,7 @@ public class VaultActivity extends Activity{
             add.setOnClickListener(v->editDialog(-1));
             root.addView(add);
         }
+        Fonts.apply(root);
     }
     private void editDialog(int idx){
         Vault.Entry e=idx>=0?entries.get(idx):new Vault.Entry();
