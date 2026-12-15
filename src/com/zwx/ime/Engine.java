@@ -1,0 +1,313 @@
+package com.zwx.ime;
+import java.io.*;
+import java.util.*;
+import java.util.zip.GZIPInputStream;
+
+/** Pinyin lattice decoder: Viterbi over syllable lattice + unigram log-freq
+ *  + bigram bonus (prev word + candidate forming a lexicon word / known collocation)
+ *  + user-learned frequency. Context = last committed text. */
+public class Engine {
+    public static class Entry { public String word; public String[] syl; public String py; public double score;
+        Entry(String w,String[] s,double sc){word=w;syl=s;py=String.join("",s);score=sc;} }
+    private final Map<String,List<Entry>> byPy=new HashMap<>();
+    private final Map<String,Entry> byWord=new HashMap<>();
+    private final Set<String> syllables=new HashSet<>();
+    private final Map<String,Integer> userCount=new HashMap<>();
+    private final Map<String,Double> bigram=new HashMap<>();
+    private final Set<String> hotwords=new HashSet<>();
+    // v2: fuzzy pinyin toggles
+    public boolean fuzzyZCS=true, fuzzyNL=false, fuzzyNasal=true, fuzzyFH=false;
+    private Map<String,List<Entry>> byFuzzy=null; private String fuzzyKey="";
+    private Map<String,List<Entry>> byInitials=null;
+    private final List<String> englishWords=new ArrayList<>();
+    public void loadEnglish(InputStream in)throws IOException{BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));String l;while((l=r.readLine())!=null){l=l.trim();if(!l.isEmpty())englishWords.add(l);}r.close();}
+    private String fuzzyNorm(String py){
+        String t=py;
+        if(fuzzyZCS)t=t.replace("zh","z").replace("ch","c").replace("sh","s");
+        if(fuzzyNasal)t=t.replace("ing","in").replace("eng","en").replace("ang","an").replace("iang","ian").replace("uang","uan");
+        if(fuzzyNL)t=t.replace('l','n');
+        if(fuzzyFH)t=t.replace('f','h');
+        return t;
+    }
+    private Map<String,List<Entry>> fuzzyIndex(){
+        String key=fuzzyZCS+","+fuzzyNL+","+fuzzyNasal+","+fuzzyFH;
+        if(byFuzzy!=null&&key.equals(fuzzyKey))return byFuzzy;
+        fuzzyKey=key; byFuzzy=new HashMap<>();
+        if(!(fuzzyZCS||fuzzyNL||fuzzyNasal||fuzzyFH))return byFuzzy;
+        for(List<Entry> es:byPy.values())for(Entry e:es){
+            String n=fuzzyNorm(e.py);
+            if(!n.equals(e.py))byFuzzy.computeIfAbsent(n,k->new ArrayList<>()).add(e);
+        }
+        for(List<Entry> l:byFuzzy.values())l.sort((a,b)->Double.compare(b.score,a.score));
+        return byFuzzy;
+    }
+    private Map<String,List<Entry>> initialsIndex(){
+        if(byInitials!=null)return byInitials;
+        byInitials=new HashMap<>();
+        for(Entry e:byWord.values()){
+            if(e.syl.length<2)continue;
+            StringBuilder sb=new StringBuilder();
+            for(String sy:e.syl)if(!sy.isEmpty())sb.append(sy.charAt(0));
+            byInitials.computeIfAbsent(sb.toString(),k->new ArrayList<>()).add(e);
+        }
+        for(List<Entry> l:byInitials.values())l.sort((a,b)->Double.compare(b.score,a.score));
+        return byInitials;
+    }
+    /** span lookup: exact entries, plus fuzzy entries (penalty handled by caller via marker list) */
+    private final Set<Entry> fuzzyEntries=Collections.newSetFromMap(new IdentityHashMap<>());
+    private List<Entry> spanEntries(String span,boolean[] fuzzyHit){
+        List<Entry> exact=byPy.get(span);
+        List<Entry> fz=fuzzyIndex().get(fuzzyNorm(span));
+        fuzzyEntries.clear();
+        if(fz==null||fz.isEmpty()){fuzzyHit[0]=false;return exact;}
+        if(exact==null){fuzzyHit[0]=true;fuzzyEntries.addAll(fz);return fz;}
+        fuzzyHit[0]=false;
+        List<Entry> merged=new ArrayList<>(exact);
+        for(Entry e:fz)if(!merged.contains(e)){merged.add(e);fuzzyEntries.add(e);}
+        return merged;
+    }
+    /** English candidates for mixed input: exact word first, then prefix completions. */
+    public List<String> englishCandidates(String input,int limit){
+        List<String> out=new ArrayList<>();
+        if(input==null||input.length()<2)return out;
+        for(String w:englishWords)if(w.equals(input)){out.add(w);break;}
+        for(String w:englishWords){if(w.startsWith(input)&&!w.equals(input)){out.add(w);if(out.size()>=limit)break;}}
+        return out;
+    }
+    /** Swipe decoding: word pinyin / english word as subsequence of swipe path, same first/last letter. */
+    public List<String> swipeCandidates(String path,String prev,int limit){
+        LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
+        if(path==null||path.length()<3)return new ArrayList<>();
+        List<Object[]> scored=new ArrayList<>();
+        for(List<Entry> es:byPy.values()){
+            Entry e=es.get(0);
+            if(e.py.length()>=3&&e.py.charAt(0)==path.charAt(0)&&e.py.charAt(e.py.length()-1)==path.charAt(path.length()-1)&&isSubseq(e.py,path))
+                scored.add(new Object[]{e.word,score(e,prev)-0.35*Math.abs(path.length()-e.py.length())});
+        }
+        for(int i=0;i<englishWords.size();i++){
+            String w=englishWords.get(i);
+            if(w.length()>=3&&w.charAt(0)==path.charAt(0)&&w.charAt(w.length()-1)==path.charAt(path.length()-1)&&isSubseq(w,path))
+                scored.add(new Object[]{w,-2.0-0.01*i-0.35*Math.abs(path.length()-w.length())});
+        }
+        scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        for(Object[] o:scored){cand.putIfAbsent((String)o[0],(Double)o[1]);if(cand.size()>=limit)break;}
+        return new ArrayList<>(cand.keySet());
+    }
+    private boolean isSubseq(String needle,String hay){
+        int i=0,miss=0;
+        for(int j=0;j<hay.length()&&i<needle.length();j++){
+            if(hay.charAt(j)==needle.charAt(i))i++;
+        }
+        if(i==needle.length())return true;
+        // allow one skipped letter in needle (e.g. double letter in hello)
+        for(int skip=1;skip<needle.length()-1;skip++){
+            String n2=needle.substring(0,skip)+needle.substring(skip+1);
+            int k=0;for(int j=0;j<hay.length()&&k<n2.length();j++)if(hay.charAt(j)==n2.charAt(k))k++;
+            if(k==n2.length())return true;
+        }
+        return false;
+    }
+    /** Pinyin typo correction variants: transposition, deletion, dedupe. */
+    private List<String> corrections(String py){
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        for(int i=0;i+1<py.length();i++){char[] c=py.toCharArray();char t=c[i];c[i]=c[i+1];c[i+1]=t;out.add(new String(c));}
+        for(int i=0;i<py.length();i++)out.add(py.substring(0,i)+py.substring(i+1));
+        out.remove(py);return new ArrayList<>(out);
+    }
+    public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);}
+    public void loadBigram(InputStream gz)throws IOException{BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));String l;while((l=r.readLine())!=null){String[] p=l.split("\t");if(p.length>=3)bigram.put(p[0]+"\u0001"+p[1],Double.parseDouble(p[2]));}r.close();}
+    // function-word context rules: prevChar -> boosted chars for a syllable
+    private static final Map<String,String> CTX=new HashMap<>();
+    static{
+        // de/di/de handled in scoring via prev word class below
+    }
+    public void load(InputStream gz) throws IOException{
+        BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));
+        String line;
+        while((line=r.readLine())!=null){
+            String[] p=line.split("\t"); if(p.length<3) continue;
+            String[] syl=p[1].split(" ");
+            Entry e=new Entry(p[0],syl,Double.parseDouble(p[2]));
+            byPy.computeIfAbsent(e.py,k->new ArrayList<>()).add(e);
+            byWord.putIfAbsent(e.word,e);
+            for(String s:syl) syllables.add(s);
+        }
+        r.close();
+        for(List<Entry> l:byPy.values()) l.sort((a,b)->Double.compare(b.score,a.score));
+    }
+    public int size(){return byWord.size();}
+    public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);}
+    public void learn(String w){userCount.merge(w,1,Integer::sum);}
+    public Map<String,Integer> userCounts(){return userCount;}
+
+    private double score(Entry e,String prev){
+        double s=e.score;
+        Integer u=userCount.get(e.word);
+        if(u!=null) s+=1.5+Math.min(6.0,1.8*Math.log1p(u)); // personal memory = top priority
+        if(hotwords.contains(e.word)) s+=0.4; // online hotwords: capped, never override user habit
+        if(prev!=null&&!prev.isEmpty()){
+            // bigram: prev tail + this word forms a known longer word => strong collocation
+            for(int k=Math.min(3,prev.length());k>=1;k--){
+                String combo=prev.substring(prev.length()-k)+e.word;
+                Entry c=byWord.get(combo);
+                if(c!=null){ s+=2.2+0.3*k; break; }
+            }
+            for(int k=Math.min(4,prev.length());k>=1;k--){Double bg=bigram.get(prev.substring(prev.length()-k)+"\u0001"+e.word);if(bg!=null){s+=bg;break;}}
+            s+=contextRule(prev,e.word);
+        }
+        // prefer longer words slightly (fewer segments = more coherent)
+        s+=0.55*(e.word.length()-1);
+        return s;
+    }
+    private double contextRule(String prev,String w){
+        char last=prev.charAt(prev.length()-1);
+        // 的/地/得
+        if(w.equals("的")){ if("我你他她它这那谁好大小新旧".indexOf(last)>=0) return 1.6; }
+        if(w.equals("地")){ if("慢慢快好好轻轻悄悄渐渐".indexOf(last)>=0) return 1.8; }
+        if(w.equals("得")){ if("跑走说做看听写打吃喝玩累忙".indexOf(last)>=0) return 1.8; }
+        // 在/再
+        if(w.equals("再")){ if("不没别要想会能请".indexOf(last)>=0) return 1.6; }
+        if(w.equals("在")){ if("正现存放坐站躺".indexOf(last)>=0) return 1.2; }
+        // 他/她/它 after verbs of saying etc. keep neutral; 她 boosted after 女/姐/妹/妈/姑娘
+        if(w.equals("她")&&"女姐妹妈婆姨".indexOf(last)>=0) return 2.0;
+        if(w.equals("它")&&"猫狗鸟鱼车书手机电脑".indexOf(last)>=0) return 1.5;
+        return 0;
+    }
+    /** Viterbi best sentence for full pinyin string. Returns list of words. */
+    public List<String> decodeBest(String py,String prev){
+        int n=py.length();
+        double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
+        int[] back=new int[n+1]; String[] bw=new String[n+1]; String[] ctx=new String[n+1]; ctx[0]=prev==null?"":prev;
+        for(int i=0;i<n;i++){
+            if(dp[i]<=-1e17) continue;
+            String curPrev = ctx[i];
+            for(int j=i+1;j<=Math.min(n,i+24);j++){
+                boolean[] fh=new boolean[1];
+                List<Entry> es=spanEntries(py.substring(i,j),fh);
+                if(es==null) continue;
+                int lim=Math.min(es.size(),14);
+                for(int t=0;t<lim;t++){
+                    Entry e=es.get(t);
+                    double sc=dp[i]+score(e,curPrev)-0.8-(fuzzyEntries.contains(e)?1.6:0); // segment + fuzzy penalty
+                    if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e.word;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
+                }
+            }
+        }
+        if(dp[n]<=-1e17) return Collections.emptyList();
+        LinkedList<String> out=new LinkedList<>();
+        for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
+        return out;
+    }
+    /** Candidate list: best sentence first, then first-word alternatives, then partial matches. */
+    public List<String> candidates(String py,String prev,int limit){
+        LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
+        List<String> best=decodeBest(py,prev);
+        if(!best.isEmpty()) cand.put(String.join("",best),100.0);
+        // first-word candidates (exact span prefixes that are valid words)
+        List<Object[]> scored=new ArrayList<>();
+        for(int j=1;j<=Math.min(py.length(),24);j++){
+            List<Entry> es=byPy.get(py.substring(0,j));
+            if(es==null) continue;
+            boolean full=(j==py.length());
+            for(int t=0;t<Math.min(es.size(),full?30:8);t++){
+                Entry e=es.get(t);
+                double s=score(e,prev)+(full?0:-1.5-0.1*(py.length()-j));
+                scored.add(new Object[]{e.word,s});
+            }
+        }
+        // prefix (incomplete syllable) matches: words whose py starts with input
+        if(py.length()>=2){
+            int added=0;
+            for(Map.Entry<String,List<Entry>> en:byPy.entrySet()){
+                if(en.getKey().startsWith(py)&&en.getKey().length()>py.length()){
+                    Entry e=en.getValue().get(0);
+                    scored.add(new Object[]{e.word,score(e,prev)-2.5});
+                    if(++added>400) break;
+                }
+            }
+        }
+        // jianpin / initials (e.g. zwx -> words with initials z,w,x)
+        if(py.length()>=2){
+            List<Entry> ini=initialsIndex().get(py);
+            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-0.8});}
+        }
+        scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        for(Object[] o:scored){
+            cand.putIfAbsent((String)o[0],(Double)o[1]);
+            if(cand.size()>=limit) break;
+        }
+        // typo correction: if best decode weak/empty, try corrected pinyin
+        if(py.length()>=3){
+            for(String v:corrections(py)){
+                List<String> cb=decodeBest(v,prev);
+                if(!cb.isEmpty()){
+                    String joined=String.join("",cb);
+                    if(!cand.containsKey(joined)){
+                        // insert corrected sentence right after first candidate
+                        LinkedHashMap<String,Double> nc=new LinkedHashMap<>();
+                        int idx=0;
+                        for(Map.Entry<String,Double> en:cand.entrySet()){nc.put(en.getKey(),en.getValue());if(++idx==1)nc.put(joined,50.0);}
+                        if(nc.size()==cand.size())nc.put(joined,50.0);
+                        cand=nc;
+                    }
+                    break;
+                }
+            }
+        }
+        // english mixed input: exact/prefix english words after Chinese candidates
+        for(String w:englishCandidates(py,4))cand.putIfAbsent(w,40.0);
+        List<String> out=new ArrayList<>(cand.keySet());
+        return out.size()>limit+4?out.subList(0,limit+4):out;
+    }
+    /** 9-key: digit code -> candidates. Code from pinyin letters mapping. */
+    private static String digitCode(String py){
+        StringBuilder sb=new StringBuilder();
+        for(char c:py.toCharArray()){
+            if(c>='a'&&c<='c')sb.append('2'); else if(c<='f')sb.append('3');
+            else if(c<='i')sb.append('4'); else if(c<='l')sb.append('5');
+            else if(c<='o')sb.append('6'); else if(c<='s')sb.append('7');
+            else if(c<='v')sb.append('8'); else sb.append('9');
+        }
+        return sb.toString();
+    }
+    private Map<String,List<Entry>> byCode;
+    public List<String> candidates9(String code,String prev,int limit){
+        if(byCode==null){
+            byCode=new HashMap<>();
+            for(List<Entry> es:byPy.values()) for(Entry e:es)
+                byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
+        }
+        List<Object[]> scored=new ArrayList<>();
+        List<Entry> exact=byCode.get(code);
+        if(exact!=null) for(Entry e:exact) scored.add(new Object[]{e.word,score(e,prev)-0.6*Math.abs(e.py.length()-code.length())});
+        // longer words starting with code (association)
+        if(code.length()>=2){
+            int added=0;
+            for(Map.Entry<String,List<Entry>> en:byCode.entrySet()){
+                if(en.getKey().startsWith(code)&&en.getKey().length()>code.length()){
+                    Entry e=en.getValue().get(0);
+                    scored.add(new Object[]{e.word,score(e,prev)-2.0});
+                    if(++added>300) break;
+                }
+            }
+        }
+        scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        for(Object[] o:scored){out.add((String)o[0]); if(out.size()>=limit)break;}
+        return new ArrayList<>(out);
+    }
+    /** Association after committing a word: words starting with last char. */
+    public List<String> associate(String prev,int limit){
+        if(prev==null||prev.isEmpty()) return Collections.emptyList();
+        char last=prev.charAt(prev.length()-1);
+        List<Object[]> scored=new ArrayList<>();
+        for(Entry e:byWord.values()){
+            if(e.word.length()>1&&e.word.charAt(0)==last)
+                scored.add(new Object[]{e.word.substring(1),score(e,prev)});
+        }
+        scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        for(Object[] o:scored){out.add((String)o[0]); if(out.size()>=limit)break;}
+        return new ArrayList<>(out);
+    }
+}

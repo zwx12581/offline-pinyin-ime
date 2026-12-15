@@ -1,0 +1,179 @@
+package com.zwx.ime;
+import android.app.*;
+import android.content.*;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+
+public class SettingsActivity extends Activity{
+    protected void onCreate(Bundle b){
+        super.onCreate(b);
+        SharedPreferences sp=Prefs.sp(this);
+        ScrollView sv=new ScrollView(this);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(48,48,48,48);
+        sv.addView(root);
+        TextView title=new TextView(this); title.setText("离线拼音输入法"); title.setTextSize(24);
+        root.addView(title);
+        TextView sub=new TextView(this);
+        sub.setText("拼音整句联想 · 26键/9键 · 手写 · 语音(SenseVoice) 全部本地离线运行\n模型版本："+sp.getString("modelVersion",Updater.MODEL_VERSION));
+        root.addView(sub);
+        Button enable=new Button(this); enable.setText("1. 启用输入法（系统设置）");
+        enable.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+        root.addView(enable);
+        Button pick=new Button(this); pick.setText("2. 切换到本输入法");
+        pick.setOnClickListener(v->((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
+        root.addView(pick);
+        Button mic=new Button(this); mic.setText("授予录音权限（语音输入用）");
+        mic.setOnClickListener(v->requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},1));
+        root.addView(mic);
+        // theme
+        root.addView(label("皮肤：跟随系统 / 浅色 / 深色"));
+        RadioGroup rg=new RadioGroup(this); rg.setOrientation(RadioGroup.HORIZONTAL);
+        String[] themes={"跟随系统","浅色","深色"};
+        for(int i=0;i<3;i++){RadioButton rb=new RadioButton(this);rb.setText(themes[i]);rb.setId(i);rg.addView(rb);}
+        rg.check(sp.getInt("theme",0));
+        rg.setOnCheckedChangeListener((g,id)->sp.edit().putInt("theme",id).apply());
+        root.addView(rg);
+        // layout
+        Switch nineSw=new Switch(this); nineSw.setText("默认9键九宫格（关=26键）");
+        nineSw.setChecked(sp.getBoolean("nine",false));
+        nineSw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("nine",c).apply());
+        root.addView(nineSw);
+        // network switch default OFF
+        root.addView(label("联网（默认关闭；关闭时零网络请求，排序只用本地记忆+语言模型）"));
+        Switch net=new Switch(this); net.setText("允许联网更新模型/词库");
+        net.setChecked(sp.getBoolean("net",false));
+        TextView status=new TextView(this);
+        net.setOnCheckedChangeListener((v,c)->{
+            if(c){
+                new AlertDialog.Builder(this).setTitle("开启联网？")
+                    .setMessage("开启后仅用于后台更新语言模型/词库（哈希校验、失败回滚）。候选排序仍以你的本地选词记忆为第一优先，联网热词权重封顶、不会抢占第一位。打字内容不会上传。")
+                    .setPositiveButton("开启",(d,w)->{sp.edit().putBoolean("net",true).apply();status.setText("联网已开启");})
+                    .setNegativeButton("取消",(d,w)->net.setChecked(false)).show();
+            }else{sp.edit().putBoolean("net",false).apply();status.setText("联网已关闭");}
+        });
+        root.addView(net);
+        Switch wifi=new Switch(this); wifi.setText("仅WiFi时更新");
+        wifi.setChecked(sp.getBoolean("wifiOnly",true));
+        wifi.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("wifiOnly",c).apply());
+        root.addView(wifi);
+        EditText url=new EditText(this);
+        url.setHint("更新源清单URL（可配置占位，留空不更新）");
+        url.setText(sp.getString("updateUrl",""));
+        root.addView(url);
+        Button upd=new Button(this); upd.setText("检查模型更新");
+        upd.setOnClickListener(v->{
+            sp.edit().putString("updateUrl",url.getText().toString().trim()).apply();
+            status.setText("检查中…");
+            Updater.check(this,s->runOnUiThread(()->status.setText(s)));
+        });
+        root.addView(upd);
+
+        // v2: fuzzy pinyin
+        root.addView(label("模糊音（打字容错）"));
+        String[][] fuzzies={{"fuzzyZCS","平翘舌 zh/z ch/c sh/s", "true"},{"fuzzyNL","n/l 不分","false"},{"fuzzyNasal","前后鼻音 in/ing en/eng an/ang","true"},{"fuzzyFH","f/h 不分","false"}};
+        for(String[] f:fuzzies){
+            Switch sw=new Switch(this);sw.setText(f[1]);
+            sw.setChecked(sp.getBoolean(f[0],Boolean.parseBoolean(f[2])));
+            sw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean(f[0],c).apply());
+            root.addView(sw);
+        }
+        // v2: sound + vibration
+        root.addView(label("按键反馈"));
+        Switch sound=new Switch(this);sound.setText("按键音效");
+        sound.setChecked(sp.getBoolean("sound",false));
+        sound.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("sound",c).apply());
+        root.addView(sound);
+        TextView vibLabel=new TextView(this);
+        vibLabel.setText("震动强度："+sp.getInt("vib",40)+"（0=关）");
+        root.addView(vibLabel);
+        SeekBar vib=new SeekBar(this);vib.setMax(100);vib.setProgress(sp.getInt("vib",40));
+        vib.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                sp.edit().putInt("vib",prog).apply();
+                vibLabel.setText("震动强度："+prog+"（0=关）");
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        root.addView(vib);
+        // v2: vault
+        root.addView(label("本地密码库（Keystore 加密，只存本机不联网）"));
+        Button vaultBtn=new Button(this);vaultBtn.setText("打开密码库（指纹/锁屏密码解锁）");
+        vaultBtn.setOnClickListener(v->startActivity(new Intent(this,VaultActivity.class)));
+        root.addView(vaultBtn);
+        // v2: backup export/import
+        root.addView(label("个人词库备份（本地文件，含选词记忆+快捷短语+设置）"));
+        Button exportBtn=new Button(this);exportBtn.setText("导出备份文件");
+        exportBtn.setOnClickListener(v->{
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.setType("text/plain");i.putExtra(Intent.EXTRA_TITLE,"ime-backup.txt");
+            startActivityForResult(i,11);
+        });
+        root.addView(exportBtn);
+        Button importBtn=new Button(this);importBtn.setText("导入备份文件");
+        importBtn.setOnClickListener(v->{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.setType("text/plain");
+            startActivityForResult(i,12);
+        });
+        root.addView(importBtn);
+        root.addView(status);
+
+        root.addView(label("关于与第三方声明"));
+        TextView about=new TextView(this);
+        about.setText("离线拼音输入法 v2.0.0\n"
+          +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
+          +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
+          +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"
+          +"语料 Tatoeba（CC-BY 2.0 FR）；手写数据 MakeMeAHanzi（LGPL/Arphic 条款）。\n"
+          +"全部本地离线运行，打字内容不上传；密码库仅存本机 Keystore 加密。");
+        root.addView(about);
+        setContentView(sv);
+    }
+
+    protected void onActivityResult(int req,int res,Intent data){
+        if(res!=RESULT_OK||data==null||data.getData()==null)return;
+        SharedPreferences sp=Prefs.sp(this);
+        try{
+            if(req==11){
+                StringBuilder sb=new StringBuilder();
+                sb.append("IME-BACKUP-V1\n");
+                for(String k:new String[]{"userWords","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib"}){
+                    Object v=sp.getAll().get(k);
+                    if(v!=null)sb.append(k).append("=").append(String.valueOf(v).replace("\n"," ")).append("\n");
+                }
+                try(OutputStream os=getContentResolver().openOutputStream(data.getData())){
+                    os.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this,"备份已导出",Toast.LENGTH_SHORT).show();
+            }else if(req==12){
+                String text;
+                try(InputStream is=getContentResolver().openInputStream(data.getData());
+                    ByteArrayOutputStream bos=new ByteArrayOutputStream()){
+                    byte[] buf=new byte[8192];int n;while((n=is.read(buf))>0)bos.write(buf,0,n);
+                    text=new String(bos.toByteArray(),StandardCharsets.UTF_8);
+                }
+                if(!text.startsWith("IME-BACKUP-V1")){Toast.makeText(this,"不是有效的备份文件",Toast.LENGTH_SHORT).show();return;}
+                SharedPreferences.Editor ed=sp.edit();
+                for(String line:text.split("\n")){
+                    int eq=line.indexOf('=');if(eq<0)continue;
+                    String k=line.substring(0,eq),v=line.substring(eq+1);
+                    switch(k){
+                        case "userWords": case "phrases": ed.putString(k,v);break;
+                        case "theme": case "vib": try{ed.putInt(k,Integer.parseInt(v.trim()));}catch(Exception ignored){}break;
+                        case "nine": case "fuzzyZCS": case "fuzzyNL": case "fuzzyNasal": case "fuzzyFH": case "sound":
+                            ed.putBoolean(k,Boolean.parseBoolean(v.trim()));break;
+                    }
+                }
+                ed.apply();
+                Toast.makeText(this,"备份已导入，重启输入法生效",Toast.LENGTH_SHORT).show();
+            }
+        }catch(Exception e){Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_SHORT).show();}
+    }
+    private TextView label(String t){TextView tv=new TextView(this);tv.setText(t);tv.setPadding(0,36,0,8);return tv;}
+}

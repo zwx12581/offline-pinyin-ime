@@ -1,0 +1,27 @@
+# signing keys - NEVER commit
+keystore.jks
+*.jks
+*.keystore
+# build outputs & toolchain
+build/
+tools/
+*.apk
+# large models / native libs (see README for how to obtain)
+app/assets/sensevoice.int8.onnx
+app/assets/tokens.txt
+app/lib/
+# raw data downloads
+data/venv/
+data/*.tar.bz2
+data/*.zip
+data/*.aar
+data/*.jar
+data/graphics.txt
+data/cmn.tsv.bz2
+data/jieba_dict.txt
+data/luna.dict.yaml
+data/lexicon.tsv
+data/lexicon2.tsv
+data/bigram.tsv
+data/hw.log
+src-v1-backup/
