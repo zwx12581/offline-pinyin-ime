@@ -124,7 +124,9 @@ public class KeyboardView extends View{
     private final List<RectF> sylRects=new ArrayList<>();
     private int selectedSyl=-1;
     private List<String> leftOptions=new ArrayList<>();
+    private String leftOptCurrent=null; // syllable being typed/selected, highlighted in the column
     public void setLeftOptions(List<String> opts){leftOptions=opts==null?new ArrayList<>():new ArrayList<>(opts);invalidate();}
+    public void setLeftOptCurrent(String cur){leftOptCurrent=cur;invalidate();}
     public void setSelectedSyl(int i){selectedSyl=i;invalidate();}
     private final List<RectF> toolRects=new ArrayList<>();
     private RectF expandRect=null;
@@ -194,9 +196,10 @@ public class KeyboardView extends View{
             // Baidu 9-key: left punctuation column / centre 3x3 / right func column
             float sideW=(W-pad*2-gap*4)*0.165f;
             float midW=(W-pad*2-gap*4-sideW*2)/3f;
-            // left column: punctuation normally; when a pinyin syllable is
-            // tapped, it becomes that syllable's option list (da/ta/fa...)
-            // so a wrong syllable is fixed by tapping, no retyping
+            // left column: punctuation when idle; while composing it
+            // follows typing and shows the current syllable's tappable
+            // pinyin options (da/ta/fa...), or a tapped syllable's
+            // options, so a wrong syllable is fixed by tapping
             float pgap=gap*0.7f;
             if(!leftOptions.isEmpty()){
                 int n=Math.min(8,leftOptions.size());
@@ -293,12 +296,14 @@ public class KeyboardView extends View{
             RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
             boolean func=!(code.length()==1||code.startsWith("9:"));
             boolean send=code.equals("ENTER")&&mode==4;
-            p.setColor(send?accent():(i==pressed?(dark?0xFF4A4E5A:0xFFC9D6F5):keyBg(func)));
+            boolean leftCur=code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent);
+            p.setColor(send?accent():(i==pressed?(dark?0xFF4A4E5A:0xFFC9D6F5)
+                :leftCur?(dark?0xFF2E3A55:0xFFDCE8FF):keyBg(func)));
             cv.drawRoundRect(r,dp(8),dp(8),p);
-            p.setColor(send?0xFFFFFFFF:fg());
+            p.setColor(send?0xFFFFFFFF:leftCur?accent():fg());
             p.setTextAlign(Paint.Align.CENTER);
             float size;
-            if(code.startsWith("SYLOPT:"))size=fs(15);
+            if(code.startsWith("SYLOPT:"))size=fs(label.length()>4?12:15);
             else if(code.startsWith("9:")||label.equals("@#"))size=fs(19);
             else if(label.length()==1)size=fs(20);
             else if(label.length()==2)size=fs(16);

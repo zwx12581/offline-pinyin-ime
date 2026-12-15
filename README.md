@@ -3,7 +3,7 @@
 安卓拼音输入法，**全部本地离线**：打字内容不上传、不联网（联网开关默认关闭，开启也仅后台更新模型）。
 为解决主流输入法「首选同音错字、热词抢第一、隐私不可控」而做。
 
-当前版本：**v2.2.6**（versionCode 10，arm64-v8a，minSdk 26 / Android 8+）
+当前版本：**v2.3.1**（versionCode 12，arm64-v8a，minSdk 26 / Android 8+）
 
 ![截图占位](docs/screenshot.png)
 <!-- TODO: 真机截图后替换 docs/screenshot.png -->

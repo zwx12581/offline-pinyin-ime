@@ -9,6 +9,14 @@ import java.util.zip.GZIPInputStream;
 public class Engine {
     public static class Entry { public String word; public String[] syl; public String py; public double score;
         Entry(String w,String[] s,double sc){word=w;syl=s;py=String.join("",s);score=sc;} }
+    /** Candidate + how many composing characters (pinyin letters in
+     *  26-key, digit-code chars in 9-key) it consumes. A candidate that
+     *  covers only the first word of a long composing string must commit
+     *  just that part and KEEP the remaining pinyin composing (Baidu
+     *  behaviour); discarding the remainder truncated whole sentences
+     *  to the first one or two characters (v2.3.0 field bug). */
+    public static class Cand { public String text; public int consumed;
+        public Cand(String t,int c){text=t;consumed=c;} }
     // Lexicon is loaded on a background thread while the UI thread may
     // already query candidates (e.g. tapping the 9/26-key switch right
     // after opening the keyboard). Publishing half-built HashMaps caused
@@ -217,10 +225,41 @@ public class Engine {
     }
     /** Candidate list: best sentence first, then first-word alternatives, then partial matches. */
     public List<String> candidates(String py,String prev,int limit){
+        List<String> out=new ArrayList<>();
+        for(Cand c:candidatesC(py,prev,limit))out.add(c.text);
+        return out;
+    }
+    public List<Cand> candidatesC(String py,String prev,int limit){
         if(!ready||py==null||py.isEmpty())return new ArrayList<>();
-        LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
+        LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         List<String> best=decodeBest(py,prev);
-        if(!best.isEmpty()) cand.put(String.join("",best),100.0);
+        if(!best.isEmpty()) cand.put(String.join("",best),new Cand(String.join("",best),py.length()));
+        else if(py.length()>2){
+            // whole-sentence fallback: decode the longest prefix and
+            // complete the incomplete tail, so the first candidate is
+            // the whole sentence (space commits it all) instead of a
+            // one/two-character first word. If the tail cannot be
+            // completed, the decoded head is the first candidate and
+            // only the tail stays composing.
+            for(int cut=py.length()-1;cut>=1;cut--){
+                List<String> pre=decodeBest(py.substring(0,cut),prev);
+                if(pre.isEmpty())continue;
+                String head=String.join("",pre), tail=py.substring(cut);
+                Entry comp=null; double compScore=-1e18; int scanned=0;
+                if(byPy instanceof TreeMap){
+                    for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byPy).tailMap(tail).entrySet()){
+                        if(!en.getKey().startsWith(tail))break;
+                        Entry e=en.getValue().get(0);
+                        double sc=score(e,(prev==null?"":prev)+head);
+                        if(sc>compScore){compScore=sc;comp=e;}
+                        if(++scanned>300)break;
+                    }
+                }
+                if(comp!=null)cand.put(head+comp.word,new Cand(head+comp.word,py.length()));
+                else cand.put(head,new Cand(head,cut));
+                break;
+            }
+        }
         // first-word candidates (exact span prefixes that are valid words)
         List<Object[]> scored=new ArrayList<>();
         for(int j=1;j<=Math.min(py.length(),24);j++){
@@ -230,7 +269,7 @@ public class Engine {
             for(int t=0;t<Math.min(es.size(),full?30:8);t++){
                 Entry e=es.get(t);
                 double s=score(e,prev)+(full?0:-1.5-0.1*(py.length()-j));
-                scored.add(new Object[]{e.word,s});
+                scored.add(new Object[]{e.word,s,j});
             }
         }
         // prefix (incomplete syllable) matches: words whose py starts with input
@@ -240,7 +279,7 @@ public class Engine {
                 if(!en.getKey().startsWith(py))break;
                 if(en.getKey().length()>py.length()){
                     Entry e=en.getValue().get(0);
-                    scored.add(new Object[]{e.word,score(e,prev)-2.5});
+                    scored.add(new Object[]{e.word,score(e,prev)-2.5,py.length()});
                     if(++added>400) break;
                 }
             }
@@ -248,11 +287,11 @@ public class Engine {
         // jianpin / initials (e.g. zwx -> words with initials z,w,x)
         if(py.length()>=2){
             List<Entry> ini=initialsIndex().get(py);
-            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-0.8});}
+            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-0.8,py.length()});}
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         for(Object[] o:scored){
-            cand.putIfAbsent((String)o[0],(Double)o[1]);
+            cand.putIfAbsent((String)o[0],new Cand((String)o[0],(Integer)o[2]));
             if(cand.size()>=limit) break;
         }
         // typo correction: if best decode weak/empty, try corrected pinyin
@@ -263,10 +302,10 @@ public class Engine {
                     String joined=String.join("",cb);
                     if(!cand.containsKey(joined)){
                         // insert corrected sentence right after first candidate
-                        LinkedHashMap<String,Double> nc=new LinkedHashMap<>();
+                        LinkedHashMap<String,Cand> nc=new LinkedHashMap<>();
                         int idx=0;
-                        for(Map.Entry<String,Double> en:cand.entrySet()){nc.put(en.getKey(),en.getValue());if(++idx==1)nc.put(joined,50.0);}
-                        if(nc.size()==cand.size())nc.put(joined,50.0);
+                        for(Map.Entry<String,Cand> en:cand.entrySet()){nc.put(en.getKey(),en.getValue());if(++idx==1)nc.put(joined,new Cand(joined,py.length()));}
+                        if(nc.size()==cand.size())nc.put(joined,new Cand(joined,py.length()));
                         cand=nc;
                     }
                     break;
@@ -274,8 +313,8 @@ public class Engine {
             }
         }
         // english mixed input: exact/prefix english words after Chinese candidates
-        for(String w:englishCandidates(py,4))cand.putIfAbsent(w,40.0);
-        List<String> out=new ArrayList<>(cand.keySet());
+        for(String w:englishCandidates(py,4))cand.putIfAbsent(w,new Cand(w,py.length()));
+        List<Cand> out=new ArrayList<>(cand.values());
         return out.size()>limit+4?out.subList(0,limit+4):out;
     }
     /** 9-key: digit code -> candidates. Code from pinyin letters mapping. */
@@ -339,15 +378,20 @@ public class Engine {
         return r;
     }
     public List<String> candidates9(String code,String prev,int limit){
+        List<String> out=new ArrayList<>();
+        for(Cand c:candidates9C(code,prev,limit))out.add(c.text);
+        return out;
+    }
+    public List<Cand> candidates9C(String code,String prev,int limit){
         if(!ready||code==null||code.isEmpty())return new ArrayList<>();
         ensureByCode();
-        LinkedHashMap<String,Double> cand=new LinkedHashMap<>();
+        LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         // best whole-sentence decode first (long continuous 9-key input)
         List<Entry> best=decodeBest9(code,prev);
         if(!best.isEmpty()){
             StringBuilder sb=new StringBuilder();
             for(Entry e:best)sb.append(e.word);
-            cand.put(sb.toString(),100.0);
+            cand.put(sb.toString(),new Cand(sb.toString(),code.length()));
         }else if(code.length()>2){
             // incomplete tail: decode longest prefix + association for the tail
             for(int cut=code.length()-1;cut>=1;cut--){
@@ -366,8 +410,10 @@ public class Engine {
                     }
                 }
                 assoc.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
-                for(Object[] o:assoc){cand.putIfAbsent(sb.toString()+o[0],90.0);if(cand.size()>=8)break;}
-                if(cand.isEmpty())cand.put(sb.toString(),90.0);
+                for(Object[] o:assoc){String t=sb.toString()+o[0];cand.putIfAbsent(t,new Cand(t,code.length()));if(cand.size()>=8)break;}
+                // prefix-only decode: consumes just the decoded prefix,
+                // the undecodable tail stays composing (never discarded)
+                if(cand.isEmpty())cand.put(sb.toString(),new Cand(sb.toString(),cut));
                 break;
             }
         }
@@ -379,7 +425,7 @@ public class Engine {
             boolean full=(j==code.length());
             for(int t=0;t<Math.min(es.size(),full?30:8);t++){
                 Entry e=es.get(t);
-                scored.add(new Object[]{e.word,score(e,prev)+(full?0:-1.5-0.1*(code.length()-j))});
+                scored.add(new Object[]{e.word,score(e,prev)+(full?0:-1.5-0.1*(code.length()-j)),j});
             }
         }
         // longer words starting with code (association, short input)
@@ -389,17 +435,17 @@ public class Engine {
                 if(!en.getKey().startsWith(code))break;
                 if(en.getKey().length()>code.length()){
                     Entry e=en.getValue().get(0);
-                    scored.add(new Object[]{e.word,score(e,prev)-2.0});
+                    scored.add(new Object[]{e.word,score(e,prev)-2.0,code.length()});
                     if(++added>300) break;
                 }
             }
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         for(Object[] o:scored){
-            cand.putIfAbsent((String)o[0],(Double)o[1]);
+            cand.putIfAbsent((String)o[0],new Cand((String)o[0],(Integer)o[2]));
             if(cand.size()>=limit)break;
         }
-        return new ArrayList<>(cand.keySet());
+        return new ArrayList<>(cand.values());
     }
     /** Display form of composing pinyin with syllable separators, e.g. ni'hao. */
     public String segmentDisplay(String py){
@@ -473,6 +519,20 @@ public class Engine {
         }
         List<String> r=new ArrayList<>(out);
         return r.size()>8?r.subList(0,8):r;
+    }
+    /** Left-column options for the syllable currently being typed:
+     *  a complete syllable gets its confusable alternatives
+     *  (syllableOptions); an incomplete tail (zh, q, p...) gets
+     *  syllable completions starting with it, so the column always
+     *  shows tappable pinyin that matches what was just typed. */
+    public List<String> syllableOptionsOrCompletions(String syl){
+        if(syl==null||syl.isEmpty()||!ready)return new ArrayList<>();
+        if(syllables.contains(syl))return syllableOptions(syl);
+        List<String> out=new ArrayList<>();
+        for(String sy:syllables)if(sy.startsWith(syl))out.add(sy);
+        out.sort((a,b)->Double.compare(sylScore(b),sylScore(a)));
+        if(out.isEmpty())return syllableOptions(syl);
+        return out.size()>8?out.subList(0,8):out;
     }
     private double sylScore(String sy){
         List<Entry> es=byPy.get(sy);
