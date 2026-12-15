@@ -17,6 +17,7 @@ public class ImeService extends InputMethodService{
     private LinearLayout root,panelBox;
     private FrameLayout layoutDrop; // layout dropdown overlay on the keyboard main page
     private boolean composingShown=false;
+    private int imeAction=0; // current field's EditorInfo action (search/send/...)
     private String pendingKey=""; private int pendingIdx=-1; private long pendingTime=0;
     private String compText="";
     private void setComp(String t){compText=t==null?"":t;if(kb!=null)kb.setCompText(compText);}
@@ -474,7 +475,7 @@ public class ImeService extends InputMethodService{
         panelBox.setVisibility(View.GONE);
         root.addView(panelBox);
         inputKind=Prefs.sp(this).getInt("inputKind",0);
-        kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;kb.inputKind=inputKind;
+        kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;kb.inputKind=inputKind;kb.imeAction=imeAction;
         assocOn=Prefs.sp(this).getBoolean("assoc",true);kb.assocOn=assocOn;
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
@@ -813,8 +814,17 @@ public class ImeService extends InputMethodService{
         else if(ic()!=null)ic().deleteSurroundingText(1,0);
     }
     private void enter(){
-        if(composing.length()>0){commitAllComposing();return;}
-        if(ic()!=null)ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
+        boolean hadComposing=composing.length()>0;
+        if(hadComposing)commitAllComposing();
+        if(ic()==null)return;
+        // Search/send/go/next/done field: bottom-right key is that
+        // action (blue 搜索 etc.), one tap commits composing text
+        // then triggers the action. Plain/multiline field: newline,
+        // and while composing the first tap only commits (as before).
+        if(imeAction>=EditorInfo.IME_ACTION_GO&&imeAction<=EditorInfo.IME_ACTION_PREVIOUS)
+            ic().performEditorAction(imeAction);
+        else if(!hadComposing)
+            ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
     }
     private List<Engine.Cand> freshCands(int limit){
         String comp=composing.toString();
@@ -1692,6 +1702,9 @@ public class ImeService extends InputMethodService{
                 longDelRemaining=-1;return;
             case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
+            case "PERIOD": // tap = . ; long-press popup slide picks ,
+                if(composing.length()>0)commitAllComposing();
+                commit(".");refreshCandidates();return;
             case "SPACE": if(voice.isRecording()){stopVoice();return;}
                 if(reselectSeg!=null&&composing.length()==0){cancelReselect(true);return;}
                 if(composing.length()>0)pickFirst();else commit(" ");return;
@@ -1915,6 +1928,9 @@ public class ImeService extends InputMethodService{
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;
         cancelReselect(false); // recentSegs kept: reselect must survive editor restarts
         hideLayoutDropdown();
+        imeAction=(info.imeOptions&EditorInfo.IME_FLAG_NO_ENTER_ACTION)!=0
+            ?EditorInfo.IME_ACTION_NONE:(info.imeOptions&EditorInfo.IME_MASK_ACTION);
+        if(kb!=null){kb.imeAction=imeAction;kb.invalidate();}
         int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
         int cls=info.inputType&InputType.TYPE_MASK_CLASS;
         passwordField=(cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))

@@ -3,6 +3,7 @@ import android.content.Context;
 import android.graphics.*;
 import android.os.*;
 import android.view.*;
+import android.view.inputmethod.EditorInfo;
 import java.util.*;
 
 /** Baidu-classic-style keyboard drawn from scratch (own artwork, classic layout metrics).
@@ -57,6 +58,24 @@ public class KeyboardView extends View{
     public int inputKind=0; //0 pinyin 1 wubi 2 stroke
     public boolean assocOn=true; // 智能联想 toggle, state shown on the key
     public boolean englishAssoc=false; // abc toggle: English word association (default off = letter by letter)
+    // Editor action of the current input field (EditorInfo.imeOptions
+    // & IME_MASK_ACTION; 0 when IME_FLAG_NO_ENTER_ACTION / multiline).
+    // Bottom-right key follows it: search field -> blue 搜索，
+    // send -> 发送， go -> 前往， next/done -> 下一步/完成，
+    // plain field -> 换行 (screenshot behaviour).
+    public int imeAction=0;
+    public boolean actionKey(){return imeAction>=EditorInfo.IME_ACTION_GO&&imeAction<=EditorInfo.IME_ACTION_PREVIOUS;}
+    public String enterLabel(){
+        switch(imeAction){
+            case EditorInfo.IME_ACTION_SEARCH:return "搜索";
+            case EditorInfo.IME_ACTION_SEND:return "发送";
+            case EditorInfo.IME_ACTION_GO:return "前往";
+            case EditorInfo.IME_ACTION_NEXT:return "下一步";
+            case EditorInfo.IME_ACTION_DONE:return "完成";
+            case EditorInfo.IME_ACTION_PREVIOUS:return "上一步";
+            default:return "换行";
+        }
+    }
     public float heightScale=1f;
     public float fontScale=1f; // user font-size setting
     private float fs(float v){return dp(v)*fontScale;} // user keyboard-height setting (0.7-1.4)
@@ -167,6 +186,9 @@ public class KeyboardView extends View{
             return (d>=0&&d<NINE_POPUP.length)?NINE_POPUP[d]:null;
         }
         if(code.equals("SYM")&&effectiveNine())return NINE_POPUP[0];
+        // 26-key key right of space: tap = . (default), long-press
+        // popup slide to , (screenshot: both symbols on the key face)
+        if(code.equals("PERIOD"))return new String[]{".",","};
         if(code.length()==1&&Character.isLetter(code.charAt(0)))return letterPopup(code.charAt(0));
         return null;
     }
@@ -344,7 +366,7 @@ public class KeyboardView extends View{
             float by=dp(topHeightDp())+dp(6)+3*kh, bh=kh-gap;
             float u=(W-pad*2-gap*4)/10f, x=pad;
             String[][] bot={{"SYM","符号","1.6"},{"ABC","返回","1.6"},
-                            {"0","0","1.8"},{"SPACE","空格","2.6"},{"ENTER","换行","2.4"}};
+                            {"0","0","1.8"},{"SPACE","空格","2.6"},{"ENTER",enterLabel(),"2.4"}};
             for(String[] k:bot){float w=u*Float.parseFloat(k[2]);
                 add(x,by,w,bh,k[0],k[1],"");x+=w+gap;}
             return;
@@ -403,7 +425,7 @@ public class KeyboardView extends View{
             // right column (screenshot): 删除 / 清空 / 换行
             add(rx,dp(topHeightDp())+dp(6),sideW,kh-gap,"DEL","⌫","");
             add(rx,dp(topHeightDp())+dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
-            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,kh-gap,"ENTER","换行","");
+            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,kh-gap,"ENTER",enterLabel(),"");
             bottomRow(W,kh,pad,gap,0); // bottom row full width
             return;
         }
@@ -417,7 +439,7 @@ public class KeyboardView extends View{
             float y2=dp(topHeightDp())+dp(6)+kh*1.6f;
             add(pad,y2,kw*2+gap,kh*1.4f-gap,"DEL","⌫ 删除","");
             add(pad+2*(kw+gap),y2,kw*2+gap,kh*1.4f-gap,"CLEAR","清空","");
-            add(pad+4*(kw+gap),y2,kw,kh*1.4f-gap,"ENTER","换行","");
+            add(pad+4*(kw+gap),y2,kw,kh*1.4f-gap,"ENTER",enterLabel(),"");
             bottomRow(W,kh,pad,gap,0);
             return;
         }
@@ -463,14 +485,14 @@ public class KeyboardView extends View{
         // 9-key bottom row (screenshot): 符号 | 123 | 空格（麦克风）| 中/英 | 换行
         // (联想 toggle lives in Settings now)
         String[][] keys=mode==1?
-            new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
+            new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER",enterLabel(),"1.3"}}:
             effectiveNine()?
             new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SEP","'","0.8"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.8"}}:
             english?
             // English 26 bottom (screenshot): 符/123/abc/空格（麦克风）/，/中英/换行
             // abc toggles English word association (underline = on)
-            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"2.6"},{"，","，","0.9"},{"LANG","中/英","1.2"},{"ENTER","换行","1.1"}}:
-            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"3.2"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
+            new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"2.6"},{"PERIOD",".","0.9"},{"LANG","中/英","1.2"},{"ENTER",enterLabel(),"1.1"}}:
+            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SEP","'","0.7"},{"SPACE",spaceLabel,"2.5"},{"PERIOD",".","0.9"},{"LANG","中/英","1.5"},{"ENTER",enterLabel(),"1.5"}};
         // unit from actual key count + weights: the old fixed
         // (avail-4 gaps)/10 pushed the 7-key English row past the
         // right screen edge (enter key clipped, left side slack)
@@ -503,7 +525,7 @@ public class KeyboardView extends View{
         for(int i=0;i<rects.size()&&i<codes.size()&&i<labels.size()&&i<subs.size();i++){
             RectF r=rects.get(i); String code=codes.get(i),label=labels.get(i),sub=subs.get(i);
             boolean func=!(code.length()==1||code.startsWith("9:")||code.startsWith("LEFTSYM:"));
-            boolean send=(code.equals("ENTER")&&mode==4)||(code.equals("ABC")&&mode==1);
+            boolean send=(code.equals("ENTER")&&(mode==4||actionKey()))||(code.equals("ABC")&&mode==1);
             boolean leftCur=(code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent))
                 ||(code.equals("ASSOC")&&assocOn)
                 ||(code.equals("SYMCAT:"+symCat))
@@ -537,7 +559,13 @@ public class KeyboardView extends View{
             else size=fs(14);
             p.setTextSize(size);
             Paint.FontMetrics fm=p.getFontMetrics();
-            cv.drawText(label,r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
+            if(code.equals("PERIOD")){
+                // screenshot key face: , on top, . below; tap=. long-press=,
+                p.setTextSize(fs(15));
+                cv.drawText(",",r.centerX(),r.centerY()-dp(3),p);
+                p.setTextSize(fs(20));
+                cv.drawText(".",r.centerX(),r.centerY()+dp(13),p);
+            }else cv.drawText(label,r.centerX(),r.centerY()-(fm.ascent+fm.descent)/2,p);
             if(code.equals("ABCASSOC")&&englishAssoc){
                 p.setColor(accent());
                 float uw=p.measureText(label);
