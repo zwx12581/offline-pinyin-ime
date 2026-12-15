@@ -14,7 +14,7 @@ import java.util.*;
  *  Gestures: swipe typing (26-key), space cursor slide, long-press space = voice,
  *  delete long-press repeat + left-swipe batch delete. Font forced sans-serif.
  *  v2.2 long-press popup (Baidu style): long-press a 9-key / letter key and a rounded
- *  popup appears above-left of the key with digit+symbols (9-key) or digit+toned
+ *  popup appears above-left of the key with digit+lower/upper letters (9-key) or digit+toned
  *  pinyin/symbols (26-key). The digit sits at the right end nearest the finger and
  *  is highlighted by default; slide left to move through the symbols, slide right
  *  to come back, release to commit the highlighted item, slide down to cancel. */
@@ -47,17 +47,18 @@ public class KeyboardView extends View{
     private int popupSel=-1;           // index into popupItems, -1 = cancelled
     private RectF popupAnchor=null;    // the long-pressed key
     private boolean popupActive(){return popupItems!=null;}
-    /** 9-key digit -> digit + symbols (Baidu-style correspondence). */
+    /** 9-key digit -> digit + lower/upper letters of that key (no symbols).
+     *  Slide to select, release to commit. */
     private static final String[][] NINE_POPUP={
-        {"1","，","。","？","！"},          // 1 (@# key)
-        {"2","@","#","￥","&"},             // 2 ABC
-        {"3","%","*","+","="},              // 3 DEF
-        {"4","$","€","£","¥"},              // 4 GHI
-        {"5","^","~","|","`"},              // 5 JKL
-        {"6","-","_","/","\\"},             // 6 MNO
-        {"7","(",")","[","]"},              // 7 PQRS
-        {"8","{","}","<",">"},              // 8 TUV
-        {"9","；","：","、","\""},          // 9 WXYZ
+        {"1"},                               // 1 (@# key): digit only
+        {"2","a","b","c","A","B","C"},       // 2 ABC
+        {"3","d","e","f","D","E","F"},       // 3 DEF
+        {"4","g","h","i","G","H","I"},       // 4 GHI
+        {"5","j","k","l","J","K","L"},       // 5 JKL
+        {"6","m","n","o","M","N","O"},       // 6 MNO
+        {"7","p","q","r","s","P","Q","R","S"}, // 7 PQRS
+        {"8","t","u","v","T","U","V"},       // 8 TUV
+        {"9","w","x","y","z","W","X","Y","Z"}, // 9 WXYZ
     };
     /** 26-key letter -> digit (top row) + toned pinyin / symbols. */
     private static String[] letterPopup(char ch){
@@ -265,7 +266,7 @@ public class KeyboardView extends View{
      *  Top-row popups extend above this view into the candidate-bar area
      *  (parent must not clip children). */
     private RectF popupRect(){
-        float cell=dp(46), h=dp(50);
+        float cell=Math.min(dp(46),(getWidth()-dp(8))/popupItems.length), h=dp(50);
         float w=cell*popupItems.length;
         float right=popupAnchor.centerX()+cell/2f;
         float left=Math.max(dp(4),Math.min(right-w,getWidth()-dp(4)-w));
