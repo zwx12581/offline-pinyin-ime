@@ -12,7 +12,12 @@ import java.util.*;
  *  26-key: qwerty rows (tiny muted digit corner on top row, long-press = digit),
  *  shift/delete on row 3, same Baidu bottom row. Digits live on the separate 123 pad.
  *  Gestures: swipe typing (26-key), space cursor slide, long-press space = voice,
- *  delete long-press repeat + left-swipe batch delete. Font forced sans-serif. */
+ *  delete long-press repeat + left-swipe batch delete. Font forced sans-serif.
+ *  v2.2 long-press popup (Baidu style): long-press a 9-key / letter key and a rounded
+ *  popup appears above-left of the key with digit+symbols (9-key) or digit+toned
+ *  pinyin/symbols (26-key). The digit sits at the right end nearest the finger and
+ *  is highlighted by default; slide left to move through the symbols, slide right
+ *  to come back, release to commit the highlighted item, slide down to cancel. */
 public class KeyboardView extends View{
     public interface Listener{
         void onKey(String code);
@@ -35,6 +40,67 @@ public class KeyboardView extends View{
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Runnable repeatDel, longPress;
     private final List<PointF> trail=new ArrayList<>();
+    // v2.2 long-press popup state; popupItems[0] is the default (digit), drawn at
+    // the right end nearest the finger, symbols extend to its left.
+    private String[] popupItems=null;
+    private int popupSel=-1;           // index into popupItems, -1 = cancelled
+    private RectF popupAnchor=null;    // the long-pressed key
+    private boolean popupActive(){return popupItems!=null;}
+    /** 9-key digit -> digit + symbols (Baidu-style correspondence). */
+    private static final String[][] NINE_POPUP={
+        {"1","，","。","？","！"},          // 1 (@# key)
+        {"2","@","#","￥","&"},             // 2 ABC
+        {"3","%","*","+","="},              // 3 DEF
+        {"4","$","€","£","¥"},              // 4 GHI
+        {"5","^","~","|","`"},              // 5 JKL
+        {"6","-","_","/","\\"},             // 6 MNO
+        {"7","(",")","[","]"},              // 7 PQRS
+        {"8","{","}","<",">"},              // 8 TUV
+        {"9","；","：","、","\""},          // 9 WXYZ
+    };
+    /** 26-key letter -> digit (top row) + toned pinyin / symbols. */
+    private static String[] letterPopup(char ch){
+        switch(ch){
+            case 'q':return new String[]{"1","!"};
+            case 'w':return new String[]{"2","@"};
+            case 'e':return new String[]{"3","#","ē","é","ě","è"};
+            case 'r':return new String[]{"4","￥","$"};
+            case 't':return new String[]{"5","%"};
+            case 'y':return new String[]{"6","^","ÿ"};
+            case 'u':return new String[]{"7","&","ū","ú","ǔ","ù","ü"};
+            case 'i':return new String[]{"8","*","ī","í","ǐ","ì"};
+            case 'o':return new String[]{"9","(","ō","ó","ǒ","ò"};
+            case 'p':return new String[]{"0",")"};
+            case 'a':return new String[]{"ā","á","ǎ","à","@"};
+            case 's':return new String[]{"$","§","ß"};
+            case 'd':return new String[]{"#","°"};
+            case 'f':return new String[]{"￥","£"};
+            case 'g':return new String[]{"%","‰"};
+            case 'h':return new String[]{"^","~"};
+            case 'j':return new String[]{"&","_","-"};
+            case 'k':return new String[]{"*","+"};
+            case 'l':return new String[]{"=","|","\\"};
+            case 'z':return new String[]{"¥","€"};
+            case 'x':return new String[]{"×","÷"};
+            case 'c':return new String[]{"©","¢"};
+            case 'v':return new String[]{"ǖ","ǘ","ǚ","ǜ","ü"};
+            case 'b':return new String[]{"•","·"};
+            case 'n':return new String[]{"ñ","ń","ň","ǹ"};
+            case 'm':return new String[]{"㎡","µ"};
+            default:return null;
+        }
+    }
+    /** Popup items for a key code, or null if the key has no long-press popup. */
+    private String[] popupFor(String code){
+        if(mode!=0)return null;
+        if(code.startsWith("9:")){
+            int d=code.charAt(2)-'1';
+            return (d>=0&&d<NINE_POPUP.length)?NINE_POPUP[d]:null;
+        }
+        if(code.equals("SYM")&&nine)return NINE_POPUP[0];
+        if(code.length()==1&&Character.isLetter(code.charAt(0)))return letterPopup(code.charAt(0));
+        return null;
+    }
     public KeyboardView(Context c){super(c);p.setTypeface(Typeface.SANS_SERIF);}
     private int bg(){return dark?0xFF17181C:0xFFECEEF3;}
     private int keyBg(boolean func){return dark?(func?0xFF26282F:0xFF34373F):(func?0xFFD9DDE6:0xFFFFFFFF);}
@@ -187,6 +253,52 @@ public class KeyboardView extends View{
                 p.setTextAlign(Paint.Align.CENTER);
             }
         }
+        if(popupActive())drawPopup(cv);
+    }
+    /** Popup geometry: above-left of the anchor key, digit cell (rightmost) roughly
+     *  over the key, symbols extending left; clamped inside the keyboard width.
+     *  Top-row popups extend above this view into the candidate-bar area
+     *  (parent must not clip children). */
+    private RectF popupRect(){
+        float cell=dp(46), h=dp(50);
+        float w=cell*popupItems.length;
+        float right=popupAnchor.centerX()+cell/2f;
+        float left=Math.max(dp(4),Math.min(right-w,getWidth()-dp(4)-w));
+        float top=popupAnchor.top-h-dp(8);
+        return new RectF(left,top,left+w,top+h);
+    }
+    private void drawPopup(Canvas cv){
+        RectF r=popupRect();
+        float cell=r.width()/popupItems.length;
+        // shadow + bubble
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(dark?0x66000000:0x33000000);
+        cv.drawRoundRect(new RectF(r.left,r.top+dp(3),r.right,r.bottom+dp(3)),dp(14),dp(14),p);
+        p.setColor(dark?0xFF2E313A:0xFFFFFFFF);
+        cv.drawRoundRect(r,dp(14),dp(14),p);
+        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));
+        p.setColor(dark?0xFF454A56:0xFFD5D9E2);
+        cv.drawRoundRect(r,dp(14),dp(14),p);
+        p.setStyle(Paint.Style.FILL);
+        // pointer triangle under the digit cell (rightmost) toward the key
+        float px=r.right-cell/2f;
+        Path tri=new Path();
+        tri.moveTo(px-dp(7),r.bottom-dp(1));tri.lineTo(px+dp(7),r.bottom-dp(1));tri.lineTo(px,r.bottom+dp(7));tri.close();
+        p.setColor(dark?0xFF2E313A:0xFFFFFFFF);
+        cv.drawPath(tri,p);
+        // items: index 0 (digit) at the right end, symbols to its left
+        p.setTextAlign(Paint.Align.CENTER);
+        for(int i=0;i<popupItems.length;i++){
+            float cx=r.right-cell*(i+0.5f);
+            if(i==popupSel){
+                p.setColor(accent());
+                cv.drawRoundRect(new RectF(cx-cell/2f+dp(3),r.top+dp(4),cx+cell/2f-dp(3),r.bottom-dp(4)),dp(10),dp(10),p);
+                p.setColor(0xFFFFFFFF);
+            }else p.setColor(fg());
+            p.setTextSize(dp(21));
+            Paint.FontMetrics fm=p.getFontMetrics();
+            cv.drawText(popupItems[i],cx,r.centerY()-(fm.ascent+fm.descent)/2,p);
+        }
     }
     private int idxAt(float x,float y){
         for(int i=0;i<rects.size();i++) if(rects.get(i).contains(x,y))return i;
@@ -199,6 +311,7 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_DOWN:{
                 pressed=idx; downX=lastX=x; downY=y; downTime=System.currentTimeMillis();
                 swiping=false; cursorSliding=false; batchDeleted=false; longFired=false;
+                popupItems=null; popupSel=-1; popupAnchor=null;
                 swipePath.setLength(0); trail.clear(); trail.add(new PointF(x,y));
                 if(idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0)))
                     swipePath.append(codes.get(idx));
@@ -214,15 +327,39 @@ public class KeyboardView extends View{
                     }else if(code.equals("SPACE")){
                         longPress=()->{longFired=true;if(listener!=null)listener.onKey("VOICE");};
                         handler.postDelayed(longPress,450);
-                    }else if(sub.length()==1&&Character.isDigit(sub.charAt(0))){
-                        // long-press letter key = its corner digit (Baidu behaviour)
-                        longPress=()->{longFired=true;if(listener!=null)listener.onKey("DIGIT:"+sub);};
-                        handler.postDelayed(longPress,420);
+                    }else{
+                        // v2.2: long-press = Baidu-style popup (digit+symbols /
+                        // toned pinyin), slide to select, release to commit
+                        final String[] items=popupFor(code);
+                        final RectF anchor=new RectF(rects.get(idx));
+                        if(items!=null){
+                            longPress=()->{
+                                longFired=true;popupItems=items;popupSel=0;popupAnchor=anchor;
+                                if(listener!=null)listener.onKeyDownFeedback();
+                                invalidate();
+                            };
+                            handler.postDelayed(longPress,380);
+                        }
                     }
                 }
                 invalidate(); return true;
             }
             case MotionEvent.ACTION_MOVE:{
+                if(popupActive()){
+                    // slide left through symbols, right back to the digit;
+                    // slide well down to cancel (release commits nothing)
+                    int sel;
+                    if(y-downY>dp(64))sel=-1;
+                    else{
+                        sel=Math.round((downX-x)/dp(38));
+                        sel=Math.max(0,Math.min(popupItems.length-1,sel));
+                    }
+                    if(sel!=popupSel){
+                        popupSel=sel;
+                        if(listener!=null)listener.onKeyDownFeedback();
+                    }
+                    invalidate(); return true;
+                }
                 trail.add(new PointF(x,y));
                 String downCode=pressed>=0?codes.get(pressed):"";
                 if(Math.hypot(x-downX,y-downY)>dp(18))stopLong();
@@ -252,6 +389,14 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 stopRepeat(); stopLong();
+                if(popupActive()){
+                    // release commits the highlighted digit/symbol; cancelled
+                    // (slid down) or ACTION_CANCEL commits nothing
+                    if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null&&popupSel>=0)
+                        listener.onKey("POPUP:"+popupItems[popupSel]);
+                    popupItems=null; popupSel=-1; popupAnchor=null;
+                    pressed=-1; swiping=false; trail.clear(); invalidate(); return true;
+                }
                 if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null&&!longFired){
                     if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
                     else if(cursorSliding||batchDeleted){/* gesture consumed */}

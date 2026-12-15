@@ -101,6 +101,9 @@ public class ImeService extends InputMethodService{
         applyFuzzy();
         boolean dark=Prefs.dark(this);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        // let the keyboard's long-press popup draw above the top key row,
+        // over the candidate-bar area, without being clipped
+        root.setClipChildren(false);root.setClipToPadding(false);
         root.setBackgroundColor(dark?0xFF17181C:0xFFECEEF3);
         // candidate row (Baidu style): composing pinyin on the left,
         // candidates scroll in the middle, expand/collapse button on the right
@@ -453,9 +456,12 @@ public class ImeService extends InputMethodService{
             case "VOICE": toggleVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;compView.setText("");kb.requestLayout();kb.invalidate();return;
         }
-        if(code.startsWith("DIGIT:")){
+        if(code.startsWith("DIGIT:")||code.startsWith("POPUP:")){
+            // long-press popup pick (digit/symbol/toned pinyin): settle any
+            // composing pinyin first, then commit the picked character
             if(composing.length()>0&&!english&&!passwordField)pickFirst();
-            commit(code.substring(6));refreshCandidates();return;
+            else if(composing.length()>0){String t=composing.toString();composing.setLength(0);commit(t);}
+            commit(code.substring(code.indexOf(':')+1));refreshCandidates();return;
         }
         if(code.startsWith("9:")){nineKey(code.charAt(2));return;}
         if(code.length()==1){
