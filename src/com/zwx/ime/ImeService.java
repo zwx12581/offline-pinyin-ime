@@ -102,6 +102,144 @@ public class ImeService extends InputMethodService{
     private boolean assocOn=true; // 智能联想: association candidates after committing
     private boolean assocCleared=false; // ✕ tapped: hide association until next commit/typing
     private String lastCommitted="";
+    // ---- pick-again （选错重选）: recently committed segments ----
+    // Every word/character picked from candidates is remembered with
+    // the code that produced it (pinyin letters / 9-key digits / wubi
+    // / stroke) and its context. When the user taps that committed
+    // text in the editor (cursor lands inside it, or it gets
+    // selected), candidates for the same code re-open in the
+    // candidate row; tapping one replaces just that segment in place.
+    private static class Seg{
+        String text,code,ctx; boolean nine; int kind;
+        Seg(String t,String c,String x,boolean n,int k){text=t;code=c;ctx=x;nine=n;kind=k;}
+    }
+    private final ArrayDeque<Seg> recentSegs=new ArrayDeque<>();
+    private Seg reselectSeg=null;      // segment currently re-opened
+    private int reselectBefore=0;      // its chars before the cursor
+    private int reselectAfter=0;       // its chars after the cursor
+    private boolean reselectBySelection=false; // whole segment selected
+    private void recordSeg(String text,String code,boolean nineLayout,int kind){
+        if(passwordField||text==null||text.isEmpty()||code==null||code.isEmpty())return;
+        // only CJK segments are re-pickable
+        if(text.charAt(0)<=0x4e00)return;
+        recentSegs.addFirst(new Seg(text,code,lastCommitted,nineLayout,kind));
+        while(recentSegs.size()>24)recentSegs.removeLast();
+    }
+    private void cancelReselect(boolean refresh){
+        if(reselectSeg==null)return;
+        reselectSeg=null;reselectBefore=reselectAfter=0;reselectBySelection=false;
+        if(refresh)refreshCandidates();
+    }
+    /** Re-open candidates for a committed segment. Original text is
+     *  first (tap it to keep), then same-code alternatives. */
+    private void openReselect(Seg seg,int before,int after,boolean bySelection){
+        List<Engine.Cand> raw;
+        try{
+            if(seg.kind==1||seg.kind==2){
+                raw=new ArrayList<>();
+                for(String w:(seg.kind==1?engine.wubiCandidates(seg.code,30):engine.strokeCandidates(seg.code,30)))
+                    raw.add(new Engine.Cand(w,seg.code.length()));
+            }else if(seg.nine)raw=engine.candidates9C(seg.code,seg.ctx,30,null);
+            else raw=engine.candidatesC(seg.code,seg.ctx,30);
+        }catch(Throwable t){logError("openReselect",t);return;}
+        List<Engine.Cand> out=new ArrayList<>();
+        out.add(new Engine.Cand(seg.text,seg.code.length()));
+        for(Engine.Cand c:raw){
+            if(c.consumed<seg.code.length())continue; // full-code only: replacement covers whole segment
+            boolean dup=false;
+            for(Engine.Cand o:out)if(o.text.equals(c.text)){dup=true;break;}
+            if(!dup)out.add(c);
+            if(out.size()>=30)break;
+        }
+        if(out.size()<2)return; // nothing to choose from
+        reselectSeg=seg;reselectBefore=before;reselectAfter=after;
+        reselectBySelection=bySelection;
+        candGen++; // stale async candidate results must not overwrite
+        String disp=seg.kind==0?(seg.nine?engine.bestPy9(seg.code,seg.ctx,null).replaceAll("[0-9]","")
+                                        :engine.segmentDisplay(seg.code)):seg.code;
+        setComp(disp);
+        showCandObjs(out,false,"");
+        feedback();
+    }
+    /** Replace the re-opened segment with the newly picked text,
+     *  after re-verifying the editor still holds the original there. */
+    private void applyReselect(Engine.Cand cand){
+        Seg seg=reselectSeg;
+        int before=reselectBefore,after=reselectAfter;
+        boolean bySel=reselectBySelection;
+        cancelReselect(false);
+        if(seg==null||ic()==null){refreshCandidates();return;}
+        boolean ok;
+        if(bySel){
+            CharSequence sel=ic().getSelectedText(0);
+            ok=sel!=null&&sel.toString().equals(seg.text);
+        }else{
+            CharSequence b=ic().getTextBeforeCursor(before,0);
+            CharSequence a=ic().getTextAfterCursor(after,0);
+            ok=(before==0||(b!=null&&b.toString().equals(seg.text.substring(0,before))))
+              &&(after==0||(a!=null&&a.toString().equals(seg.text.substring(before))));
+        }
+        if(!ok){refreshCandidates();return;} // text moved/changed: never guess-replace
+        if(!cand.text.equals(seg.text)){
+            ic().beginBatchEdit();
+            if(bySel)ic().commitText(cand.text,1); // replaces selection
+            else{
+                ic().deleteSurroundingText(before,after);
+                ic().commitText(cand.text,1);
+            }
+            ic().endBatchEdit();
+            seg.text=cand.text; // re-tapping it re-opens with the new text
+            assocCleared=false;
+            CharSequence bc=ic().getTextBeforeCursor(20,0);
+            lastCommitted=bc==null?"":bc.toString();
+            if(cand.text.length()>=1&&cand.text.charAt(0)>0x4e00){engine.learn(cand.text);saveUser();}
+        }
+        setComp("");
+        refreshCandidates();
+    }
+    /** Cursor moved in the editor: if it landed inside a recently
+     *  committed segment (user tapped the wrong character/word to
+     *  fix it), re-open that segment's candidates. Cursor sitting
+     *  right AFTER a segment is just normal typing position and
+     *  never triggers. */
+    public void onUpdateSelection(int oldSelStart,int oldSelEnd,int newSelStart,int newSelEnd,
+                                  int candidatesStart,int candidatesEnd){
+        super.onUpdateSelection(oldSelStart,oldSelEnd,newSelStart,newSelEnd,candidatesStart,candidatesEnd);
+        try{
+            if(passwordField||handMode||composing.length()>0||ic()==null||recentSegs.isEmpty())return;
+            if(candidatesStart>=0)return; // composing region active
+            if(newSelStart!=newSelEnd){
+                CharSequence sel=ic().getSelectedText(0);
+                if(sel!=null){
+                    for(Seg seg:recentSegs)
+                        if(seg.text.equals(sel.toString())){
+                            if(seg!=reselectSeg||!reselectBySelection)
+                                openReselect(seg,seg.text.length(),0,true);
+                            return;
+                        }
+                }
+                cancelReselect(true);return;
+            }
+            CharSequence bcs=ic().getTextBeforeCursor(60,0);
+            CharSequence acs=ic().getTextAfterCursor(60,0);
+            String before=bcs==null?"":bcs.toString();
+            String after=acs==null?"":acs.toString();
+            for(Seg seg:recentSegs){
+                String t=seg.text;
+                for(int pre=0;pre<t.length();pre++){
+                    // pre == t.length() (cursor right after segment)
+                    // is deliberately excluded: normal typing spot
+                    if(before.endsWith(t.substring(0,pre))
+                       &&after.startsWith(t.substring(pre))){
+                        if(seg==reselectSeg&&reselectBefore==pre&&!reselectBySelection)return;
+                        openReselect(seg,pre,t.length()-pre,false);
+                        return;
+                    }
+                }
+            }
+            cancelReselect(true); // tapped elsewhere: back to association
+        }catch(Throwable t){logError("onUpdateSelection",t);}
+    }
     private Voice voice;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private List<String> currentCands=new ArrayList<>();
@@ -294,7 +432,8 @@ public class ImeService extends InputMethodService{
             public void onCandidate(int i){
                 if(i<0||i>=currentCandObjs.size())return;
                 Engine.Cand c=currentCandObjs.get(i);
-                if(handMode){commit(c.text);hw.clear();}else pick(c);
+                if(reselectSeg!=null)applyReselect(c);
+                else if(handMode){commit(c.text);hw.clear();}else pick(c);
             }
             public void onTool(String act){try{ImeService.this.onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
             public void onExpand(){try{ImeService.this.onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
@@ -597,8 +736,17 @@ public class ImeService extends InputMethodService{
         }
     }
     private void pick(Engine.Cand cand){
-        if(composing.length()==0){commit(cand.text);setComp("");refreshCandidates();return;}
+        if(composing.length()==0){
+            // association / swipe pick: no typed code, derive pinyin
+            // so the segment can still be re-picked later
+            if(!english)recordSeg(cand.text,engine.pinyinOf(cand.text),false,0);
+            commit(cand.text);setComp("");refreshCandidates();return;
+        }
         int consumed=cand.consumed;
+        if(!english&&!passwordField){
+            int n=consumed<=0||consumed>=composing.length()?composing.length():consumed;
+            recordSeg(cand.text,composing.substring(0,n),nine&&inputKind==0,inputKind);
+        }
         pendingKey="";pendingIdx=-1;clearSelAndEdit();
         if(consumed<=0||consumed>=composing.length()){
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
@@ -734,7 +882,7 @@ public class ImeService extends InputMethodService{
         card.setOnClickListener(v->{}); // consume taps inside the card
         String[][] items={
             {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
-            {"笔画","STROKE"},{"手写","HAND"},{"语音转文字","VOICE"}};
+            {"笔画","STROKE"},{"手写","HAND"},{"语音转文字","VOICE"},{"高度调节","HEIGHT"}};
         for(int i=0;i<items.length;i++){
             String[] it=items[i];
             boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english&&!handMode)
@@ -757,6 +905,7 @@ public class ImeService extends InputMethodService{
                     case "STROKE": if(handMode)setHandMode(false);setInputKind(2,false);break;
                     case "HAND": setHandMode(true);break;
                     case "VOICE": startVoice();break;
+                    case "HEIGHT": showHeightOverlay();break;
                 }
             });
             card.addView(tv,new LinearLayout.LayoutParams(-1,dp(40)));
@@ -770,6 +919,65 @@ public class ImeService extends InputMethodService{
         FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(dp(152),-2);
         clp.gravity=Gravity.TOP|Gravity.END;
         clp.topMargin=dp(44);clp.rightMargin=dp(6); // drops from the layout button
+        layoutDrop.addView(card,clp);
+        frame.addView(layoutDrop,new FrameLayout.LayoutParams(-1,-1));
+    }
+    /** Keyboard height adjustable ON the keyboard: slider card pops
+     *  up over the keyboard main page (keyboard stays visible behind
+     *  it), dragging resizes live. Reached from the layout dropdown
+     *  （高度调节）; no trip into Settings needed. */
+    private void showHeightOverlay(){
+        hideLayoutDropdown();
+        if(kb==null||root==null||root.getParent()==null)return;
+        ViewGroup frame=(ViewGroup)root.getParent();
+        boolean dark=Prefs.dark(this);
+        layoutDrop=new FrameLayout(this);
+        layoutDrop.setOnClickListener(v->hideLayoutDropdown()); // outside tap closes
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
+        card.setBackground(bg);card.setElevation(dp(8));
+        card.setPadding(dp(14),dp(10),dp(14),dp(10));
+        card.setOnClickListener(v->{}); // consume taps inside
+        final int cur=Prefs.sp(this).getInt("kbHeight",100);
+        final TextView label=sans(new TextView(this));
+        label.setText("键盘高度："+cur+"%（拖动即时生效）");label.setTextSize(15);
+        label.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+        card.addView(label);
+        final SeekBar bar=new SeekBar(this);bar.setMax(70);bar.setProgress(cur-70);
+        bar.setPadding(dp(8),dp(12),dp(8),dp(12));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                int pct=70+prog;
+                Prefs.sp(ImeService.this).edit().putInt("kbHeight",pct).apply();
+                label.setText("键盘高度："+pct+"%（拖动即时生效）");
+                if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        card.addView(bar);
+        LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+        for(final int pct:new int[]{80,90,100,110,120,130}){
+            Button btn=new Button(this);btn.setTypeface(Fonts.get(this));btn.setText(pct+"%");
+            btn.setTextSize(13);
+            btn.setOnClickListener(v->{
+                Prefs.sp(this).edit().putInt("kbHeight",pct).apply();
+                label.setText("键盘高度："+pct+"%（拖动即时生效）");bar.setProgress(pct-70);
+                if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
+            });
+            row.addView(btn,new LinearLayout.LayoutParams(0,dp(40),1));
+        }
+        card.addView(row);
+        Button done=new Button(this);done.setTypeface(Fonts.get(this));done.setText("完成");
+        done.setOnClickListener(v->hideLayoutDropdown());
+        card.addView(done,new LinearLayout.LayoutParams(-1,dp(40)));
+        int w=getResources().getDisplayMetrics().widthPixels-dp(24);
+        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(w,-2);
+        clp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+        clp.topMargin=dp(44);
         layoutDrop.addView(card,clp);
         frame.addView(layoutDrop,new FrameLayout.LayoutParams(-1,-1));
     }
@@ -824,7 +1032,7 @@ public class ImeService extends InputMethodService{
             TextView tv=sans(new TextView(this));tv.setText(c.text);tv.setTextSize(18);
             tv.setPadding(dp(10),dp(5),dp(10),dp(5));
             tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
-            tv.setOnClickListener(v->{hidePanel();pick(c);});
+            tv.setOnClickListener(v->{hidePanel();if(reselectSeg!=null)applyReselect(c);else pick(c);});
             tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),
                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
             int w=tv.getMeasuredWidth();
@@ -988,7 +1196,8 @@ public class ImeService extends InputMethodService{
             case "VOICE_START": startVoice();return;
             case "VOICE_END": stopVoice();return;
             case "LAYOUT": toggleLayoutDropdown();return;
-            case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": case "HEIGHT": showPanel(act);return;
+            case "HEIGHT": showHeightOverlay();return;
+            case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
             case "GAME":
@@ -1092,7 +1301,7 @@ public class ImeService extends InputMethodService{
                     String code4=composing.substring(0,4);
                     List<String> w=engine.wubiCandidates(code4,1);
                     composing.setLength(0);composing.append(ch);
-                    if(!w.isEmpty())commit(w.get(0));
+                    if(!w.isEmpty()){recordSeg(w.get(0),code4,false,1);commit(w.get(0));}
                 }
                 refreshCandidates();
             }else if(english&&!passwordField&&Character.isLetter(ch)&&kb!=null&&kb.englishAssoc){
@@ -1123,6 +1332,7 @@ public class ImeService extends InputMethodService{
      *  at editPos inside the composing string and the selection grows
      *  to cover the retyped syllable; otherwise it appends at the end. */
     private void insertComposingChar(char ch){
+        if(reselectSeg!=null)cancelReselect(false);
         if(editPos>=0&&editPos<=composing.length()){
             adjustForced(editPos,editPos,1);
             composing.insert(editPos,ch);
@@ -1222,6 +1432,7 @@ public class ImeService extends InputMethodService{
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;
+        recentSegs.clear();cancelReselect(false);
         hideLayoutDropdown();
         int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
         int cls=info.inputType&InputType.TYPE_MASK_CLASS;

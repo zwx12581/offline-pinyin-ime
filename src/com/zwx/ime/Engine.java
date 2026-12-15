@@ -447,6 +447,14 @@ public class Engine {
         }
     }
     public int size(){return byWord.size();}
+    /** Toneless pinyin of a known word/character, or null. Used to
+     *  re-open candidates for an already-committed segment that was
+     *  picked from association/handwriting (no typed code recorded). */
+    public String pinyinOf(String word){
+        if(word==null||word.isEmpty())return null;
+        Entry e=byWord.get(word);
+        return e==null?null:e.py;
+    }
     public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);}
     public void learn(String w){userCount.merge(w,1,Integer::sum);}
     public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
