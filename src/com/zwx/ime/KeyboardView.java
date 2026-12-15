@@ -392,11 +392,11 @@ public class KeyboardView extends View{
                 else add(x,y,midW,kh-gap,"9:"+digit,letters[r][c],""+digit);
             }
             float rx=W-pad-sideW;
+            // right column (screenshot): 删除 / 清空 / 换行
             add(rx,dp(topHeightDp())+dp(6),sideW,kh-gap,"DEL","⌫","");
             add(rx,dp(topHeightDp())+dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
-            // enter spans row 3 + bottom row, Baidu style
-            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,kh*2-gap,"ENTER","换行","");
-            bottomRow(W,kh,pad,gap,sideW);
+            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,kh-gap,"ENTER","换行","");
+            bottomRow(W,kh,pad,gap,0); // bottom row full width
             return;
         }
         // 26-key, Baidu classic distribution
@@ -438,13 +438,12 @@ public class KeyboardView extends View{
         float avail=W-pad*2-(sideW>0?sideW+gap:0);
         float u=(avail-gap*4)/10f, x=pad;
         String spaceLabel=english?"English":"空格"; // it IS the space key: label it 空格, never 拼音
-        // 9-key bottom row (Baidu): 符号 | 123 | 联想 | 空格 | 中/英
-        // (tall enter occupies the right column; this fills the row
-        // exactly, no empty cell). 联想 = smart-association toggle.
+        // 9-key bottom row (screenshot): 符号 | 123 | 空格（麦克风）| 中/英 | 换行
+        // (联想 toggle lives in Settings now)
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
             effectiveNine()?
-            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"ASSOC","联想","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"}}:
+            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}}:
             english?
             // English 26 bottom (screenshot): 符/123/abc/空格（麦克风）/，/中英/换行
             // abc toggles English word association (underline = on)
