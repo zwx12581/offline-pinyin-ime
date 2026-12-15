@@ -422,11 +422,14 @@ public class KeyboardView extends View{
                 else add(x,y,midW,kh-gap,"9:"+digit,letters[r][c],""+digit);
             }
             float rx=W-pad-sideW;
-            // right column (screenshot): 删除 / 清空 / 换行
+            // right column (Baidu screenshot): 删除 / 清空 / tall
+            // 换行·搜索 spanning row 3 + bottom row, same width as
+            // the column above it; bottom row stops left of it, so
+            // 中/英 sits bottom-row right of 空格， left of 搜索.
             add(rx,dp(topHeightDp())+dp(6),sideW,kh-gap,"DEL","⌫","");
             add(rx,dp(topHeightDp())+dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
-            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,kh-gap,"ENTER",enterLabel(),"");
-            bottomRow(W,kh,pad,gap,0); // bottom row full width
+            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,2*kh-gap,"ENTER",enterLabel(),"");
+            bottomRow(W,kh,pad,gap,sideW);
             return;
         }
         if(inputKind==2&&mode==0&&!english){
@@ -489,7 +492,7 @@ public class KeyboardView extends View{
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER",enterLabel(),"1.3"}}:
             effectiveNine()?
-            new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SPACE",spaceLabel,"4.7"},{"LANG","中/英","1.8"}}:
+            new String[][]{{"SYM","符号","1.9"},{"123","123","1.9"},{"SPACE",spaceLabel,"3.2"},{"LANG","中/英","1.8"}}:
             english?
             // English 26 bottom (Baidu screenshot): 符/123/abc/空格（麦克风）/./中英/换行
             // abc toggles English word association (underline = on)
