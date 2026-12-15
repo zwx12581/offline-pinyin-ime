@@ -33,6 +33,21 @@ public class KeyboardView extends View{
     }
     public Listener listener;
     public boolean dark=false, nine=false, english=false, shift=false;
+    // English caps: 0=lower, 1=temporary upper (one letter, then
+    // auto back to lower), 2=caps lock (stays upper until tapped
+    // again). Tap shift once=1, double-tap=2, tap while locked=0.
+    public int shiftState=0; private long lastShiftTap=0;
+    public void tapShift(){
+        long now=System.currentTimeMillis();
+        if(shiftState==2)shiftState=0;
+        else if(shiftState==1&&now-lastShiftTap<450)shiftState=2;
+        else shiftState=shiftState==1?0:1;
+        lastShiftTap=now; shift=shiftState>0; invalidate();
+    }
+    /** After committing a letter: temporary caps auto-reverts. */
+    public void letterCommitted(){
+        if(shiftState==1){shiftState=0;shift=false;invalidate();}
+    }
     /** Effective layout: 9-key is a Chinese-pinyin layout. Switching
      *  to English always shows the 26-key English keyboard (even when
      *  the Chinese layout preference is 9-key); switching back to
@@ -66,14 +81,6 @@ public class KeyboardView extends View{
     private float symScroll=0; private RectF symGridRect=null;
     private boolean symTouch=false,symDragged=false; private float symDownY=0,symDownScroll=0;
     private int symDownIdx=-1;
-    private static final String[] SYM_CATS={"最近","中文","英文","表情","网络"};
-    private static final String[][] SYM_SETS={
-        {},
-        {"，","。","？","！","、","；","：","“","”","‘","’","（","）","《","》","【","】","…","—","·","～","¥","￥","°","℃","％","＠","＃","＆","＊","＋","－","＝","／","＼","｜","＾","＿","｛","｝"},
-        {",",".","?","!",";",":","\"","'","(",")","<",">","[","]","{","}","@","#","$","%","&","*","+","-","=","/","\\","|","^","_","`","~"},
-        {"😀","😂","😊","😍","😘","😎","🤔","😅","😭","😡","👍","👎","👏","🙏","💪","❤️","🔥","🎉","🌹","🍺","🐶","🐱","🐷","🌞","🌙","⭐","⚡","☔","❄️","🍎"},
-        {"@","#","www",".com",".cn",".net","http","://","/","_","-",".","~","%","&","=","?","+","*","$","¥","©","®","™","→","←","↑","↓","✓","✕"},
-    };
     private List<String> recentSymbols(){
         String v=getContext().getSharedPreferences("ime",0).getString("recentSymbols","");
         List<String> out=new ArrayList<>();
@@ -89,8 +96,15 @@ public class KeyboardView extends View{
     private List<String> symItems(){
         if(symCat==0){List<String> r=recentSymbols();
             return r.isEmpty()?Arrays.asList("，","。","？","！","、","；","：","“","”","（","）","…","—","·","～"):r;}
-        return Arrays.asList(SYM_SETS[symCat]);
+        String set=Symbols.SETS[symCat];
+        if(Symbols.TOKEN[symCat])return Arrays.asList(set.split("\\|"));
+        List<String> out=new ArrayList<>();
+        set.codePoints().forEach(cp->out.add(new String(Character.toChars(cp))));
+        return out;
     }
+    private float catScroll=0; private RectF catColRect=null;
+    private boolean catTouch=false,catDragged=false; private float catDownY=0,catDownScroll=0;
+    private int catDownIdx=-1;
     private final List<PointF> trail=new ArrayList<>();
     // v2.2 long-press popup state; popupItems[0] is the default (digit), drawn at
     // the right end nearest the finger, symbols extend to its left.
@@ -272,10 +286,17 @@ public class KeyboardView extends View{
             float catW=(W-pad*2)*0.18f;
             float gridX=pad+catW+gap, gridW=W-pad-gridX;
             float gridH=kh*3-gap;
-            // left category column, selected highlighted
+            // left category column (27 categories), selected
+            // highlighted,上下滑滚动 (5 visible)
             float catH=(gridH-gap*4)/5f;
-            for(int i=0;i<SYM_CATS.length;i++)
-                add(pad,top+i*(catH+gap),catW,catH,"SYMCAT:"+i,SYM_CATS[i],"");
+            catColRect=new RectF(pad,top,pad+catW,top+gridH);
+            float catMax=Math.max(0,Symbols.CATS.length*(catH+gap)-gap-gridH);
+            catScroll=Math.max(0,Math.min(catMax,catScroll));
+            for(int i=0;i<Symbols.CATS.length;i++){
+                float y=top+i*(catH+gap)-catScroll;
+                if(y+catH<top||y>top+gridH)continue;
+                add(pad,y,catW,catH,"SYMCAT:"+i,Symbols.CATS[i],"");
+            }
             // right symbol grid, 5 per row, vertical scroll
             symGridRect=new RectF(gridX,top,gridX+gridW,top+gridH);
             List<String> items=symItems();
@@ -369,7 +390,7 @@ public class KeyboardView extends View{
             float x=pad+(10-row.length())*(kw+gap)/2f;
             if(r==2){
                 float sw=(W-pad*2-gap*8-kw*7)/2f;
-                add(pad,dp(topHeightDp())+dp(6)+2*kh,sw,kh-gap,"SHIFT","⇧","");
+                add(pad,dp(topHeightDp())+dp(6)+2*kh,sw,kh-gap,"SHIFT",shiftState==2?"⇪":"⇧",shiftState==2?"锁":shiftState==1?"大写":"");
                 x=pad+sw+gap;
                 for(int i=0;i<row.length();i++){
                     String ch=""+row.charAt(i);
@@ -437,14 +458,17 @@ public class KeyboardView extends View{
             boolean leftCur=(code.startsWith("SYLOPT:")&&label.equals(leftOptCurrent))
                 ||(code.equals("ASSOC")&&assocOn)
                 ||(code.equals("SYMCAT:"+symCat))
-                ||(code.equals("SYMLOCK")&&symLock);
+                ||(code.equals("SYMLOCK")&&symLock)
+                ||(code.equals("SHIFT")&&shiftState>0);
             boolean leftPressed=leftPressedIdx>=0
                 &&(code.startsWith("SYLOPT:"+leftPressedIdx+":")
                    ||code.startsWith("LEFTSYM:"+leftPressedIdx+":"));
             boolean clipLeft=(code.startsWith("SYLOPT")||code.startsWith("LEFTSYM:"))&&leftColRect!=null;
             boolean clipSym=code.startsWith("SYMTOK:")&&symGridRect!=null;
+            boolean clipCat=code.startsWith("SYMCAT:")&&catColRect!=null;
             if(clipLeft){cv.save();cv.clipRect(leftColRect);}
             if(clipSym){cv.save();cv.clipRect(symGridRect);}
+            if(clipCat){cv.save();cv.clipRect(catColRect);}
             p.setColor(send?accent():((i==pressed||leftPressed)?(dark?0xFF4A4E5A:0xFFC9D6F5)
                 :leftCur?(dark?0xFF2E3A55:0xFFDCE8FF):keyBg(func)));
             cv.drawRoundRect(r,dp(8),dp(8),p);
@@ -473,6 +497,7 @@ public class KeyboardView extends View{
             }
             if(clipLeft)cv.restore();
             if(clipSym)cv.restore();
+            if(clipCat)cv.restore();
         }
         drawLeftScrollbar(cv);
         if(popupActive())drawPopup(cv);
@@ -711,6 +736,35 @@ public class KeyboardView extends View{
         }
         return true;
     }
+    /** Category column touch: slide up/down scrolls the 27
+     *  categories, light tap selects (grid refills, scroll reset). */
+    private boolean onCatTouch(MotionEvent e){
+        float y=e.getY();
+        switch(e.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:
+                catTouch=true;catDragged=false;catDownY=y;catDownScroll=catScroll;
+                catDownIdx=idxAt(e.getX(),y);
+                if(listener!=null)listener.onKeyDownFeedback();
+                return true;
+            case MotionEvent.ACTION_MOVE:{
+                float dy=catDownY-y;
+                if(Math.abs(dy)>dp(12))catDragged=true;
+                if(catDragged){catScroll=catDownScroll+dy;invalidate();}
+                return true;
+            }
+            case MotionEvent.ACTION_UP:{
+                boolean tap=!catDragged;int idx=catDownIdx;
+                catTouch=false;catDownIdx=-1;
+                if(tap&&idx>=0&&idx<codes.size()&&codes.get(idx).startsWith("SYMCAT:")){
+                    symCat=Integer.parseInt(codes.get(idx).substring(7));symScroll=0;
+                }
+                invalidate();return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                catTouch=false;catDownIdx=-1;return true;
+        }
+        return true;
+    }
     private void drawPopup(Canvas cv){
         if(popupItems==null||popupItems.length==0||popupAnchor==null)return;
         RectF r=popupRect();
@@ -774,6 +828,9 @@ public class KeyboardView extends View{
             return onTopTouch(e);
         if(leftTouch)return onLeftTouch(e);
         if(symTouch)return onSymTouch(e);
+        if(catTouch)return onCatTouch(e);
+        if(e.getAction()==MotionEvent.ACTION_DOWN&&mode==1&&catColRect!=null&&catColRect.contains(x,y))
+            return onCatTouch(e);
         if(e.getAction()==MotionEvent.ACTION_DOWN&&mode==1&&symGridRect!=null&&symGridRect.contains(x,y))
             return onSymTouch(e);
         if(e.getAction()==MotionEvent.ACTION_DOWN&&effectiveNine()&&mode==0
@@ -891,7 +948,7 @@ public class KeyboardView extends View{
                     else if(cursorSliding||batchDeleted){/* gesture consumed */}
                     else if(downIdx>=0&&downIdx<codes.size()){
                         String dc=codes.get(downIdx);
-                        if(dc.startsWith("SYMCAT:")){symCat=dc.charAt(7)-'0';symScroll=0;invalidate();}
+                        if(dc.startsWith("SYMCAT:")){symCat=Integer.parseInt(dc.substring(7));symScroll=0;invalidate();}
                         else if(dc.equals("SYMLOCK")){symLock=!symLock;invalidate();}
                         else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
                             listener.onKey(dc);

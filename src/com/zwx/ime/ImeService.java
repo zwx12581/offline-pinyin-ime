@@ -894,7 +894,7 @@ public class ImeService extends InputMethodService{
             case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "SPACE": if(voice.isRecording()){stopVoice();return;} if(composing.length()>0)pickFirst();else commit(" ");return;
-            case "SHIFT": kb.shift=!kb.shift;kb.invalidate();return;
+            case "SHIFT": kb.tapShift();return;
             case "SYM": kb.mode=1;kb.invalidate();return;
             case "123": kb.mode=2;kb.requestLayout();kb.invalidate();return;
             case "ABC": kb.mode=0;kb.requestLayout();kb.invalidate();return;
@@ -961,7 +961,7 @@ public class ImeService extends InputMethodService{
             if(passwordField||english&&Character.isLetter(ch)){
                 if(Character.isLetter(ch)){
                     commit(kb.shift?(""+ch).toUpperCase():""+ch);
-                    if(kb.shift){kb.shift=false;kb.invalidate();}
+                    kb.letterCommitted(); // temp caps reverts, lock stays
                 }else commit(code);
             }else if(Character.isLetter(ch)){
                 insertComposingChar(ch);
