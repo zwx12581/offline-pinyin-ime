@@ -76,6 +76,7 @@
 - **sherpa-onnx**（k2-fsa）— Apache License 2.0。https://github.com/k2-fsa/sherpa-onnx
 - **jieba** 词库 — MIT License。https://github.com/fxsjy/jieba
 - **Tatoeba** 中文例句语料（bigram 训练）— CC-BY 2.0 FR。https://tatoeba.org
+- **rime-wubi 五笔86码表**（rime/rime-wubi）— LGPL-3.0。https://github.com/rime/rime-wubi
 - **MakeMeAHanzi** 笔画数据 — LGPL / Arphic 字体数据条款。https://github.com/skishore/makemeahanzi
 - **Noto Sans CJK SC**（子集内置，约 2.8MB）— SIL Open Font License 1.1，
   许可证全文见 APK 内 assets/FONT-LICENSE.txt。https://github.com/notofonts/noto-cjk

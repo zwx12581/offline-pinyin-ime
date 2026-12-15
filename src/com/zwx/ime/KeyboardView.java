@@ -53,7 +53,8 @@ public class KeyboardView extends View{
      *  the Chinese layout preference is 9-key); switching back to
      *  Chinese restores the 9-key layout. The `nine` preference
      *  itself is untouched by language switching. */
-    public boolean effectiveNine(){return nine&&!english;}
+    public boolean effectiveNine(){return nine&&!english&&inputKind==0;}
+    public int inputKind=0; //0 pinyin 1 wubi 2 stroke
     public boolean assocOn=true; // 智能联想 toggle, state shown on the key
     public boolean englishAssoc=false; // abc toggle: English word association (default off = letter by letter)
     public float heightScale=1f;
@@ -254,7 +255,8 @@ public class KeyboardView extends View{
         candScrollX=0;
         relayoutIfTopChanged(before);
     }
-    public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));}
+    public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));
+        symLock=c.getSharedPreferences("ime",0).getBoolean("symLock",false);}
     /** Clear transient touch/popup state (used on 9/26 layout switch so a
      *  stale pressed index/popup from the old layout can never be drawn
      *  or committed against the new key list). */
@@ -301,7 +303,7 @@ public class KeyboardView extends View{
             // right symbol grid, 5 per row, vertical scroll
             symGridRect=new RectF(gridX,top,gridX+gridW,top+gridH);
             List<String> items=symItems();
-            float cellW=(gridW-gap*4)/5f, cellH=(gridH-gap*2)/3f;
+            float cellW=(gridW-gap*4)/5f, cellH=(gridH-gap*3)/4f; // 4 rows visible: more symbols per page
             int rows=(items.size()+4)/5;
             float maxScroll=Math.max(0,rows*(cellH+gap)-gap-gridH);
             symScroll=Math.max(0,Math.min(maxScroll,symScroll));
@@ -317,26 +319,32 @@ public class KeyboardView extends View{
             float u=(W-pad*2-gap*3)/10f, x=pad;
             add(x,by,u*2.2f,bh,"ABC","返回","");x+=u*2.2f+gap;
             add(x,by,u*4.6f,bh,"SPACE","空格","");x+=u*4.6f+gap;
-            add(x,by,u*1.4f,bh,"SYMLOCK","锁",symLock?"开":"关");x+=u*1.4f+gap;
+            add(x,by,u*1.4f,bh,"SYMLOCK","锁定",symLock?"开":"关");x+=u*1.4f+gap;
             add(x,by,u*1.8f,bh,"DEL","⌫","");
             return;
         }
         if(mode==2){
             // Number keyboard (screenshot): left + - × / column,
             // centre 1-9, right 删除/@/./换行， bottom 符号/返回/0/空格/换行
-            String[][] grid={{"+","1","2","3","DEL"},
-                             {"-","4","5","6","@"},
-                             {"×","7","8","9","."}};
+            String[][] grid={{"1","2","3","DEL"},
+                             {"4","5","6","@"},
+                             {"7","8","9","."}};
             float kw=(W-pad*2-gap*4)/5f;
-            for(int r=0;r<3;r++)for(int c=0;c<5;c++){
+            // left symbol column: exactly 4 cells (+ - × /), the
+            // 3-row height split into 4 equal parts
+            String[] ops={"+","-","×","/"};
+            float colH=kh*3-gap, opH=(colH-gap*3)/4f;
+            for(int i=0;i<4;i++)
+                add(pad,dp(topHeightDp())+dp(6)+i*(opH+gap),kw,opH,ops[i],ops[i],"");
+            for(int r=0;r<3;r++)for(int c=0;c<4;c++){
                 String t=grid[r][c];
-                add(pad+c*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,
+                add(pad+(c+1)*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,
                     t.equals("DEL")?"DEL":t,t.equals("DEL")?"⌫":t,"");
             }
             float by=dp(topHeightDp())+dp(6)+3*kh, bh=kh-gap;
-            float u=(W-pad*2-gap*5)/10f, x=pad;
-            String[][] bot={{"/","/","1.2"},{"SYM","符号","1.4"},{"ABC","返回","1.4"},
-                            {"0","0","1.4"},{"SPACE","空格","2.4"},{"ENTER","换行","2.2"}};
+            float u=(W-pad*2-gap*4)/10f, x=pad;
+            String[][] bot={{"SYM","符号","1.6"},{"ABC","返回","1.6"},
+                            {"0","0","1.8"},{"SPACE","空格","2.6"},{"ENTER","换行","2.4"}};
             for(String[] k:bot){float w=u*Float.parseFloat(k[2]);
                 add(x,by,w,bh,k[0],k[1],"");x+=w+gap;}
             return;
@@ -399,6 +407,20 @@ public class KeyboardView extends View{
             bottomRow(W,kh,pad,gap,0); // bottom row full width
             return;
         }
+        if(inputKind==2&&mode==0&&!english){
+            // Stroke input: 5 big keys 横1 竖2 撇3 捺4 折5 + delete/clear/enter
+            String[][] sk={{"1","一 横"},{"2","丨 竖"},{"3","丿 撇"},{"4","丶 捺"},{"5","乙 折"}};
+            float kw=(W-pad*2-gap*4)/5f;
+            for(int r=0;r<2;r++)for(int c=0;c<5;c++){
+                if(r==0){add(pad+c*(kw+gap),dp(topHeightDp())+dp(6),kw,kh*1.6f-gap,"STROKE:"+sk[c][0],sk[c][1],"");}
+            }
+            float y2=dp(topHeightDp())+dp(6)+kh*1.6f;
+            add(pad,y2,kw*2+gap,kh*1.4f-gap,"DEL","⌫ 删除","");
+            add(pad+2*(kw+gap),y2,kw*2+gap,kh*1.4f-gap,"CLEAR","清空","");
+            add(pad+4*(kw+gap),y2,kw,kh*1.4f-gap,"ENTER","换行","");
+            bottomRow(W,kh,pad,gap,0);
+            return;
+        }
         // 26-key, Baidu classic distribution
         String[] rows={"qwertyuiop","asdfghjkl","zxcvbnm"};
         String digits="1234567890";
@@ -436,19 +458,25 @@ public class KeyboardView extends View{
             return;
         }
         float avail=W-pad*2-(sideW>0?sideW+gap:0);
-        float u=(avail-gap*4)/10f, x=pad;
+        float x=pad;
         String spaceLabel=english?"English":"空格"; // it IS the space key: label it 空格, never 拼音
         // 9-key bottom row (screenshot): 符号 | 123 | 空格（麦克风）| 中/英 | 换行
         // (联想 toggle lives in Settings now)
         String[][] keys=mode==1?
             new String[][]{{"ABC","返回","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.6"},{"，","，","1"},{"。","。","1"},{"ENTER","换行","1.3"}}:
             effectiveNine()?
-            new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}}:
+            new String[][]{{"SYM","符号","1.8"},{"123","123","1.7"},{"SPACE",spaceLabel,"4.7"},{"LANG","中/英","1.8"}}:
             english?
             // English 26 bottom (screenshot): 符/123/abc/空格（麦克风）/，/中英/换行
             // abc toggles English word association (underline = on)
             new String[][]{{"SYM","符","1.1"},{"123","123","1.2"},{"ABCASSOC","abc","1.2"},{"SPACE",spaceLabel,"3.3"},{"，","，","0.9"},{"LANG","中/英","1.2"},{"ENTER","换行","1.1"}}:
             new String[][]{{"SYM","符号","1.6"},{"123","123","1.5"},{"SPACE",spaceLabel,"3.9"},{"LANG","中/英","1.5"},{"ENTER","换行","1.5"}};
+        // unit from actual key count + weights: the old fixed
+        // (avail-4 gaps)/10 pushed the 7-key English row past the
+        // right screen edge (enter key clipped, left side slack)
+        double wsum=0;int nkeys=0;
+        for(String[] k:keys){if(sideW>0&&k[0].equals("ENTER"))continue;wsum+=Float.parseFloat(k[2]);nkeys++;}
+        float u=(float)((avail-gap*Math.max(0,nkeys-1))/wsum);
         for(String[] k:keys){
             if(sideW>0&&k[0].equals("ENTER"))continue; // tall enter already placed
             float w=u*Float.parseFloat(k[2]);
@@ -598,7 +626,7 @@ public class KeyboardView extends View{
         p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
         cv.drawRoundRect(new RectF(layoutRect.left+dp(3),cy+dp(7),layoutRect.right-dp(3),cy+rowH-dp(7)),dp(8),dp(8),p);
         p.setColor(0xFF3B7DFF);p.setTextSize(fs(13));
-        String layoutLabel=english?(nine?"中文9键":"中文26键"):(nine?"26键":"9键");
+        String layoutLabel=inputKind==1?"五笔▾":inputKind==2?"笔画▾":english?(nine?"中文9键":"中文26键"):(nine?"九宫格▾":"26键▾");
         cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
         float areaL=0, areaR=W-iconW-layoutW;
         cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
@@ -928,7 +956,7 @@ public class KeyboardView extends View{
                 }
                 trail.add(new PointF(x,y));
                 String downCode=pressed>=0?codes.get(pressed):"";
-                if(Math.hypot(x-downX,y-downY)>dp(18))stopLong();
+                if(Math.hypot(x-downX,y-downY)>dp(downCode.equals("SPACE")?42:18))stopLong();
                 if(downCode.equals("SPACE")&&Math.abs(x-downX)>dp(14)){
                     cursorSliding=true;
                     if(Math.abs(x-lastX)>=dp(16)){
@@ -975,7 +1003,9 @@ public class KeyboardView extends View{
                     else if(downIdx>=0&&downIdx<codes.size()){
                         String dc=codes.get(downIdx);
                         if(dc.startsWith("SYMCAT:")){symCat=Integer.parseInt(dc.substring(7));symScroll=0;invalidate();}
-                        else if(dc.equals("SYMLOCK")){symLock=!symLock;invalidate();}
+                        else if(dc.equals("SYMLOCK")){symLock=!symLock;
+                            getContext().getSharedPreferences("ime",0).edit().putBoolean("symLock",symLock).apply();
+                            invalidate();}
                         else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;invalidate();
                             if(listener!=null)listener.onTool("ABCASSOC");}
                         else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))

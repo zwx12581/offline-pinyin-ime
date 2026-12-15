@@ -119,10 +119,40 @@ public class Engine {
         for(Entry e:fz)if(!merged.contains(e)){merged.add(e);fuzzyEntries.add(e);}
         return merged;
     }
+    // ---- code tables: Wubi86 + stroke input (basic usable) ----
+    private volatile TreeMap<String,List<String>> wubiTable=null, strokeTable=null;
+    private TreeMap<String,List<String>> loadCodeTable(InputStream gz)throws IOException{
+        TreeMap<String,List<String>> m=new TreeMap<>();
+        BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));
+        String line;
+        while((line=r.readLine())!=null){
+            String[] p=line.split("\t");if(p.length<2)continue;
+            List<String> l=m.computeIfAbsent(p[1],k->new ArrayList<>());
+            if(l.size()<40&&!l.contains(p[0]))l.add(p[0]);
+        }
+        r.close();return m;
+    }
+    public void loadWubi(InputStream gz)throws IOException{wubiTable=loadCodeTable(gz);}
+    public void loadStroke(InputStream gz)throws IOException{strokeTable=loadCodeTable(gz);}
+    /** Exact code first, then prefix completions (table order = frequency). */
+    private List<String> codeCandidates(TreeMap<String,List<String>> table,String code,int limit){
+        List<String> out=new ArrayList<>();
+        if(table==null||code==null||code.isEmpty())return out;
+        List<String> exact=table.get(code);
+        if(exact!=null)out.addAll(exact);
+        for(Map.Entry<String,List<String>> en:table.tailMap(code).entrySet()){
+            if(!en.getKey().startsWith(code))break;
+            if(en.getKey().equals(code))continue;
+            for(String w:en.getValue()){if(!out.contains(w))out.add(w);if(out.size()>=limit)return out;}
+        }
+        return out.size()>limit?out.subList(0,limit):out;
+    }
+    public List<String> wubiCandidates(String code,int limit){return codeCandidates(wubiTable,code,limit);}
+    public List<String> strokeCandidates(String code,int limit){return codeCandidates(strokeTable,code,limit);}
     /** English candidates for mixed input: exact word first, then prefix completions. */
     public List<String> englishCandidates(String input,int limit){
         List<String> out=new ArrayList<>();
-        if(input==null||input.length()<2)return out;
+        if(input==null||input.isEmpty())return out;
         for(String w:englishWords)if(w.equals(input)){out.add(w);break;}
         for(String w:englishWords){if(w.startsWith(input)&&!w.equals(input)){out.add(w);if(out.size()>=limit)break;}}
         return out;
@@ -661,7 +691,7 @@ public class Engine {
                     // sentence a long syllable/word (zhang, shuang)
                     // must not be carved into common-char pieces
                     // (xia'ni) just because the pieces are frequent.
-                    double sc=dp[i]+score(e,ctx[i])-9.0-0.2*e.syl.length-(e.py.length()==1?1.4:0);
+                    double sc=dp[i]+score(e,ctx[i])-13.0-1.0*e.syl.length-(e.py.length()==1?1.4:0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }
@@ -883,6 +913,70 @@ public class Engine {
     public String bestPy9(String code,String prev,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return "";
         ensureByCode();
+        // One whole legal syllable typed alone (ang/cui/jiong/chua/
+        // rua/nve...) must display as ONE segment. The tail-aware
+        // logic below split these into a'ni, bu'h, jin'ni, bi'ta
+        // because no common character carries those readings, so a
+        // split into common pieces scored higher (v2.5.7 field bug).
+        if(LEGAL_CODES.contains(code)
+           &&(forced==null||forced.isEmpty()
+              ||(forced.size()==1&&forced.containsKey(0)&&forced.get(0).length()==code.length()))){
+            if(forced!=null&&forced.containsKey(0))return forced.get(0);
+            String bs=bestSameCodeSyllable(code);
+            if(bs!=null)return bs;
+        }
+        // Display segmentation DP over digit codes: every segment
+        // must be ONE legal syllable (or the still-being-typed tail
+        // kept whole). The sentence decoder below carves rare
+        // syllables into common pieces (jing'ma -> ji'ni'ma,
+        // ang'de -> bo'he'd, cui'de -> bu'he'd) because piece scores
+        // sum higher; the bubble must show the syllables the user
+        // typed, so display segmentation is syllable-level, while
+        // candidates still come from the sentence decoder. Decoder
+        // syllables get a bonus so same-code readings follow context
+        // (zhang'da not xiang'da when the candidate is 长大）.
+        {
+            List<Entry> dec=decodeBest9(code,prev,forced);
+            Map<Integer,String> decSyl=new HashMap<>();
+            int off=0;
+            for(Entry e:dec)for(String sy:e.syl){decSyl.put(off,sy);off+=sy.length();}
+            int n=code.length();
+            double[] dp=new double[n+1];Arrays.fill(dp,-1e18);dp[0]=0;
+            int[] back=new int[n+1];String[] segAt=new String[n+1];
+            for(int i=0;i<n;i++){
+                if(dp[i]<=-1e17)continue;
+                for(int j=i+1;j<=Math.min(n,i+6);j++){
+                    if(forced!=null&&!forcedSpanOk(forced,i,j))continue;
+                    String segCode=code.substring(i,j);
+                    String disp=null;double sc;
+                    String f=forced!=null?forced.get(i):null;
+                    if(f!=null&&j-i==f.length()){
+                        disp=f;sc=dp[i]+2.2*(j-i)-6.0;
+                    }else if(LEGAL_CODES.contains(segCode)){
+                        disp=decSyl.get(i);
+                        if(disp==null||digitCode(disp).length()!=j-i||!digitCode(disp).equals(segCode))
+                            disp=bestSameCodeSyllable(segCode);
+                        if(disp==null)continue;
+                        sc=dp[i]+1.2*(j-i)+Math.max(-8,sylScore(disp))*0.35-8.5
+                           +(disp.equals(decSyl.get(i))?3.0:0);
+                    }else if(j==n&&j-i>=2){
+                        String comp=tailCompletion(segCode);
+                        if(comp==null)continue;
+                        disp=comp.substring(0,j-i);
+                        sc=dp[i]+2.2*(j-i)-6.5;
+                    }else if(j==n&&j-i==1){
+                        disp=keyLetter(code.charAt(i));
+                        sc=dp[i]-8.0;
+                    }else continue;
+                    if(sc>dp[j]){dp[j]=sc;back[j]=i;segAt[j]=disp;}
+                }
+            }
+            if(dp[n]>-1e17){
+                LinkedList<String> parts=new LinkedList<>();
+                for(int j=n;j>0;j=back[j])parts.addFirst(segAt[j]);
+                return String.join("'",parts);
+            }
+        }
         List<Entry> best=decodeBest9(code,prev,forced);
         double fullScore=best.isEmpty()?-1e18:lastDecode9Score;
         // Tail-aware display: while the last syllable is still being
@@ -927,6 +1021,16 @@ public class Engine {
             // be re-read as prefix+tail (ni'zai'gan'm)
             if(bestTailSyl!=null&&bestTailScore>fullScore-1.0)
                 return String.join("'",bestTailSyl);
+            // Display must not carve a typed syllable into pieces
+            // (jing'ma shown ji'ni'ma, ang'ma shown a'ni'ma): when
+            // prefix+tail uses FEWER segments than the full decode,
+            // prefer it unless it scores drastically worse. The
+            // candidate list still comes from the full decoder.
+            if(bestTailSyl!=null&&!best.isEmpty()){
+                int fullSeg=0;for(Entry e:best)fullSeg+=e.syl.length;
+                if(bestTailSyl.size()<fullSeg&&bestTailScore>fullScore-16.0)
+                    return String.join("'",bestTailSyl);
+            }
             if(!best.isEmpty()){
                 List<String> syl=new ArrayList<>();
                 for(Entry e:best)syl.addAll(Arrays.asList(e.syl));

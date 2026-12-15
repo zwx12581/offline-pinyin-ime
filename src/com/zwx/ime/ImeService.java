@@ -67,7 +67,7 @@ public class ImeService extends InputMethodService{
             }
             return;
         }
-        if(comp==null||comp.isEmpty()||disp==null||disp.isEmpty()||english||passwordField||handMode){
+        if(comp==null||comp.isEmpty()||disp==null||disp.isEmpty()||english||passwordField||handMode||inputKind!=0){
             if(comp==null||comp.isEmpty())leftTargetStart=0;
             leftOptStart=leftOptEnd=-1;kb.setLeftOptions(null);kb.setLeftOptCurrent(null);kb.setSelectedSyl(-1);return;
         }
@@ -97,6 +97,7 @@ public class ImeService extends InputMethodService{
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
+    private int inputKind=0; //0 pinyin 1 wubi 2 stroke
     private boolean assocOn=true; // 智能联想: association candidates after committing
     private boolean assocCleared=false; // ✕ tapped: hide association until next commit/typing
     private String lastCommitted="";
@@ -177,6 +178,8 @@ public class ImeService extends InputMethodService{
                 engine.load(openData("lexicon.tsv.gz"));
                 engine.loadBigram(openData("bigram.tsv.gz"));
                 try{engine.loadEnglish(openData("english.txt"));}catch(Exception ignored){}
+                try{engine.loadWubi(openData("wubi.tsv.gz"));}catch(Exception ignored){}
+                try{engine.loadStroke(openData("stroke.tsv.gz"));}catch(Exception ignored){}
                 loadUser();
                 ui.post(this::refreshCandidates);
             }catch(Exception ignored){}
@@ -249,7 +252,8 @@ public class ImeService extends InputMethodService{
         panelBox=new LinearLayout(this);panelBox.setOrientation(LinearLayout.VERTICAL);
         panelBox.setVisibility(View.GONE);
         root.addView(panelBox);
-        kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;
+        inputKind=Prefs.sp(this).getInt("inputKind",0);
+        kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;kb.inputKind=inputKind;
         assocOn=Prefs.sp(this).getBoolean("assoc",true);kb.assocOn=assocOn;
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
@@ -518,6 +522,12 @@ public class ImeService extends InputMethodService{
     }
     private List<Engine.Cand> freshCands(int limit){
         String comp=composing.toString();
+        if(inputKind==1||inputKind==2){
+            List<Engine.Cand> out=new ArrayList<>();
+            for(String w:(inputKind==1?engine.wubiCandidates(comp,limit):engine.strokeCandidates(comp,limit)))
+                out.add(new Engine.Cand(w,comp.length()));
+            return out;
+        }
         if(english){
             List<Engine.Cand> out=new ArrayList<>();
             for(String w:engine.englishCandidates(comp,limit))out.add(new Engine.Cand(w,comp.length()));
@@ -575,7 +585,7 @@ public class ImeService extends InputMethodService{
         pendingKey="";pendingIdx=-1;clearSelAndEdit();
         if(consumed<=0||consumed>=composing.length()){
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
-            commit(cand.text);
+            commit(english&&!passwordField?cand.text+" ":cand.text);
             setComp("");
         }else{
             leftTargetStart=Math.max(0,leftTargetStart-consumed);
@@ -591,6 +601,13 @@ public class ImeService extends InputMethodService{
     }
     private String composingDisplay(){
         if(composing.length()==0)return "";
+        if(inputKind==2){
+            StringBuilder sb=new StringBuilder();
+            for(char c:composing.toString().toCharArray())
+                sb.append(c=='1'?"一":c=='2'?"丨":c=='3'?"丿":c=='4'?"丶":"乙");
+            return sb.toString();
+        }
+        if(inputKind==1)return composing.toString();
         if(nine&&!english&&!passwordField){
             // composing in the editor must be pinyin, never the digit code
             return engine.bestPy9(composing.toString(),lastCommitted,forcedSnapshot()).replaceAll("[0-9]","");
@@ -609,12 +626,12 @@ public class ImeService extends InputMethodService{
         // results when typing fast.
         final int gen=++candGen;
         final String comp=composing.toString(), last=lastCommitted;
-        final boolean isNine=nine,isEnglish=english,isAssoc=assocOn;
+        final boolean isNine=nine,isEnglish=english,isAssoc=assocOn;final int kind=inputKind;
         final Map<Integer,String> forced=forcedSnapshot();
         // show pinyin immediately for 26-key (cheap segmentation);
         // 9-key display arrives with the (coalesced, latest-only) result
-        if(!comp.isEmpty()&&!isNine){
-            String d=isEnglish?comp:engine.segmentDisplay(comp);
+        if(!comp.isEmpty()&&(!isNine||inputKind!=0)){
+            String d=(isEnglish||inputKind!=0)?composingDisplay():engine.segmentDisplay(comp);
             setComp(d);
             updateLeftColumn(d,comp); // left column tracks typing at once
         }
@@ -627,6 +644,10 @@ public class ImeService extends InputMethodService{
                     if(isAssoc&&!assocCleared)for(String w:engine.associate(last,14))cands.add(new Engine.Cand(w,0));
                     // idle (not typing): no symbol row on top; symbols
                     // live in the left column / symbol keyboard
+                }else if(kind==1||kind==2){
+                    disp=kind==2?comp.replace('1','一').replace('2','丨').replace('3','丿').replace('4','丶').replace('5','乙'):comp;
+                    for(String w:(kind==1?engine.wubiCandidates(comp,30):engine.strokeCandidates(comp,30)))
+                        cands.add(new Engine.Cand(w,comp.length()));
                 }else if(isEnglish){
                     disp=comp;
                     // abc association OFF by default: letter-by-letter,
@@ -676,6 +697,7 @@ public class ImeService extends InputMethodService{
         kb.setVisibility(View.GONE);
         switch(name){
             case "EXPAND": panelExpand();break;
+            case "LAYOUTMENU": panelLayoutMenu();break;
             case "HEIGHT": panelHeight();break;
             case "CLIP": panelClip();break;
             case "PHRASE": panelPhrase();break;
@@ -692,6 +714,47 @@ public class ImeService extends InputMethodService{
         ScrollView sv=new ScrollView(this);sv.addView(content);
         sv.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(220)));
         return sv;
+    }
+    /** Layout dropdown: tap the layout button, pick from the list,
+     *  keyboard becomes that layout immediately. */
+    private void panelLayoutMenu(){
+        panelBox.addView(panelTitle("选择输入方式"));
+        String[][] items={
+            {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
+            {"笔画","STROKE"},{"手写","HAND"},{"语音转文字","VOICE"}};
+        for(String[] it:items){
+            boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english)
+                ||(it[1].equals("26")&&inputKind==0&&!nine)
+                ||(it[1].equals("WUBI")&&inputKind==1)
+                ||(it[1].equals("STROKE")&&inputKind==2);
+            Button b=new Button(this);b.setTypeface(Fonts.get(this));
+            b.setText((cur?"✓ ":"")+it[0]);b.setTextSize(17);
+            b.setOnClickListener(v->{
+                hidePanel();
+                switch(it[1]){
+                    case "9": setInputKind(0,true);break;
+                    case "26": setInputKind(0,false);break;
+                    case "WUBI": setInputKind(1,false);break;
+                    case "STROKE": setInputKind(2,false);break;
+                    case "HAND": setHandMode(true);break;
+                    case "VOICE": startVoice();break;
+                }
+            });
+            panelBox.addView(b,new LinearLayout.LayoutParams(-1,dp(52)));
+        }
+        addCloseBtn();
+    }
+    private void setInputKind(int kind,boolean nineLayout){
+        if(composing.length()>0)commitAllComposing();
+        inputKind=kind;english=false;
+        if(kind==0)nine=nineLayout;
+        pendingKey="";pendingIdx=-1;clearSelAndEdit();forcedSyl.clear();leftTargetStart=0;
+        gameMode=false;
+        Prefs.sp(this).edit().putInt("inputKind",kind).putBoolean("nine",nine).apply();
+        if(kb!=null){kb.inputKind=kind;kb.nine=nine;kb.english=false;kb.mode=0;
+            kb.resetTouchState();kb.requestLayout();kb.invalidate();}
+        setComp(kind==1?"五笔输入（86版，基础可用）":kind==2?"笔画输入：一丨丿丶乙（基础可用）":"");
+        refreshCandidates();
     }
     private void panelExpand(){
         panelBox.addView(panelTitle("全部候选（点选上屏）"));
@@ -863,10 +926,15 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){kb.assocOn=assocOn;kb.invalidate();}
                 refreshCandidates();return;
             case "VOICE": toggleVoice();return;
-            case "ABCASSOC": refreshCandidates();return;
+            case "ABCASSOC":
+                if(kb!=null&&!kb.englishAssoc&&english&&composing.length()>0){
+                    String t=composing.toString();composing.setLength(0);
+                    clearSelAndEdit();commit(t);setComp("");
+                }
+                refreshCandidates();return;
             case "VOICE_START": startVoice();return;
             case "VOICE_END": stopVoice();return;
-            case "LAYOUT": onKey("LAYOUT");return;
+            case "LAYOUT": showPanel("LAYOUTMENU");return;
             case "EXPAND": case "CLIP": case "PHRASE": case "EMOJI": case "HEIGHT": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
@@ -944,6 +1012,8 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){kb.assocOn=assocOn;kb.invalidate();}
                 refreshCandidates();return;
             case "VOICE": toggleVoice();return;
+            case "VOICE_START": startVoice();return;
+            case "VOICE_END": stopVoice();return;
             case "GAME_EXIT": gameMode=false;kb.mode=0;setComp("");kb.requestLayout();kb.invalidate();return;
         }
         if(code.startsWith("DIGIT:")||code.startsWith("POPUP:")){
@@ -959,10 +1029,28 @@ public class ImeService extends InputMethodService{
         if(code.startsWith("LEFTSYM:")){String rest=code.substring(8);int c=rest.indexOf(':');onKey(c>=0?rest.substring(c+1):rest);return;}
         if(code.startsWith("SYLOPT:")){String rest=code.substring(7);int c=rest.indexOf(':');kb.listener.onSyllableOption(c>=0?rest.substring(c+1):rest);return;}
         if(code.equals("SYLOPT_EMPTY"))return;
+        if(code.startsWith("STROKE:")){insertComposingChar(code.charAt(7));refreshCandidates();return;}
         if(code.startsWith("9:")){nineKey(code.charAt(2));return;}
         if(code.length()==1){
             char ch=code.charAt(0);
-            if(passwordField||english&&Character.isLetter(ch)){
+            if(inputKind==1&&!english&&!passwordField&&Character.isLetter(ch)){
+                insertComposingChar(Character.toLowerCase(ch));
+                if(composing.length()>4){ // wubi max 4 codes: commit first candidate, keep 5th letter
+                    String code4=composing.substring(0,4);
+                    List<String> w=engine.wubiCandidates(code4,1);
+                    composing.setLength(0);composing.append(ch);
+                    if(!w.isEmpty())commit(w.get(0));
+                }
+                refreshCandidates();
+            }else if(english&&!passwordField&&Character.isLetter(ch)&&kb!=null&&kb.englishAssoc){
+                // abc association ON: letters compose into a word and
+                // the candidate row shows associated words (previously
+                // every letter committed immediately, so the composing
+                // string was always empty and no word ever appeared)
+                insertComposingChar(kb.shift?Character.toUpperCase(ch):ch);
+                kb.letterCommitted();
+                refreshCandidates();
+            }else if(passwordField||english&&Character.isLetter(ch)){
                 if(Character.isLetter(ch)){
                     commit(kb.shift?(""+ch).toUpperCase():""+ch);
                     kb.letterCommitted(); // temp caps reverts, lock stays
@@ -1067,7 +1155,7 @@ public class ImeService extends InputMethodService{
         if(passwordField){setComp("密码框不支持语音");return;}
         if(voice.isRecording())return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
-            setComp("请先打开输入法设置授予录音权限");
+            setComp("未授予录音权限：已打开设置，点「授予录音权限」后回来长按空格");
             Intent i=new Intent(this,SettingsActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);
             return;
