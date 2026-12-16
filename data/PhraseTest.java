@@ -181,8 +181,33 @@ public class PhraseTest{
     List<String> assoc=e.associate("我到",10);
     System.out.println("associate 我到 -> "+assoc.subList(0,Math.min(4,assoc.size())));
     check(rank(assoc,"家了")==1,"associate completes 家了 #1");
-    // single key: no phrase flood
-    check(rank(e.candidates9("9","",30),"我到家了")!=1,"single key 9 no phrase #1");
+    // single key predicts too, but decode/single char stays #1
+    List<String> one=e.candidates9("9","",30);
+    System.out.println("single key 9 top4="+one.subList(0,4));
+    check(rank(one,"我到家了")>=1&&rank(one,"我到家了")<=3,
+      "single key 9 phrase front");
+
+    // 8c) three same-prefix phrases, frequency order on all routes
+    Engine e5=new Engine();e5.load(new FileInputStream(a[0]));
+    e5.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
+    for(int i=0;i<5;i++)say(e5,new String[][]{{"我到家了","wo dao jia le"}});
+    for(int i=0;i<3;i++)say(e5,new String[][]{{"我到公司了","wo dao gong si le"}});
+    for(int i=0;i<2;i++)say(e5,new String[][]{{"我到了","wo dao le"}});
+    String[] want={"我到家了","我到公司了","我到了"};
+    String[][] routes={{"9key 9","9"},{"9key 93","93"},{"9key wo=96","96"},
+      {"9key wodao=96326","96326"}};
+    for(String[] r:routes){
+      List<String> l=e5.candidates9(r[1],"",30);
+      int a1=rank(l,want[0]),a2=rank(l,want[1]),a3=rank(l,want[2]);
+      System.out.println(r[0]+" ranks="+a1+"/"+a2+"/"+a3+" top5="+l.subList(0,Math.min(5,l.size())));
+      check(a1>=1&&a1<a2&&a2<a3&&a3<=5,r[0]+" freq order front");
+    }
+    for(String py:new String[]{"w","wd","wo","wodao"}){
+      List<String> l=e5.candidates(py,"",30);
+      int a1=rank(l,want[0]),a2=rank(l,want[1]),a3=rank(l,want[2]);
+      System.out.println("26key "+py+" ranks="+a1+"/"+a2+"/"+a3+" top5="+l.subList(0,Math.min(5,l.size())));
+      check(a1>=1&&a1<a2&&a2<a3&&a3<=5,"26key "+py+" freq order front");
+    }
 
     // 9) regression after learning
     check(rank(e.candidates9("64426","",30),"你好")==1,"after: 64426 你好 #1");
