@@ -2476,7 +2476,8 @@ public class Engine {
                     }
                     if(prevLen9>0&&prevLen9<code.length()
                        &&prevBounds.contains(prevLen9)&&!decBounds.contains(prevLen9)
-                       &&prevLastLen>=3&&!wordCrosses(dec,prevLen9))
+                       &&prevLastLen>=3
+                       &&(!wordCrosses(dec,prevLen9)||prevLastLen>=4))
                         tailTriggered=true;
                     else return String.join("'",syl);
                 }
@@ -2528,9 +2529,21 @@ public class Engine {
                 &&!LEGAL.contains(bestTailSyl.get(bestTailSyl.size()-1));
             if(tailIncomplete&&bestTailCut>0&&wordCrosses(best,bestTailCut))
                 bestTailSyl=null;
-            // tailTriggered alone no longer wins outright: the
-            // score comparison below decides (ming't survives on
-            // score; lei'b vs le'ha complete decode wins).
+            // A 4+ letter completed syllable + new initial
+            // (ming't) keeps its tail outright -- score scales
+            // differ between lexicons and must not re-carve it.
+            // 3-letter prev (lei'b vs le'ha) goes to score below.
+            String[] prevParts=(prevDisp==null?"":prevDisp).split("'");
+            if(tailTriggered&&prevParts[prevParts.length-1].length()>=4){
+                // keep the shown syllable + incomplete tail as-is:
+                // bestTailSyl may re-carve it (ni'niu) on score
+                String tailCode=code.substring(prevLen9);
+                String comp=LEGAL_CODES.contains(tailCode)
+                    ?bestSameCodeSyllable(tailCode):tailCompletion(tailCode);
+                String seg=comp!=null&&comp.length()>=tailCode.length()
+                    ?comp.substring(0,tailCode.length()):keyLetter(tailCode.charAt(0));
+                return prevDisp+"'"+seg;
+            }
             // margin: a complete last syllable (nizaiganma) must not
             // be re-read as prefix+tail (ni'zai'gan'm)
             if(bestTailSyl!=null&&bestTailScore>fullScore-1.0)
