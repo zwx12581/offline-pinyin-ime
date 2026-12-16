@@ -921,10 +921,158 @@ public class Engine {
         return l==null?Collections.emptyList():l;
     }
 
+    // ---- personal phrase jianpin learning (v2.7.11) ----
+    // EVERY repeated Chinese sequence the user commits is learned,
+    // no whitelist: commits accumulate into a run (punctuation /
+    // newline / app switch / >30s gap breaks it); on break the
+    // whole run (3-12 chars) is counted once, longer runs count
+    // their 6-12 char substrings so repeated chunks inside long
+    // sentences are learned too. The run is a plain char+syllable
+    // sequence, so the same sentence committed whole, word by
+    // word or char by char merges into ONE counter. A phrase
+    // becomes a jianpin candidate only from its 2nd occurrence;
+    // readings are the syllables actually typed/committed, never
+    // re-guessed. Local only, never uploaded; password fields
+    // never feed this (ImeService gates it).
+    public static final int PHRASE_MIN=3,PHRASE_MAX=12,PHRASE_CAP=2000;
+    private final Map<String,Integer> phraseCount=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,String> phrasePy=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,Long> phraseSeen=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Set<String> phraseWhole=Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final Map<String,Entry> phraseEntries=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,List<String>> phraseByInitials=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,List<String>> phraseByCode9=new java.util.concurrent.ConcurrentHashMap<>();
+    private long phraseSeq=0;
+    private final StringBuilder runText=new StringBuilder();
+    private final List<String> runSyl=new ArrayList<>();
+    private long runLastAt=0;
+    private static boolean allHan(String t){
+        if(t==null||t.isEmpty())return false;
+        for(int i=0;i<t.length();i++){char c=t.charAt(i);if(c<0x4e00||c>0x9fff)return false;}
+        return true;
+    }
+    /** Syllables for a committed text with no typed code
+     *  (handwriting/voice/association): lexicon reading of the
+     *  word itself, else per-character primary reading. */
+    public String[] syllablesOf(String text){
+        if(!allHan(text))return null;
+        Entry e=byWord.get(text);
+        if(e!=null&&e.syl.length==text.length())return e.syl.clone();
+        String up=userWordPy.get(text);
+        if(up!=null){String[] a=up.split("'");if(a.length==text.length())return a;}
+        String[] out=new String[text.length()];
+        for(int i=0;i<text.length();i++){
+            Entry c=byWord.get(text.substring(i,i+1));
+            if(c==null||c.syl.length!=1)return null;
+            out[i]=c.syl[0];
+        }
+        return out;
+    }
+    public synchronized void noteCommittedPhrase(String text,String[] syl,long now){
+        if(!allHan(text)||syl==null||syl.length!=text.length()||text.length()>24)return;
+        for(String sy:syl)if(sy==null||!LEGAL.contains(sy))return;
+        if(runText.length()>0&&now-runLastAt>30000)breakPhraseRun();
+        runText.append(text);runSyl.addAll(Arrays.asList(syl));runLastAt=now;
+        if(runText.length()>48)breakPhraseRun(); // bound the buffer
+    }
+    public synchronized void breakPhraseRun(){
+        int n=runText.length();
+        if(n>=PHRASE_MIN){
+            if(n<=PHRASE_MAX)countPhrase(runText.toString(),
+                runSyl.toArray(new String[0]),true);
+            else{
+                Set<String> done=new HashSet<>();
+                for(int len=PHRASE_MAX;len>=6;len--)
+                    for(int i=0;i+len<=n;i++){
+                        String w=runText.substring(i,i+len);
+                        if(done.add(w))countPhrase(w,
+                            runSyl.subList(i,i+len).toArray(new String[0]),false);
+                    }
+            }
+        }
+        runText.setLength(0);runSyl.clear();
+    }
+    private void countPhrase(String w,String[] syl,boolean whole){
+        int c=phraseCount.merge(w,1,Integer::sum);
+        phrasePy.put(w,String.join("'",syl));
+        phraseSeen.put(w,++phraseSeq);
+        if(whole)phraseWhole.add(w);
+        if(c>=2)activatePhrase(w,syl);
+        if(phraseCount.size()>PHRASE_CAP)evictPhrases();
+    }
+    private void activatePhrase(String w,String[] syl){
+        addUserWord(w,syl); // real entry: byPy/byCode/initials indexes
+        if(phraseEntries.containsKey(w))return;
+        Entry e=new Entry(w,syl.clone(),-8.8);
+        phraseEntries.put(w,e);
+        StringBuilder ini=new StringBuilder(),code=new StringBuilder();
+        for(String sy:syl){ini.append(sy.charAt(0));code.append(KEY_OF[sy.charAt(0)-'a']);}
+        phraseByInitials.computeIfAbsent(ini.toString(),
+            k->Collections.synchronizedList(new ArrayList<>())).add(w);
+        phraseByCode9.computeIfAbsent(code.toString(),
+            k->Collections.synchronizedList(new ArrayList<>())).add(w);
+    }
+    /** Cap 2000: evict lowest-frequency first (substring chunks
+     *  before whole sentences, oldest first); a phrase used >=3
+     *  times is only evicted when everything is that frequent. */
+    private void evictPhrases(){
+        List<String> ws=new ArrayList<>(phraseCount.keySet());
+        ws.sort((a,b)->{
+            int ca=phraseCount.getOrDefault(a,0),cb=phraseCount.getOrDefault(b,0);
+            if(ca!=cb)return Integer.compare(ca,cb);
+            boolean wa=phraseWhole.contains(a),wb=phraseWhole.contains(b);
+            if(wa!=wb)return wa?1:-1;
+            return Long.compare(phraseSeen.getOrDefault(a,0L),
+                                phraseSeen.getOrDefault(b,0L));
+        });
+        int target=PHRASE_CAP-200;
+        for(String w:ws){
+            if(phraseCount.size()<=target)break;
+            phraseCount.remove(w);phrasePy.remove(w);phraseSeen.remove(w);
+            phraseWhole.remove(w);userWordPy.remove(w);
+            // in-memory index entries stay this session (harmless,
+            // score boost gone with the counter); not persisted
+        }
+    }
+    public Map<String,Integer> phraseCounts(){return new HashMap<>(phraseCount);}
+    public Map<String,String> phrasePinyin(){return new HashMap<>(phrasePy);}
+    public synchronized void setPhrases(Map<String,Integer> counts,Map<String,String> py){
+        phraseCount.clear();phrasePy.clear();
+        if(counts==null||py==null)return;
+        for(Map.Entry<String,Integer> e:counts.entrySet()){
+            String p=py.get(e.getKey());
+            if(p==null||!allHan(e.getKey()))continue;
+            String[] syl=p.split("'");
+            if(syl.length!=e.getKey().length())continue;
+            boolean ok=true;for(String sy:syl)if(!LEGAL.contains(sy))ok=false;
+            if(!ok)continue;
+            phraseCount.put(e.getKey(),e.getValue());phrasePy.put(e.getKey(),p);
+            phraseSeen.put(e.getKey(),++phraseSeq);phraseWhole.add(e.getKey());
+            if(e.getValue()>=2)activatePhrase(e.getKey(),syl);
+        }
+        if(phraseCount.size()>PHRASE_CAP)evictPhrases();
+    }
+    private double phraseBoost(String w){
+        Integer c=phraseCount.get(w);
+        if(c==null||c<2)return 0;
+        return 1.2+Math.min(5.5,1.8*Math.log(c)); // >=2nd use, grows with frequency
+    }
+    private List<Entry> phraseEntriesFor(Map<String,List<String>> idx,String key){
+        List<String> ws=idx.get(key);
+        if(ws==null||ws.isEmpty())return Collections.emptyList();
+        List<Entry> out=new ArrayList<>();
+        synchronized(ws){for(String w:ws){
+            Entry e=phraseEntries.get(w);
+            if(e!=null&&phraseCount.getOrDefault(w,0)>=2)out.add(e);
+        }}
+        return out;
+    }
+
     private double score(Entry e,String prev){
         double s=e.score+commonBoost(e.word);
         Integer u=userCount.get(e.word);
         if(u!=null) s+=1.5+Math.min(6.0,1.8*Math.log1p(u)); // personal memory = top priority
+        s+=phraseBoost(e.word); // personal phrase, from 2nd occurrence
         if(hotwords.contains(e.word)) s+=0.4; // online hotwords: capped, never override user habit
         if(prev!=null&&!prev.isEmpty()){
             // bigram: prev tail + this word forms a known longer word => strong collocation
@@ -1210,6 +1358,10 @@ public class Engine {
         if(py.length()>=2&&!LEGAL.contains(py)){
             List<Entry> ini=initialsIndex().get(py);
             if(ini!=null)for(int t=0;t<Math.min(ini.size(),40);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)+jpBoost(e.word)-3.6,py.length()});} // jianpin below full pinyin
+            // personal phrases: explicit merge (index truncation
+            // must never hide a phrase the user actually repeats)
+            for(Entry e:phraseEntriesFor(phraseByInitials,py))
+                scored.add(new Object[]{e.word,score(e,prev)+2.0,py.length()});
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         for(Object[] o:scored){
@@ -1311,9 +1463,18 @@ public class Engine {
     private List<Entry> jianpin9(String code,String prev){
         ensureByCode();
         List<Entry> l=byInitials9.get(code);
-        if(l==null||l.isEmpty())return Collections.emptyList();
+        if(l==null||l.isEmpty()){
+            List<Entry> ph=phraseEntriesFor(phraseByCode9,code);
+            if(ph.isEmpty())return Collections.emptyList();
+            l=ph;
+        }
         int take=code.length()<=2?100:(code.length()==3?60:40);
         List<Entry> out=new ArrayList<>(l.subList(0,Math.min(l.size(),take)));
+        for(Entry e:phraseEntriesFor(phraseByCode9,code)){
+            boolean have=false;
+            for(Entry x:out)if(x.word.equals(e.word)){have=true;break;}
+            if(!have)out.add(e);
+        }
         out.sort((a,b)->Double.compare(jianpinScore9(b,prev,code),jianpinScore9(a,prev,code)));
         return out;
     }
@@ -1510,6 +1671,18 @@ public class Engine {
             for(Entry e:jp){
                 if(reserved>=3)break;
                 if(!jianpinReserveOk(code,e))continue;
+                if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
+            }
+        }
+        // personal phrases (repeated >=2) get a reserved slot right
+        // after the whole-sentence decode even for long codes, so
+        // a 10-char habitual sentence is reachable by its 10-key
+        // initials; never for a code that is one whole syllable
+        if(!(LEGAL_CODES.contains(code)&&code.length()>=3)){
+            int reserved=0;
+            for(Entry e:jp){
+                if(reserved>=2)break;
+                if(phraseCount.getOrDefault(e.word,0)<2)continue;
                 if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
             }
         }
