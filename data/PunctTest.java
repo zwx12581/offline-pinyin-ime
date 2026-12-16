@@ -49,24 +49,25 @@ public class PunctTest{
     say(e,"你吃饭了吗","ni chi fan le ma");say(e,"你吃饭了吗","ni chi fan le ma");
     List<String> q9=e.candidates9("62356","",30); // n c f l m initials
     System.out.println("62356 top4="+q9.subList(0,Math.min(4,q9.size())));
-    check(rank(q9,"你吃饭了吗？")==1&&rank(q9,"你吃饭了吗")==2,
-      "question phrase ？ first, plain second (9-key jianpin)");
+    check(rank(q9,"你吃饭了吗")==1&&rank(q9,"你吃饭了吗？")==2,
+      "question phrase plain first, ？ second (9-key jianpin)");
     List<String> q26=e.candidates("ncflm","",30);
-    check(rank(q26,"你吃饭了吗？")==1,"question phrase ？ first (26-key jianpin)");
+    check(rank(q26,"你吃饭了吗")==1&&rank(q26,"你吃饭了吗？")==2,"question phrase plain first, ？ second (26-key)");
 
     say(e,"我到家了","wo dao jia le");say(e,"我到家了","wo dao jia le");
     List<String> d9=e.candidates9("9355","",30);
     System.out.println("9355 top4="+d9.subList(0,Math.min(4,d9.size())));
-    check(rank(d9,"我到家了。")==1&&rank(d9,"我到家了")==2,
-      "statement phrase 。 first, plain second");
+    check(rank(d9,"我到家了")==1&&rank(d9,"我到家了。")==2,
+      "statement phrase plain first, 。 second");
     // prefix prediction also punctuated
     List<String> pre=e.candidates9("93","",30);
-    check(rank(pre,"我到家了。")>=1&&rank(pre,"我到家了。")<=3,
-      "prefix 93 predicts 我到家了。 front "+pre.subList(0,Math.min(4,pre.size())));
+    check(rank(pre,"我到家了")>=1&&rank(pre,"我到家了")<=3
+      &&rank(pre,"我到家了。")==rank(pre,"我到家了")+1,
+      "prefix 93 predicts plain front, 。 right after "+pre.subList(0,Math.min(5,pre.size())));
     // whole-sentence decode punctuated
     List<String> dec=e.candidates("wodaojiale","",30);
     System.out.println("wodaojiale top4="+dec.subList(0,Math.min(4,dec.size())));
-    check(rank(dec,"我到家了。")==1,"full-pinyin decode 。 first");
+    check(rank(dec,"我到家了")==1&&rank(dec,"我到家了。")==2,"full-pinyin decode plain first, 。 second");
     // learning counts bare text: punctuated commit still one phrase
     check(e.phraseCounts().getOrDefault("我到家了",0)==2,"phrase count on bare text");
     // autoPunct off: plain only
@@ -110,13 +111,42 @@ public class PunctTest{
 
     // ordering: exact char/word first, phrases after by count
     List<String> oWo=e.candidates("wo","",30);
-    check(rank(oWo,"我")==1&&rank(oWo,"我到家了。")==2,"wo: 我#1 phrase#2");
+    check(rank(oWo,"我")==1&&rank(oWo,"我到家了")==2&&rank(oWo,"我到家了。")==3,"wo: 我#1 phrase#2 punct#3");
     List<String> oWd=e.candidates("wodao","",30);
-    check(rank(oWd,"我到")==1&&rank(oWd,"我到家了。")==2,"wodao: 我到#1 phrase#2");
+    check(rank(oWd,"我到")==1&&rank(oWd,"我到家了")==2&&rank(oWd,"我到家了。")==3,"wodao: 我到#1 phrase#2 punct#3");
     List<String> o9=e.candidates9("9","",30);
-    check(rank(o9,"我")==1&&rank(o9,"我到家了。")==2,"9: 我#1 phrase#2 "+o9.subList(0,3));
+    check(rank(o9,"我")==1&&rank(o9,"我到家了")==2&&rank(o9,"我到家了。")==3,"9: 我#1 phrase#2 punct#3 "+o9.subList(0,4));
     List<String> o93=e.candidates9("93","",30);
-    check(rank(o93,"我到")==1&&rank(o93,"我到家了。")==2,"93: 我到#1 phrase#2 "+o93.subList(0,3));
+    check(rank(o93,"我到")==1&&rank(o93,"我到家了")==2&&rank(o93,"我到家了。")==3,"93: 我到#1 phrase#2 punct#3 "+o93.subList(0,4));
+
+    // symbol-name exhaustive audit (v2.7.14): every table entry
+    // reachable by full pinyin, jianpin initials, 9-key full code
+    String[][] symTab=Engine.symbolTable();
+    int symBad=0;StringBuilder symBadList=new StringBuilder();
+    java.util.function.Function<String,String> code9=py->{
+      StringBuilder b=new StringBuilder();
+      for(char c:py.toCharArray())b.append("22233344455566677778889999".charAt(c-'a'));
+      return b.toString();};
+    for(String[] x:symTab){
+      boolean okFull=rank(e.candidates(x[1],"",40),x[2])>=1;
+      boolean okIni=x[3].length()<2||rank(e.candidates(x[3],"",40),x[2])>=1;
+      boolean ok9=rank(e.candidates9(code9.apply(x[1]),"",40),x[2])>=1;
+      if(!(okFull&&okIni&&ok9)){symBad++;
+        if(symBadList.length()<300)symBadList.append(x[0]).append("/").append(x[1])
+          .append(okFull?"":" fullX").append(okIni?"":" iniX").append(ok9?"":" 9X").append("; ");}}
+    System.out.println("symbol audit entries="+symTab.length+" bad="+symBad+" "+symBadList);
+    check(symBad==0,"symbol names exhaustive: "+symTab.length+" entries all reachable");
+    check(rank(e.candidates("my","",30),"$")==1,"my -> $ #1");
+    check(rank(e.candidates("meiyuan","",30),"$")==1,"meiyuan -> $ #1");
+    check(rank(e.candidates9("6349826","",30),"$")==1,"9-key meiyuan code -> $ #1");
+    List<String> c69=e.candidates9("69","",30);
+    check(rank(c69,"没有")==1&&rank(c69,"$")>=2,"69: 没有#1, $ reachable "+c69.subList(0,Math.min(6,c69.size())));
+    check(rank(e.candidates("ouyuan","",30),"€")==1,"ouyuan -> € #1");
+    check(rank(e.candidates("yingbang","",30),"£")==1,"yingbang -> £ #1");
+    check(rank(e.candidates("bitebi","",30),"₿")==1,"bitebi -> ₿ #1");
+    check(rank(e.candidates("chuhao","",30),"÷")==1,"chuhao -> ÷ #1");
+    check(rank(e.candidates("aixin","",30),"♥")==1,"aixin -> ♥ #1");
+    check(rank(e.candidates("banquan","",30),"©")==1,"banquan -> © #1");
 
     // 3) long-press narrowing state machine
     List<String> segs=Arrays.asList("我到家了","到家","家了","我","到","家","了","吃饭","你吃饭了吗");
