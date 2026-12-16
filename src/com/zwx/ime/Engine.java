@@ -1098,6 +1098,69 @@ public class Engine {
         });
         return out;
     }
+    /** Unified front ordering (v2.7.11 final spec): personal
+     *  phrases, personal words and the whole decode matching the
+     *  typed prefix form ONE sequence ordered by personal use
+     *  count, most-used first -- no separate reserved queue.
+     *  Count = phraseCount (phrases) / userCount (words, decode);
+     *  ties: phrase > word > decode (completion intent), then
+     *  longer text. No personal count -> decode alone, original
+     *  order untouched. Front block capped at 5 (<=3 phrases). */
+    private List<String> frontBlock(String key,boolean nine,String decode){
+        Map<String,int[]> pool=new LinkedHashMap<>(); // text -> {count,class}
+        if(!(nine?(LEGAL_CODES.contains(key)&&key.length()>=3)
+                  :LEGAL.contains(key)&&key.length()>=4)){
+            int n=0;
+            for(Entry e:phrasePredict(key,nine,0)){
+                if(n++>=3)break;
+                pool.put(e.word,new int[]{phraseCount.getOrDefault(e.word,0),0});
+            }
+            for(Entry e:phraseEntriesFor(nine?phraseByCode9:phraseByInitials,key))
+                pool.put(e.word,new int[]{phraseCount.getOrDefault(e.word,0),-1}); // exact initials first on ties
+            // personal words matching the prefix
+            List<Object[]> words=new ArrayList<>();
+            for(Map.Entry<String,Integer> en:userCount.entrySet()){
+                String w=en.getKey();
+                if(en.getValue()<2||!allHan(w)||pool.containsKey(w))continue;
+                String[] syl=syllablesOf(w);if(syl==null)continue;
+                boolean hit=false;
+                if(nine){
+                    StringBuilder ini=new StringBuilder();
+                    for(String sy:syl)ini.append(KEY_OF[sy.charAt(0)-'a']);
+                    if(ini.toString().startsWith(key))hit=true;
+                    else if(digitCode(String.join("",syl)).startsWith(key))hit=true;
+                }else{
+                    StringBuilder ini=new StringBuilder();
+                    for(String sy:syl)ini.append(sy.charAt(0));
+                    if(!LEGAL.contains(key)&&ini.toString().startsWith(key))hit=true;
+                    else if(String.join("",syl).startsWith(key))hit=true;
+                }
+                if(hit)words.add(new Object[]{w,en.getValue()});
+            }
+            words.sort((a,b)->Integer.compare((Integer)b[1],(Integer)a[1]));
+            for(int i=0;i<Math.min(3,words.size());i++)
+                pool.putIfAbsent((String)words.get(i)[0],
+                    new int[]{(Integer)words.get(i)[1],1});
+        }
+        if(decode!=null&&!decode.isEmpty()){
+            int c=Math.max(userCount.getOrDefault(decode,0),
+                           phraseCount.getOrDefault(decode,0));
+            int[] old=pool.get(decode);
+            if(old==null)pool.put(decode,new int[]{c,2});
+            else old[0]=Math.max(old[0],c);
+        }
+        List<Map.Entry<String,int[]>> list=new ArrayList<>(pool.entrySet());
+        list.sort((a,b)->{
+            if(a.getValue()[0]!=b.getValue()[0])
+                return Integer.compare(b.getValue()[0],a.getValue()[0]);
+            if(a.getValue()[1]!=b.getValue()[1])
+                return Integer.compare(a.getValue()[1],b.getValue()[1]);
+            return Integer.compare(b.getKey().length(),a.getKey().length());
+        });
+        List<String> out=new ArrayList<>();
+        for(Map.Entry<String,int[]> e:list){out.add(e.getKey());if(out.size()>=5)break;}
+        return out;
+    }
     private List<Entry> phraseEntriesFor(Map<String,List<String>> idx,String key){
         List<String> ws=idx.get(key);
         if(ws==null||ws.isEmpty())return Collections.emptyList();
@@ -1321,12 +1384,9 @@ public class Engine {
         List<Entry> bestE=decodeBestEntries(py,prev);
         List<String> best=new ArrayList<>();
         for(Entry e:bestE)best.add(e.word);
-        if(!LEGAL.contains(py))for(Entry e:phrasePredict(py,false,1)){
-            cand.putIfAbsent(e.word,new Cand(e.word,py.length()));
-            if(cand.size()>=3)break;
-        }
-        if(!best.isEmpty()) cand.put(String.join("",best),new Cand(String.join("",best),py.length()));
-        else if(py.length()>2){
+        String decodeText=best.isEmpty()?null:String.join("",best);
+        int decodeConsumed=py.length();
+        if(best.isEmpty()&&py.length()>2){
             // whole-sentence fallback: decode the longest prefix and
             // complete the incomplete tail, so the first candidate is
             // the whole sentence (space commits it all) instead of a
@@ -1347,18 +1407,15 @@ public class Engine {
                         if(++scanned>300)break;
                     }
                 }
-                if(comp!=null)cand.put(head+comp.word,new Cand(head+comp.word,py.length()));
-                else cand.put(head,new Cand(head,cut));
+                if(comp!=null)decodeText=head+comp.word;
+                else{decodeText=head;decodeConsumed=cut;}
                 break;
             }
         }
-        // personal phrase prefix prediction: right after the whole
-        // decode, before tiers (wd/wdj/wodao -> 我到家了）
-        int weakReserved=0;
-        for(Entry e:phrasePredict(py,false,2)){
-            if(weakReserved>=3)break; // front slots: <=3 phrases
-            if(cand.putIfAbsent(e.word,new Cand(e.word,py.length()))==null)weakReserved++;
-        }
+        // unified front block: phrases + personal words + decode,
+        // one sequence by personal use count
+        for(String t:frontBlock(py,false,decodeText))
+            cand.putIfAbsent(t,new Cand(t,t.equals(decodeText)?decodeConsumed:py.length()));
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
             bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
@@ -1726,44 +1783,19 @@ public class Engine {
         // column, initials must not fight that explicit choice.
         List<Entry> jp=(forced==null||forced.isEmpty())&&code.length()>=2
             ?jianpin9(code,prev):Collections.emptyList();
-        if(code.length()>=4&&!(LEGAL_CODES.contains(code)&&code.length()>=3)
-           &&(forced==null||forced.isEmpty()))
-            for(Entry e:phrasePredict(code,true,1)){
-                cand.putIfAbsent(e.word,new Cand(e.word,code.length()));
-                if(cand.size()>=3)break;
-            }
+        String decodeText=null;
         if(!best.isEmpty()){
             StringBuilder sb=new StringBuilder();
             for(Entry e:best)sb.append(e.word);
-            cand.putIfAbsent(sb.toString(),new Cand(sb.toString(),code.length()));
+            decodeText=sb.toString();
         }
-        // reserved jianpin slots: common initials words right after
-        // the whole decode, before prefix associations / tiers
-        // (which for 947 produced 一派-type nonsense ahead of 中国人）.
-        // Short codes, or no whole decode at all; a long decoded
-        // sentence keeps its tier order untouched.
-        // personal phrases first: exact initials (any code length,
-        // so a 10-char habitual sentence is reachable by its
-        // 10-key initials) and prefix prediction (93/935 -> the
-        // whole learned sentence), most frequent first, right
-        // after the whole-sentence decode. Never for a code that
-        // is one whole syllable (826/94264 keep their characters),
-        // never on a single key.
-        if(!(LEGAL_CODES.contains(code)&&code.length()>=3)
-           &&(forced==null||forced.isEmpty())){
-            List<Entry> pp=new ArrayList<>();
-            for(Entry e:jp)if(phraseCount.getOrDefault(e.word,0)>=2)pp.add(e);
-            for(Entry e:phrasePredict(code,true,2))
-                if(!pp.contains(e))pp.add(e);
-            pp.sort((a,b)->Integer.compare(
-                phraseCount.getOrDefault(b.word,0),
-                phraseCount.getOrDefault(a.word,0)));
-            int reserved=0;
-            for(Entry e:pp){
-                if(reserved>=3)break;
-                if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
-            }
-        }
+        // unified front block (forced syllable = explicit choice,
+        // personal prediction must not fight it)
+        if(forced==null||forced.isEmpty()){
+            for(String t:frontBlock(code,true,decodeText))
+                cand.putIfAbsent(t,new Cand(t,code.length()));
+        }else if(decodeText!=null)
+            cand.put(decodeText,new Cand(decodeText,code.length()));
         if(best.isEmpty()||code.length()<=3){
             int reserved=0;
             for(Entry e:jp){

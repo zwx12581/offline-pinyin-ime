@@ -209,6 +209,32 @@ public class PhraseTest{
       check(a1>=1&&a1<a2&&a2<a3&&a3<=5,"26key "+py+" freq order front");
     }
 
+    // 8d) unified ordering: phrase vs word by personal count
+    Engine e6=new Engine();e6.load(new FileInputStream(a[0]));
+    e6.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
+    for(int i=0;i<20;i++)say(e6,new String[][]{{"我到家了","wo dao jia le"}});
+    for(int i=0;i<5;i++)e6.learn("我");
+    List<String> u1=e6.candidates("wo","",30),u2=e6.candidates9("96","",30);
+    System.out.println("phrase20 vs 我5 wo="+u1.subList(0,3)+" 96="+u2.subList(0,3));
+    check(rank(u1,"我到家了")<rank(u1,"我")&&rank(u2,"我到家了")<rank(u2,"我"),
+      "unified: phrase20 before 我5 both keyboards");
+    Engine e7=new Engine();e7.load(new FileInputStream(a[0]));
+    e7.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
+    for(int i=0;i<20;i++)say(e7,new String[][]{{"我到家了","wo dao jia le"}});
+    for(int i=0;i<30;i++)e7.learn("我");
+    List<String> u3=e7.candidates("wo","",30),u4=e7.candidates9("96","",30);
+    System.out.println("phrase20 vs 我30 wo="+u3.subList(0,3)+" 96="+u4.subList(0,3));
+    check(rank(u3,"我")==1&&rank(u3,"我到家了")==2
+       &&rank(u4,"我")==1&&rank(u4,"我到家了")==2,
+      "unified: 我30 before phrase20 both keyboards");
+    // personal word interleaves by count: 我的10 between phrases
+    for(int i=0;i<10;i++)e6.learn("我的");
+    for(int i=0;i<3;i++)say(e6,new String[][]{{"我到公司了","wo dao gong si le"}});
+    List<String> u5=e6.candidates("wd","",30);
+    System.out.println("wd unified="+u5.subList(0,Math.min(5,u5.size())));
+    check(rank(u5,"我到家了")==1&&rank(u5,"我的")==2&&rank(u5,"我到公司了")==3,
+      "unified: phrase20 > 我的10 > phrase3");
+
     // 9) regression after learning
     check(rank(e.candidates9("64426","",30),"你好")==1,"after: 64426 你好 #1");
     check(rank(e.candidates9("996","",30),"谢谢你")==1,"after: 996 谢谢你 #1");
