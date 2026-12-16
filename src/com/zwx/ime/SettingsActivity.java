@@ -245,7 +245,7 @@ public class SettingsActivity extends Activity{
             if(req==11){
                 StringBuilder sb=new StringBuilder();
                 sb.append("IME-BACKUP-V1\n");
-                for(String k:new String[]{"userWords","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib","kbHeight","hwAutoCommit","hwAutoDelayMs"}){
+                for(String k:new String[]{"userWords","userWordPy","userPhrases","phrases","theme","nine","fuzzyZCS","fuzzyNL","fuzzyNasal","fuzzyFH","sound","vib","kbHeight","hwAutoCommit","hwAutoDelayMs"}){
                     Object v=sp.getAll().get(k);
                     if(v!=null)sb.append(k).append("=").append(String.valueOf(v).replace("\n"," ")).append("\n");
                 }
@@ -272,7 +272,7 @@ public class SettingsActivity extends Activity{
                     int eq=line.indexOf('=');if(eq<0)continue;
                     String k=line.substring(0,eq),v=line.substring(eq+1);
                     switch(k){
-                        case "userWords": case "phrases": ed.putString(k,v);break;
+                        case "userWords": case "userWordPy": case "userPhrases": case "phrases": ed.putString(k,v);break;
                         case "theme": case "vib": case "kbHeight": try{ed.putInt(k,Integer.parseInt(v.trim()));}catch(Exception ignored){}break;
                         case "nine": case "fuzzyZCS": case "fuzzyNL": case "fuzzyNasal": case "fuzzyFH": case "sound":
                             ed.putBoolean(k,Boolean.parseBoolean(v.trim()));break;
@@ -298,6 +298,16 @@ public class SettingsActivity extends Activity{
                 words.merge(p[0],Integer.parseInt(p[1]),Integer::sum);
             }catch(Exception ignored){}
         }
+        // personal learned phrases (v2.7.11) with stored readings
+        Map<String,String> phrasePyOf=new HashMap<>();
+        for(String kv:sp.getString("userPhrases","").split(";")){
+            int eq=kv.indexOf('=');if(eq<0)continue;
+            String[] v=kv.substring(eq+1).split(":");
+            if(v.length!=2)continue;
+            try{words.merge(kv.substring(0,eq),Integer.parseInt(v[0]),Integer::sum);
+                phrasePyOf.put(kv.substring(0,eq),v[1].replace("'"," "));}
+            catch(Exception ignored){}
+        }
         for(String ph:sp.getString("phrases","").split("\u0002"))
             if(!ph.trim().isEmpty())words.merge(ph.trim(),1,Integer::sum);
         // pinyin lookup: stream the bundled lexicon once, keep only
@@ -319,7 +329,7 @@ public class SettingsActivity extends Activity{
         }catch(Exception ignored){/* export still works, pinyin may be blank */}
         List<String[]> rows=new ArrayList<>(); // word, pinyin(spaced), freq
         for(Map.Entry<String,Integer> e:words.entrySet()){
-            String w=e.getKey(),py=pyOf.get(w);
+            String w=e.getKey(),py=phrasePyOf.getOrDefault(w,pyOf.get(w));
             if(py==null){
                 if(w.matches("[A-Za-z][A-Za-z' ]*"))py=w.toLowerCase(Locale.ROOT);
                 else{

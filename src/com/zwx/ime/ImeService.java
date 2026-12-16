@@ -568,11 +568,22 @@ public class ImeService extends InputMethodService{
         engine.fuzzyNasal=sp.getBoolean("fuzzyNasal",true);
         engine.fuzzyFH=sp.getBoolean("fuzzyFH",false);
     }
+    private volatile boolean userLoaded=false;
     private void loadUser(){
         Map<String,Integer> m=new HashMap<>();
         String s=Prefs.sp(this).getString("userWords","");
         for(String kv:s.split(";")){String[] p=kv.split("=");if(p.length==2)try{m.put(p[0],Integer.parseInt(p[1]));}catch(Exception ignored){}}
         engine.setUserCount(m);
+        // personal phrases (v2.7.11): word=count:wo'dao'jia'le;...
+        Map<String,Integer> pc=new HashMap<>();Map<String,String> pp=new HashMap<>();
+        for(String kv:Prefs.sp(this).getString("userPhrases","").split(";")){
+            int eq=kv.indexOf('=');if(eq<0)continue;
+            String[] v=kv.substring(eq+1).split(":");
+            if(v.length!=2)continue;
+            try{pc.put(kv.substring(0,eq),Integer.parseInt(v[0]));pp.put(kv.substring(0,eq),v[1]);}
+            catch(Exception ignored){}
+        }
+        engine.setPhrases(pc,pp);
         // user-created words with their pinyin (逐字选词组词）: re-insert
         // as real entries so they are direct candidates after restart
         String up=Prefs.sp(this).getString("userWordPy","");
@@ -582,16 +593,26 @@ public class ImeService extends InputMethodService{
             String[] syls=p[1].split("'");
             if(syls.length==p[0].length())engine.addUserWord(p[0],syls);
         }
+        userLoaded=true;
     }
     private void saveUser(){
+        if(!userLoaded)return; // never wipe prefs before loadUser ran
         StringBuilder sb=new StringBuilder();
         for(Map.Entry<String,Integer> e:engine.userCounts().entrySet())
             sb.append(e.getKey()).append("=").append(e.getValue()).append(";");
         StringBuilder ub=new StringBuilder();
         for(Map.Entry<String,String> e:engine.userWordPinyin().entrySet())
             ub.append(e.getKey()).append("=").append(e.getValue()).append(";");
+        StringBuilder pb=new StringBuilder();
+        Map<String,String> pp=engine.phrasePinyin();
+        for(Map.Entry<String,Integer> e:engine.phraseCounts().entrySet()){
+            String py=pp.get(e.getKey());if(py==null)continue;
+            pb.append(e.getKey()).append("=").append(e.getValue())
+              .append(":").append(py).append(";");
+        }
         Prefs.sp(this).edit().putString("userWords",sb.toString())
-            .putString("userWordPy",ub.toString()).apply();
+            .putString("userWordPy",ub.toString())
+            .putString("userPhrases",pb.toString()).apply();
     }
     // ---------- feedback ----------
     private void feedback(){
@@ -844,6 +865,20 @@ public class ImeService extends InputMethodService{
         else refreshCandidates();
     }
     private InputConnection ic(){return getCurrentInputConnection();}
+    // Personal phrase learning (v2.7.11): every committed Chinese
+    // sequence feeds Engine's run buffer; punctuation / space /
+    // newline / English / digits break the run and count it.
+    // pick() feeds with the syllables actually typed (polyphones
+    // keep the reading used); commit() feeds the rest (handwriting
+    // / voice / association) with lexicon readings. Password
+    // fields never feed. All local, nothing uploaded.
+    private String phraseFedText=null;private long phraseFedAt=0;
+    private void feedPhrase(String text,String[] syl){
+        if(passwordField||text==null)return;
+        if(syl!=null){engine.noteCommittedPhrase(text,syl,System.currentTimeMillis());
+            phraseFedText=text;phraseFedAt=System.currentTimeMillis();}
+    }
+    private void breakPhrase(){engine.breakPhraseRun();saveUser();}
     private void commit(String text){
         if(ic()!=null){ic().commitText(text,1);composingShown=false;}
         lastCommitAt=System.currentTimeMillis();
@@ -856,6 +891,15 @@ public class ImeService extends InputMethodService{
             showEmailSuffixes();
         }
         if(passwordField)return; // never learn/record in password fields
+        // phrase run: Han continues it, anything else breaks+counts
+        boolean han=text.length()>=1&&text.charAt(0)>0x4e00&&text.length()<=24
+            &&text.chars().allMatch(c->c>=0x4e00&&c<=0x9fff);
+        if(han){
+            boolean fed=text.equals(phraseFedText)
+                &&System.currentTimeMillis()-phraseFedAt<2000;
+            phraseFedText=null;
+            if(!fed)feedPhrase(text,engine.syllablesOf(text));
+        }else breakPhrase();
         if(text.length()>=1&&text.charAt(0)>0x4e00){
             boolean known=false;
             for(Seg e:recentSegs)if(e.text.equals(text)){known=true;break;}
@@ -1150,7 +1194,8 @@ public class ImeService extends InputMethodService{
         if(composing.length()==0){
             // association / swipe pick: no typed code, derive pinyin
             // so the segment can still be re-picked later
-            if(!english)recordSeg(cand.text,engine.pinyinOf(cand.text),false,0);
+            if(!english){recordSeg(cand.text,engine.pinyinOf(cand.text),false,0);
+                feedPhrase(cand.text,engine.syllablesOf(cand.text));}
             commit(cand.text);setComp("");refreshCandidates();return;
         }
         int consumed=cand.consumed;
@@ -1172,7 +1217,8 @@ public class ImeService extends InputMethodService{
                 }
                 boolean ok=true;
                 for(String sy:syls)if(sy.isEmpty()||!Engine.isLegalSyllable(sy))ok=false;
-                if(ok){sessionPickText.append(cand.text);sessionPickSyl.addAll(Arrays.asList(syls));}
+                if(ok){sessionPickText.append(cand.text);sessionPickSyl.addAll(Arrays.asList(syls));
+                    feedPhrase(cand.text,syls);} // actual typed reading
                 else clearSessionPick();
             }
         }
@@ -2312,6 +2358,7 @@ public class ImeService extends InputMethodService{
     }
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
+        breakPhrase(); // switching app/field ends the sentence run
         cancelHwAuto();
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;
         cancelReselect(false); // recentSegs kept: reselect must survive editor restarts

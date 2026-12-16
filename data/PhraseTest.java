@@ -1,0 +1,146 @@
+// Personal phrase jianpin learning test (v2.7.11, 2026-12-16):
+// every repeated committed Chinese sequence (3-12 chars whole,
+// longer via substrings) becomes reachable by initials from its
+// 2nd occurrence, whatever segmentation it was committed in.
+// Run from repo root:
+//   javac -encoding UTF-8 -d /tmp/ptest src/com/zwx/ime/Engine.java data/PhraseTest.java
+//   java -Dfile.encoding=UTF-8 -cp /tmp/ptest PhraseTest app/assets/lexicon.tsv.gz std
+//   java -Dfile.encoding=UTF-8 -cp /tmp/ptest PhraseTest /tmp/lex-rimeice.gz rimeice
+import com.zwx.ime.*;
+import java.io.*;
+import java.util.*;
+public class PhraseTest{
+  static int fail=0;
+  static void check(boolean ok,String msg){
+    System.out.println((ok?"PASS ":"FAIL ")+msg); if(!ok)fail++;
+  }
+  static int rank(List<String> l,String w){int i=l.indexOf(w);return i<0?-1:i+1;}
+  static long now=1000000L;
+  /** Simulate committing segments then sentence end (punctuation). */
+  static void say(Engine e,String[][] segs){
+    for(String[] s:segs){now+=1000;e.noteCommittedPhrase(s[0],s[1].split(" "),now);}
+    e.breakPhraseRun();
+  }
+  public static void main(String[] a)throws Exception{
+    String label=a.length>1?a[1]:"";
+    Engine e=new Engine();
+    e.load(new FileInputStream(a[0]));
+    e.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
+    System.out.println("== "+label+" size="+e.size());
+
+    // regression baseline before learning
+    check(rank(e.candidates9("64426","",30),"你好")==1,"64426 你好 #1");
+    check(rank(e.candidates9("996","",30),"谢谢你")==1,"996 谢谢你 #1");
+    List<String> xiang=e.candidates9("94264","",30);
+    check(rank(xiang,"想")>=1&&rank(xiang,"想")<=3&&rank(xiang,"向")>=1&&rank(xiang,"向")<=3,
+      "94264 想/向 front "+xiang.subList(0,Math.min(5,xiang.size())));
+    List<String> tan=e.candidates9("826","",30);
+    check(rank(tan,"谈")>=1&&rank(tan,"谈")<=3&&rank(tan,"弹")>=1&&rank(tan,"弹")<=8,
+      "826 谈/弹 front "+tan.subList(0,Math.min(8,tan.size())));
+
+    // 1) threshold: once = not first, twice = top3 both keyboards
+    say(e,new String[][]{{"我到家了","wo dao jia le"}});
+    int r1=rank(e.candidates9("9355","",30),"我到家了");
+    System.out.println("我到家了 x1 9355 rank="+r1+" top3="+e.candidates9("9355","",30).subList(0,3));
+    check(r1!=1,"once: 我到家了 not #1 (9355)");
+    // 2) different segmentation merges: word-by-word, then char-by-char
+    say(e,new String[][]{{"我到","wo dao"},{"家了","jia le"}});
+    int r9=rank(e.candidates9("9355","",30),"我到家了");
+    int r26=rank(e.candidates("wdjl","",30),"我到家了");
+    System.out.println("我到家了 x2 (diff segmentation) 9355 rank="+r9+" wdjl rank="+r26
+      +" top3="+e.candidates9("9355","",30).subList(0,3));
+    check(r9>=1&&r9<=3&&r26>=1&&r26<=3,"twice merged: 我到家了 top3 both");
+    say(e,new String[][]{{"我","wo"},{"到","dao"},{"家","jia"},{"了","le"}});
+    check(e.phraseCounts().getOrDefault("我到家了",0)==3,"count merges across segmentations =3");
+    boolean consumed=false;
+    for(Engine.Cand c:e.candidates9C("9355","",30))
+      if(c.text.equals("我到家了"))consumed=(c.consumed==4);
+    check(consumed,"9355 我到家了 consumed=4 (no residual)");
+
+    // 3) another phrase + polyphone reading kept （银行 hang, not xing)
+    say(e,new String[][]{{"明天见","ming tian jian"}});
+    say(e,new String[][]{{"明天","ming tian"},{"见","jian"}});
+    int rm=rank(e.candidates9("685","",30),"明天见");
+    System.out.println("明天见 685 rank="+rm+" top3="+e.candidates9("685","",30).subList(0,3));
+    check(rm>=1&&rm<=3,"明天见 685 top3");
+    say(e,new String[][]{{"我去银行","wo qu yin hang"}});
+    say(e,new String[][]{{"我去","wo qu"},{"银行","yin hang"}});
+    int rh=rank(e.candidates("wqyh","",30),"我去银行");
+    int rx=rank(e.candidates("wqyx","",30),"我去银行");
+    System.out.println("我去银行 wqyh rank="+rh+" wqyx rank="+rx);
+    check(rh>=1&&rh<=3&&rx!=1,"polyphone: hang reading learned, xing not");
+
+    // 4) long habitual sentence 10 chars, whole-phrase initials
+    String[][] lon={{"我现在在路上了马上到","wo xian zai zai lu shang le ma shang dao"}};
+    say(e,lon);
+    say(e,new String[][]{{"我现在","wo xian zai"},{"在路上","zai lu shang"},{"了","le"},{"马上到","ma shang dao"}});
+    String code="9999575673"; // w x z z l s l m s d
+    int rl=rank(e.candidates9(code,"",30),"我现在在路上了马上到");
+    int rl26=rank(e.candidates("wxzzlslmsd","",30),"我现在在路上了马上到");
+    System.out.println("long 我现在在路上了马上到 9key rank="+rl+" 26 rank="+rl26
+      +" top3="+e.candidates9(code,"",30).subList(0,Math.min(3,e.candidates9(code,"",30).size())));
+    check(rl>=1&&rl<=3&&rl26>=1&&rl26<=3,"10-char sentence jianpin top3 both");
+
+    // 5) >12 chars: repeated substring chunk learned
+    String[][] xl={{"今天晚上我们一起去吃饭吧好吗",
+      "jin tian wan shang wo men yi qi qu chi fan ba hao ma"}};
+    say(e,xl);say(e,xl);
+    int rc=rank(e.candidates9("9697723","",30),"我们一起去吃饭"); // w m y q q c f
+    System.out.println(">12 chunk 我们一起去吃饭 9697723 rank="+rc
+      +" count="+e.phraseCounts().getOrDefault("我们一起去吃饭",0));
+    check(rc>=1&&rc<=3,">12 sentence substring chunk top3");
+
+    // 6) punctuation break: cross-sentence concat never learned
+    Engine e2=new Engine();e2.load(new FileInputStream(a[0]));
+    for(int i=0;i<3;i++){
+      say(e2,new String[][]{{"我到","wo dao"}});   // sentence 1 ends
+      say(e2,new String[][]{{"家了","jia le"}});   // sentence 2
+    }
+    check(!e2.phraseCounts().containsKey("我到家了"),
+      "cross-sentence 我到+家了 not learned");
+    // gap >30s also breaks
+    now+=1000;e2.noteCommittedPhrase("明天",new String[]{"ming","tian"},now);
+    now+=60000;e2.noteCommittedPhrase("见",new String[]{"jian"},now);
+    e2.breakPhraseRun();
+    check(!e2.phraseCounts().containsKey("明天见"),">30s gap breaks run");
+
+    // 7) persistence round-trip (counts+readings -> fresh engine)
+    Engine e3=new Engine();e3.load(new FileInputStream(a[0]));
+    e3.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
+    e3.setPhrases(e.phraseCounts(),e.phrasePinyin());
+    int rp=rank(e3.candidates9("9355","",30),"我到家了");
+    int rpl=rank(e3.candidates9(code,"",30),"我现在在路上了马上到");
+    System.out.println("after reload 我到家了 rank="+rp+" long rank="+rpl);
+    check(rp>=1&&rp<=3&&rpl>=1&&rpl<=3,"persistence round-trip top3");
+
+    // 8) cap: flooding one-off phrases evicts lowest, keeps frequent
+    Engine e4=new Engine();e4.load(new FileInputStream(a[0]));
+    say(e4,new String[][]{{"我到家了","wo dao jia le"}});
+    say(e4,new String[][]{{"我到家了","wo dao jia le"}});
+    say(e4,new String[][]{{"我到家了","wo dao jia le"}});
+    String chars="的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指几九区强放决西被干做必战先回则任取据处队南给色光门即保治北造百规热领七海口东导器压志世金增争济阶油思术极交受联什认六共权收证改清己美再采转更单风切打白教速花带安场身车例真务具万每目至达走积示议声报斗完类八离华名确才科张信马节话米整空元况今集温传土许步群广石记需段研界拉林律叫且究观越织装影算低持音众书布复容儿须际商非验连断深难近矿千周委素技备半办青省列习响约支般史感劳便团往酸历市克何除消构府称太准精值号率族维划选标写存候毛亲快效斯院查江型眼王按格养易置派层片始却专状育厂京识适属圆包火住调满县局照参红细引听该铁价严龙飞";
+    int made=0;
+    outer:
+    for(int i=0;i<chars.length();i++)for(int j=0;j<chars.length();j++){
+      String w=""+chars.charAt(i)+chars.charAt(j)+"了";
+      if(w.equals("我到家了"))continue;
+      String[] syl=e4.syllablesOf(w);if(syl==null)continue;
+      say(e4,new String[][]{{w,String.join(" ",syl)}});
+      if(++made>=2600)break outer;
+    }
+    System.out.println("cap: phrases="+e4.phraseCounts().size()
+      +" 我到家了 count="+e4.phraseCounts().getOrDefault("我到家了",0));
+    check(e4.phraseCounts().size()<=2000
+      &&e4.phraseCounts().getOrDefault("我到家了",0)==3,
+      "cap 2000, frequent phrase kept");
+
+    // 9) regression after learning
+    check(rank(e.candidates9("64426","",30),"你好")==1,"after: 64426 你好 #1");
+    check(rank(e.candidates9("996","",30),"谢谢你")==1,"after: 996 谢谢你 #1");
+    List<String> t2=e.candidates9("826","",30);
+    check(rank(t2,"谈")>=1&&rank(t2,"谈")<=3,"after: 826 谈 front");
+
+    System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
+    if(fail>0)System.exit(1);
+  }
+}
