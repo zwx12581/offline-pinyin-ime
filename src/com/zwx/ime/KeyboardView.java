@@ -977,12 +977,19 @@ public class KeyboardView extends View{
                         // only (composing, or last committed sentence),
                         // never earlier text. Single tap stays DEL.
                         repeatDelFired=false;
-                        repeatDel=new Runnable(){public void run(){
-                            repeatDelFired=true;
-                            if(listener!=null)listener.onKey("DEL_LONG");
-                            handler.postDelayed(this,90);
-                        }};
-                        handler.postDelayed(repeatDel,450);
+                        repeatDel=new Runnable(){
+                            int n=0;
+                            public void run(){
+                                repeatDelFired=true;
+                                if(listener!=null)listener.onKey("DEL_LONG");
+                                // hold-to-delete accelerates: 90ms -> 25ms
+                                // per step, until the finger lifts or the
+                                // input box is empty (service side)
+                                n++;
+                                handler.postDelayed(this,Math.max(25,90-n*3));
+                            }
+                        };
+                        handler.postDelayed(repeatDel,400);
                     }else if(code.equals("SPACE")){
                         // tap = space; long-press = voice input
                         // (SenseVoice offline): hold to talk, release
