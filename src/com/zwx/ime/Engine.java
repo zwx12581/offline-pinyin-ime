@@ -1582,6 +1582,29 @@ public class Engine {
             cand.putIfAbsent(sb.toString(),new Cand(sb.toString(),len));
         }
     }
+    /** Exact full-input multi-syllable words （额度 under 338/edu)
+     *  right after the front block, before jianpin reserved slots
+     *  and prefix tiers: a word whose full pinyin IS the typed
+     *  input must not be buried under first-syllable tiers and
+     *  initials associations (v2.7.13 field bug: 额度 was #11
+     *  under 338 although its score nearly ties 恶毒 #1). */
+    private void addExactFullWords(LinkedHashMap<String,Cand> cand,String input,
+                                   String prev,boolean nine,Map<Integer,String> forced){
+        // one whole syllable typed alone (94264=xiang): same-code
+        // multi-syllable words （虾米） must not bury syllable chars
+        if(nine?LEGAL_CODES.contains(input):LEGAL.contains(input))return;
+        List<Entry> es=nine?(byCode==null?null:byCode.get(input)):byPy.get(input);
+        if(es==null||es.isEmpty())return;
+        List<Entry> exact=new ArrayList<>();
+        for(Entry e:es){
+            if(e.syl.length<2||e.word.length()!=e.syl.length)continue;
+            if(!entryRespectsForced(e,input.length(),forced))continue;
+            exact.add(e);
+        }
+        exact.sort((a,b)->Double.compare(score(b,prev),score(a,prev)));
+        for(int i=0;i<Math.min(6,exact.size());i++)
+            cand.putIfAbsent(exact.get(i).word,new Cand(exact.get(i).word,input.length()));
+    }
     private static String[] sylsOf(List<Entry> entries){
         List<String> out=new ArrayList<>();
         for(Entry e:entries)out.addAll(Arrays.asList(e.syl));
@@ -1663,6 +1686,7 @@ public class Engine {
         }
         for(String sym:symbolMatches(py,false,false))
             cand.putIfAbsent(sym,new Cand(sym,py.length()));
+        addExactFullWords(cand,py,prev,false,null);
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
             bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
@@ -2050,6 +2074,7 @@ public class Engine {
                 cand.putIfAbsent(sym,new Cand(sym,code.length()));
         }else if(decodeText!=null)
             cand.put(decodeText,new Cand(decodeText,code.length()));
+        addExactFullWords(cand,code,prev,true,forced);
         if(best.isEmpty()||code.length()<=3){
             int reserved=0;
             for(Entry e:jp){
@@ -2183,6 +2208,12 @@ public class Engine {
         // over wan'an'zao... shifted boundaries whenever the decoder
         // merged across a syllable edge. Incomplete tail kept whole
         // (tia, not ti'a) falls out of the tail score.
+        // incomplete-tail DP display must not override a complete
+        // decode whose word crosses the tail cut (same rule as 9-key)
+        String[] dpSegs=dpDisp.split("'");
+        if(!LEGAL.contains(dpSegs[dpSegs.length-1])
+           &&wordCrosses(dec,py.length()-dpSegs[dpSegs.length-1].length()))
+            return decDisp;
         return scoreDisp(py,dpDisp,prevBounds,prevLen)>=scoreDisp(py,decDisp,prevBounds,prevLen)
             ?dpDisp:decDisp;
     }
@@ -2346,6 +2377,21 @@ public class Engine {
     public String bestPy9(String code,String prev,Map<Integer,String> forced){
         return bestPy9(code,prev,forced,null);
     }
+    /** A multi-syllable lexicon word in the decode spans the
+     *  given code offset: word evidence that the boundary there
+     *  is wrong （额度/恶毒 e'du crossing the old de| boundary in
+     *  338). Complete coverage with word evidence beats keeping
+     *  an incomplete tail segment (de't); without word evidence
+     *  the tail stays (ming't while typing 明天）. */
+    private static boolean wordCrosses(List<Entry> dec,int cut){
+        int off=0;
+        for(Entry e:dec){
+            int end=off+e.py.length();
+            if(e.syl.length>=2&&off<cut&&end>cut)return true;
+            off=end;
+        }
+        return false;
+    }
     public String bestPy9(String code,String prev,Map<Integer,String> forced,String prevDisp){
         if(!ready||code==null||code.isEmpty())return "";
         ensureByCode();
@@ -2417,8 +2463,20 @@ public class Engine {
                 int off=0;
                 for(Entry e:dec)for(String sy:e.syl){syl.add(sy);off+=sy.length();decBounds.add(off);}
                 if(off==code.length()){
+                    // Tail preservation is for a substantial completed
+                    // syllable + new initial (ming't, jin't). A short
+                    // 1-2 letter previous segment (de/ne/ba) is just
+                    // one ambiguous reading of its keys: when a
+                    // complete decode covers the whole code, it wins
+                    // (338 e'du not de't, 633 o'de not ne'd).
+                    int prevLastLen=0;
+                    if(prevDisp!=null&&!prevDisp.isEmpty()){
+                        String[] pp=prevDisp.split("'");
+                        prevLastLen=pp[pp.length-1].length();
+                    }
                     if(prevLen9>0&&prevLen9<code.length()
-                       &&prevBounds.contains(prevLen9)&&!decBounds.contains(prevLen9))
+                       &&prevBounds.contains(prevLen9)&&!decBounds.contains(prevLen9)
+                       &&prevLastLen>=3&&!wordCrosses(dec,prevLen9))
                         tailTriggered=true;
                     else return String.join("'",syl);
                 }
@@ -2435,7 +2493,7 @@ public class Engine {
         // ONE segment" and prefer it when it scores better.
         {
             int n=code.length();
-            List<String> bestTailSyl=null;double bestTailScore=-1e18;
+            List<String> bestTailSyl=null;double bestTailScore=-1e18;int bestTailCut=-1;
             for(int tailLen=1;tailLen<=6&&tailLen<=n;tailLen++){
                 int cut=n-tailLen;
                 String tailCode=code.substring(cut);
@@ -2458,14 +2516,21 @@ public class Engine {
                     *(completeTail?1.0:(double)tailLen/comp.length());
                 double total=preScore+tailScore;
                 if(total>bestTailScore){
-                    bestTailScore=total;
+                    bestTailScore=total;bestTailCut=cut;
                     bestTailSyl=new ArrayList<>();
                     for(Entry e:pre)bestTailSyl.addAll(Arrays.asList(e.syl));
                     bestTailSyl.add(completeTail?comp:comp.substring(0,tailLen));
                 }
             }
-            if(tailTriggered&&bestTailSyl!=null)
-                return String.join("'",bestTailSyl);
+            // incomplete tail segment must not override a complete
+            // decode whose word crosses the tail cut (de't vs e'du)
+            boolean tailIncomplete=bestTailSyl!=null
+                &&!LEGAL.contains(bestTailSyl.get(bestTailSyl.size()-1));
+            if(tailIncomplete&&bestTailCut>0&&wordCrosses(best,bestTailCut))
+                bestTailSyl=null;
+            // tailTriggered alone no longer wins outright: the
+            // score comparison below decides (ming't survives on
+            // score; lei'b vs le'ha complete decode wins).
             // margin: a complete last syllable (nizaiganma) must not
             // be re-read as prefix+tail (ni'zai'gan'm)
             if(bestTailSyl!=null&&bestTailScore>fullScore-1.0)
