@@ -29,7 +29,9 @@ public class Updater{
     public interface Callback{ void onStatus(String s); }
 
     public static void check(Context ctx,Callback cb){
-        if(!Prefs.netEnabled(ctx)){cb.onStatus("联网开关关闭，未检查更新");return;}
+        // rimeice build: lexicon ships with the APK; online model update would
+        // overwrite the rime-ice lexicon with the master lexicon, so it is off.
+        if(true){cb.onStatus("雾凇版词库随安装包更新，不走在线模型更新");return;}
         SharedPreferences sp=Prefs.sp(ctx);
         if(sp.getBoolean("wifiOnly",true)){
             ConnectivityManager cm=(ConnectivityManager)ctx.getSystemService(Context.CONNECTIVITY_SERVICE);

@@ -18,7 +18,7 @@ public class SettingsActivity extends Activity{
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(48,48,48,48);
         sv.addView(root);
-        TextView title=new TextView(this); title.setText("离线拼音输入法"); title.setTextSize(24);
+        TextView title=new TextView(this); title.setText("离线拼音·雾凇"); title.setTextSize(24);
         root.addView(title);
         TextView sub=new TextView(this);
         sub.setText("拼音整句联想 · 26键/9键 · 手写 · 语音(SenseVoice) 全部本地离线运行\n模型版本："+sp.getString("modelVersion",Updater.MODEL_VERSION));
@@ -227,7 +227,7 @@ public class SettingsActivity extends Activity{
 
         root.addView(label("关于与第三方声明"));
         TextView about=new TextView(this);
-        about.setText("离线拼音输入法 v2.6.5\n"
+        about.setText("离线拼音·雾凇 v2.7.8-rimeice（雾凇词库版，可与现版双装）\n"
           +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
           +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
           +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"
