@@ -97,14 +97,16 @@ public class Engine {
     private synchronized Map<String,List<Entry>> initialsIndex(){
         if(byInitials!=null)return byInitials;
         byInitials=new HashMap<>();
-        for(Entry e:byWord.values()){
-            if(e.syl.length<2)continue;
-            StringBuilder sb=new StringBuilder();
-            for(String sy:e.syl)if(!sy.isEmpty())sb.append(sy.charAt(0));
-            byInitials.computeIfAbsent(sb.toString(),k->new ArrayList<>()).add(e);
-        }
-        for(List<Entry> l:byInitials.values())l.sort((a,b)->Double.compare(b.score,a.score));
+        for(Entry e:byWord.values())addInitials(e);
+        for(List<Entry> es:userByPy.values())for(Entry e:es)addInitials(e);
+        for(List<Entry> l:byInitials.values())l.sort((a,b)->Double.compare(b.score+jpBoost(b.word),a.score+jpBoost(a.word)));
         return byInitials;
+    }
+    private void addInitials(Entry e){
+        if(e.syl.length<2||e.word.length()!=e.syl.length)return;
+        StringBuilder sb=new StringBuilder();
+        for(String sy:e.syl){if(sy.isEmpty())return;sb.append(sy.charAt(0));}
+        byInitials.computeIfAbsent(sb.toString(),k->new ArrayList<>()).add(e);
     }
     /** span lookup: exact entries, plus fuzzy entries (penalty handled by caller via marker list) */
     private final Set<Entry> fuzzyEntries=Collections.newSetFromMap(new IdentityHashMap<>());
@@ -269,7 +271,7 @@ public class Engine {
         for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
-        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;cache9Code=null;cache9Best=null;strokeCodeByChar=null;}
+        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;byInitials9=null;cache9Code=null;cache9Best=null;strokeCodeByChar=null;}
         ready=true;
     }
 
@@ -453,6 +455,12 @@ public class Engine {
         "马克思列宁主义 ma ke si lie ning zhu yi -7.6","新民主主义革命 xin min zhu zhu yi ge ming -7.6",
         "人民英雄纪念碑 ren min ying xiong ji nian bei -7.6","中华人民共和国宪法 zhong hua ren min gong he guo xian fa -7.6",
         "中华人民共和国国务院 zhong hua ren min gong he guo guo wu yuan -7.6",
+        // v2.7.10 jianpin: common words/phrases the corpus lexicon
+        // misses （中国人） or underweights （谢谢/你好）; in code so a
+        // downloaded older lexicon cannot lose them. 谢谢你 already
+        // above (-7.2): 996 / xxn must reach it.
+        "中国人 zhong guo ren -7.4","谢谢 xie xie -7.6","你好 ni hao -7.4",
+        "明天 ming tian -7.8","朋友 peng you -7.6","谢谢大家 xie xie da jia -8.2",
         "小狗 xiao gou -7.0","小猫 xiao mao -7.0","小红 xiao hong -7.6","小明 xiao ming -7.4",
         "小张 xiao zhang -7.6","小王 xiao wang -7.6","西湖 xi hu -6.8","想你 xiang ni -6.4","爱你吗 ai ni ma -6.0","想你吗 xiang ni ma -6.2","想你啊 xiang ni a -6.4","学习啊 xue xi a -6.6","学习 xue xi -4.6","游戏 you xi -7.2",
     };
@@ -900,6 +908,12 @@ public class Engine {
             List<Entry> cl=new ArrayList<>(byCode.getOrDefault(code,Collections.emptyList()));
             cl.add(e);byCode.put(code,cl);
         }
+        // personal words must be reachable by jianpin too
+        if(byInitials!=null){addInitials(e);
+            StringBuilder sb=new StringBuilder();
+            for(String sy:syl)sb.append(sy.charAt(0));
+            byInitials.get(sb.toString()).sort((a,b)->Double.compare(b.score,a.score));}
+        if(byInitials9!=null)addInitials9(e,true);
         cache9Code=null;cache9Best=null;
     }
     private List<Entry> userEntries(String py){
@@ -1195,7 +1209,7 @@ public class Engine {
         // ba must give 把/吧/八/爸, not initials matches 不爱/变暗.
         if(py.length()>=2&&!LEGAL.contains(py)){
             List<Entry> ini=initialsIndex().get(py);
-            if(ini!=null)for(int t=0;t<Math.min(ini.size(),10);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)-3.6,py.length()});} // jianpin below full pinyin
+            if(ini!=null)for(int t=0;t<Math.min(ini.size(),40);t++){Entry e=ini.get(t);scored.add(new Object[]{e.word,score(e,prev)+jpBoost(e.word)-3.6,py.length()});} // jianpin below full pinyin
         }
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         for(Object[] o:scored){
@@ -1242,6 +1256,38 @@ public class Engine {
         return sb.toString();
     }
     private Map<String,List<Entry>> byCode;
+    /** 9-key jianpin index: initials digit code -> multi-char words
+     *  (996 -> 谢谢你 xie'xie'ni, 64 -> 你好， 947 -> 中国人）. Built
+     *  over the WHOLE lexicon (every multi-char word is reachable
+     *  by its initials), but each code keeps only its highest-
+     *  frequency entries (2-key codes are the most crowded, so
+     *  they keep more): references only, no copied strings, so
+     *  heap growth stays a few MB even on the 387k-entry lexicon
+     *  (measured in data/JianpinTest.java). */
+    private Map<String,List<Entry>> byInitials9;
+    private static final char[] KEY_OF=new char[26];
+    static{for(char c='a';c<='z';c++)KEY_OF[c-'a']=digitCode(""+c).charAt(0);}
+    private static String initialsCode9(Entry e){
+        StringBuilder sb=new StringBuilder();
+        for(String sy:e.syl){if(sy.isEmpty())return null;sb.append(KEY_OF[sy.charAt(0)-'a']);}
+        return sb.toString();
+    }
+    private void addInitials9(Entry e,boolean front){
+        if(e.syl.length<2||e.word.length()!=e.syl.length)return;
+        // Build-time/memory guard: in crowded 2-3 key codes an entry
+        // this far down the frequency list can never reach the
+        // per-code cap anyway; skipping it halves index build time
+        // on the 387k-entry lexicon. 4+ char codes are sparse, keep
+        // (almost) everything. Personal words always kept.
+        if(!front){
+            double s=e.score+jpBoost(e.word);
+            if(e.syl.length<=3&&s<-14.0)return;
+            if(e.syl.length==4&&s<-15.5)return;
+        }
+        String code=initialsCode9(e); if(code==null)return;
+        List<Entry> l=byInitials9.computeIfAbsent(code,k->new ArrayList<>());
+        if(front)l.add(0,e); else l.add(e);
+    }
     private synchronized void ensureByCode(){
         if(byCode!=null)return;
         byCode=new TreeMap<>();
@@ -1250,7 +1296,63 @@ public class Engine {
         for(List<Entry> es:userByPy.values()) for(Entry e:es)
             byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
         for(List<Entry> l:byCode.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
+        byInitials9=new HashMap<>();
+        for(Entry e:byWord.values())addInitials9(e,false);
+        for(List<Entry> es:userByPy.values())for(Entry e:es)addInitials9(e,false);
+        for(Map.Entry<String,List<Entry>> en:byInitials9.entrySet()){
+            List<Entry> l=en.getValue();
+            l.sort((a,b)->Double.compare(b.score+jpBoost(b.word),a.score+jpBoost(a.word)));
+            int cap=en.getKey().length()<=2?200:(en.getKey().length()==3?100:60);
+            if(l.size()>cap)l.subList(cap,l.size()).clear();
+        }
     }
+    /** Jianpin entries for a digit code, best first under the
+     *  current context (personal memory / bigram included). */
+    private List<Entry> jianpin9(String code,String prev){
+        ensureByCode();
+        List<Entry> l=byInitials9.get(code);
+        if(l==null||l.isEmpty())return Collections.emptyList();
+        int take=code.length()<=2?100:(code.length()==3?60:40);
+        List<Entry> out=new ArrayList<>(l.subList(0,Math.min(l.size(),take)));
+        out.sort((a,b)->Double.compare(jianpinScore9(b,prev,code),jianpinScore9(a,prev,code)));
+        return out;
+    }
+    private double jianpinScore9(Entry e,String prev,String code){
+        // Below full-pinyin candidates, and far below when the code
+        // IS one complete syllable (94264=xiang, 826=tan, 748=shu:
+        // single-syllable characters must stay in front; a 5-char
+        // initials phrase must never steal the syllable). Longer
+        // codes penalised more: they are usually sentences typed
+        // in full, not initials.
+        double pen=1.8+(LEGAL_CODES.contains(code)?2.8:0)
+                  +Math.max(0,code.length()-3)*1.2;
+        return score(e,prev)+jpBoost(e.word)-0.7*(e.word.length()-1)-pen;
+    }
+    /** A common jianpin word earns a reserved slot right after the
+     *  whole-sentence decode (996 -> 谢谢你 first, 64 -> 你好 second
+     *  after 你， 947 -> 中国人 before prefix associations). Only
+     *  for short codes or codes that are not one whole syllable:
+     *  826/748/94264 keep their syllable characters in front. */
+    private boolean jianpinReserveOk(String code,Entry e){
+        if(LEGAL_CODES.contains(code)&&code.length()>=3)return false;
+        return e.score+jpBoost(e.word)>=-8.8||userCount.containsKey(e.word);
+    }
+    /** Jianpin-only boost for everyday greeting/common words whose
+     *  corpus frequency understates how often they are typed by
+     *  initials （谢谢/你好/手机）. Applied ONLY to initials ranking
+     *  (9-key and 26-key), never to full-pinyin sentence decoding,
+     *  so whole-sentence behaviour is untouched. The two lexicons
+     *  use different score scales; a relative boost works on both
+     *  where an absolute EXTRA score cannot. */
+    private static final Map<String,Double> JP_BOOST=new HashMap<>();
+    static{
+        Object[][] b={{"谢谢",4.2},{"你好",3.6},{"手机",3.0},{"朋友",1.8},
+            {"怎么",1.6},{"现在",1.6},{"学习",1.4},{"谢谢你",1.0},{"中国",0.9},
+            {"知道",0.9},{"时间",0.8},{"工作",0.8},{"明天",0.8},{"今天",0.8},
+            {"中国人",0.8},{"没有",0.6},{"什么",0.6},{"可以",0.6},{"我们",0.6},{"他们",0.6}};
+        for(Object[] o:b)JP_BOOST.put((String)o[0],(Double)o[1]);
+    }
+    private static double jpBoost(String w){Double v=JP_BOOST.get(w);return v==null?0:v;}
     /** 9-key sentence decoding: Viterbi over digit-code segments, so a long
      *  continuous code (whole sentence typed without picking words) still
      *  yields candidates instead of an empty bar. Returns best entries. */
@@ -1388,11 +1490,30 @@ public class Engine {
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         // best whole-sentence decode first (long continuous 9-key input)
         List<Entry> best=decodeBest9(code,prev,forced);
+        // jianpin (initials): every multi-char word by first-letter
+        // keys (996=谢谢你）. Forced syllable = user tapped the left
+        // column, initials must not fight that explicit choice.
+        List<Entry> jp=(forced==null||forced.isEmpty())&&code.length()>=2
+            ?jianpin9(code,prev):Collections.emptyList();
         if(!best.isEmpty()){
             StringBuilder sb=new StringBuilder();
             for(Entry e:best)sb.append(e.word);
             cand.put(sb.toString(),new Cand(sb.toString(),code.length()));
-        }else if(code.length()>2){
+        }
+        // reserved jianpin slots: common initials words right after
+        // the whole decode, before prefix associations / tiers
+        // (which for 947 produced 一派-type nonsense ahead of 中国人）.
+        // Short codes, or no whole decode at all; a long decoded
+        // sentence keeps its tier order untouched.
+        if(best.isEmpty()||code.length()<=3){
+            int reserved=0;
+            for(Entry e:jp){
+                if(reserved>=3)break;
+                if(!jianpinReserveOk(code,e))continue;
+                if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
+            }
+        }
+        if(best.isEmpty()&&code.length()>2){
             // incomplete tail: decode longest prefix + association for the tail
             for(int cut=code.length()-1;cut>=1;cut--){
                 List<Entry> pre=decodeBest9(code.substring(0,cut),prev,forced);
@@ -1436,6 +1557,10 @@ public class Engine {
                 scored.add(new Object[]{e.word,score(e,prev)-0.4*(e.word.length()-1)+partPen,j});
             }
         }
+        // jianpin alternatives (scrollable): consumed = whole code,
+        // selecting one leaves no residual composing digits
+        for(Entry e:jp)
+            scored.add(new Object[]{e.word,jianpinScore9(e,prev,code),code.length()});
         // longer words starting with code (association, short input)
         if(code.length()>=1&&best.isEmpty()){
             int added=0;
@@ -1711,6 +1836,23 @@ public class Engine {
             if(forced!=null&&forced.containsKey(0))return forced.get(0);
             String bs=bestSameCodeSyllable(code);
             if(bs!=null)return bs;
+        }
+        // Jianpin display: no whole decode and the code cannot be
+        // an unfinished syllable (996 starts no syllable), but a
+        // common initials word matches -> bubble shows its initials
+        // (x'x'n for 谢谢你）, one letter per key so offsets align.
+        // Without this the bubble showed key letters w'w'm.
+        if((forced==null||forced.isEmpty())&&code.length()>=2&&code.length()<=4
+           &&decodeBest9(code,prev,null).isEmpty()){
+            boolean tailPossible=false;
+            for(String sy:LEGAL)if(digitCode(sy).startsWith(code)){tailPossible=true;break;}
+            if(!tailPossible)
+                for(Entry e:jianpin9(code,prev))
+                    if(jianpinReserveOk(code,e)){
+                        StringBuilder sb=new StringBuilder();
+                        for(String sy:e.syl){if(sb.length()>0)sb.append('\'');sb.append(sy.charAt(0));}
+                        return sb.toString();
+                    }
         }
         // Display pinyin = syllables of the FIRST candidate (the
         // word-lattice optimal path over the digit code directly;
