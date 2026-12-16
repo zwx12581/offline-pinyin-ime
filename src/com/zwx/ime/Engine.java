@@ -1057,6 +1057,47 @@ public class Engine {
         if(c==null||c<2)return 0;
         return 1.2+Math.min(5.5,1.8*Math.log(c)); // >=2nd use, grows with frequency
     }
+    /** Prefix prediction (v2.7.11): learned phrases whose jianpin
+     *  code (nine=true) or initials (nine=false) start with the
+     *  typed prefix, or whose full pinyin starts with it (9-key:
+     *  full digit code, >=4 digits; 26-key: >=4 letters, so one
+     *  syllable never triggers it). Most frequent first. */
+    // mode: 0 any, 1 strong (full-pinyin prefix of >=2 syllables:
+    // wodao/wodaojia/96326 -- phrase beats the half-sentence
+    // decode, that IS the requested completion), 2 weak (initials
+    // prefix 93/wd, or one syllable of full pinyin wo/96 -- phrase
+    // sits right after the whole decode, front and visible)
+    private List<Entry> phrasePredict(String key,boolean nine,int mode){
+        List<Entry> out=new ArrayList<>();
+        if(key==null||key.length()<2)return out;
+        for(Entry e:phraseEntries.values()){
+            if(phraseCount.getOrDefault(e.word,0)<2)continue;
+            boolean strong=false,weak=false;
+            if(nine){
+                String ini=initialsCode9(e);
+                if(ini!=null&&ini.length()>key.length()&&ini.startsWith(key))weak=true;
+                String full=digitCode(e.py);
+                if(full.length()>key.length()&&full.startsWith(key)){
+                    if(key.length()>=4)strong=true;else weak=true;
+                }
+            }else{
+                StringBuilder ini=new StringBuilder();
+                for(String sy:e.syl)ini.append(sy.charAt(0));
+                if(!LEGAL.contains(key)&&ini.length()>key.length()
+                   &&ini.toString().startsWith(key))weak=true;
+                if(e.py.length()>key.length()&&e.py.startsWith(key)){
+                    if(key.length()>=4)strong=true;else weak=true;
+                }
+            }
+            if(mode==1?strong:mode==2?(weak&&!strong):(strong||weak))out.add(e);
+        }
+        out.sort((a,b)->{
+            int c=Integer.compare(phraseCount.getOrDefault(b.word,0),
+                                  phraseCount.getOrDefault(a.word,0));
+            return c!=0?c:Integer.compare(a.word.length(),b.word.length());
+        });
+        return out;
+    }
     private List<Entry> phraseEntriesFor(Map<String,List<String>> idx,String key){
         List<String> ws=idx.get(key);
         if(ws==null||ws.isEmpty())return Collections.emptyList();
@@ -1280,6 +1321,10 @@ public class Engine {
         List<Entry> bestE=decodeBestEntries(py,prev);
         List<String> best=new ArrayList<>();
         for(Entry e:bestE)best.add(e.word);
+        if(!LEGAL.contains(py))for(Entry e:phrasePredict(py,false,1)){
+            cand.putIfAbsent(e.word,new Cand(e.word,py.length()));
+            if(cand.size()>=3)break;
+        }
         if(!best.isEmpty()) cand.put(String.join("",best),new Cand(String.join("",best),py.length()));
         else if(py.length()>2){
             // whole-sentence fallback: decode the longest prefix and
@@ -1306,6 +1351,12 @@ public class Engine {
                 else cand.put(head,new Cand(head,cut));
                 break;
             }
+        }
+        // personal phrase prefix prediction: right after the whole
+        // decode, before tiers (wd/wdj/wodao -> 我到家了）
+        for(Entry e:phrasePredict(py,false,2)){
+            cand.putIfAbsent(e.word,new Cand(e.word,py.length()));
+            if(cand.size()>=5)break;
         }
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
@@ -1656,33 +1707,49 @@ public class Engine {
         // column, initials must not fight that explicit choice.
         List<Entry> jp=(forced==null||forced.isEmpty())&&code.length()>=2
             ?jianpin9(code,prev):Collections.emptyList();
+        if(code.length()>=4&&!(LEGAL_CODES.contains(code)&&code.length()>=3)
+           &&(forced==null||forced.isEmpty()))
+            for(Entry e:phrasePredict(code,true,1)){
+                cand.putIfAbsent(e.word,new Cand(e.word,code.length()));
+                if(cand.size()>=3)break;
+            }
         if(!best.isEmpty()){
             StringBuilder sb=new StringBuilder();
             for(Entry e:best)sb.append(e.word);
-            cand.put(sb.toString(),new Cand(sb.toString(),code.length()));
+            cand.putIfAbsent(sb.toString(),new Cand(sb.toString(),code.length()));
         }
         // reserved jianpin slots: common initials words right after
         // the whole decode, before prefix associations / tiers
         // (which for 947 produced 一派-type nonsense ahead of 中国人）.
         // Short codes, or no whole decode at all; a long decoded
         // sentence keeps its tier order untouched.
+        // personal phrases first: exact initials (any code length,
+        // so a 10-char habitual sentence is reachable by its
+        // 10-key initials) and prefix prediction (93/935 -> the
+        // whole learned sentence), most frequent first, right
+        // after the whole-sentence decode. Never for a code that
+        // is one whole syllable (826/94264 keep their characters),
+        // never on a single key.
+        if(code.length()>=2&&!(LEGAL_CODES.contains(code)&&code.length()>=3)
+           &&(forced==null||forced.isEmpty())){
+            List<Entry> pp=new ArrayList<>();
+            for(Entry e:jp)if(phraseCount.getOrDefault(e.word,0)>=2)pp.add(e);
+            for(Entry e:phrasePredict(code,true,2))
+                if(!pp.contains(e))pp.add(e);
+            pp.sort((a,b)->Integer.compare(
+                phraseCount.getOrDefault(b.word,0),
+                phraseCount.getOrDefault(a.word,0)));
+            int reserved=0;
+            for(Entry e:pp){
+                if(reserved>=3)break;
+                if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
+            }
+        }
         if(best.isEmpty()||code.length()<=3){
             int reserved=0;
             for(Entry e:jp){
                 if(reserved>=3)break;
                 if(!jianpinReserveOk(code,e))continue;
-                if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
-            }
-        }
-        // personal phrases (repeated >=2) get a reserved slot right
-        // after the whole-sentence decode even for long codes, so
-        // a 10-char habitual sentence is reachable by its 10-key
-        // initials; never for a code that is one whole syllable
-        if(!(LEGAL_CODES.contains(code)&&code.length()>=3)){
-            int reserved=0;
-            for(Entry e:jp){
-                if(reserved>=2)break;
-                if(phraseCount.getOrDefault(e.word,0)<2)continue;
                 if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
             }
         }
@@ -2231,6 +2298,20 @@ public class Engine {
             return new ArrayList<>(Arrays.asList("我","你","这","那","好","谢谢","好的","没问题","在吗","集合","走","来")
                 .subList(0,Math.min(limit,12)));
         Map<String,Double> best=new HashMap<>();
+        // (0) personal phrase completion: committed tail is the
+        // start of a learned phrase -> offer its remainder first
+        // （选了「我到」-> 联想「家了」补全整句）
+        for(Entry e:phraseEntries.values()){
+            int c=phraseCount.getOrDefault(e.word,0);
+            if(c<2)continue;
+            for(int k=Math.min(6,Math.min(prev.length(),e.word.length()-1));k>=1;k--){
+                if(e.word.startsWith(prev.substring(prev.length()-k))){
+                    String suf=e.word.substring(k);
+                    best.merge(suf,12.0+2.0*Math.log(c)+0.3*k,Math::max);
+                    break;
+                }
+            }
+        }
         // (1) bigram next-word: longer context match weighs more
         for(int k=Math.min(3,prev.length());k>=1;k--){
             String tail=prev.substring(prev.length()-k);
@@ -2283,7 +2364,7 @@ public class Engine {
         List<Object[]> scored=new ArrayList<>();
         for(Map.Entry<String,Double> en:best.entrySet()){
             String w=en.getKey();
-            if(w.isEmpty()||w.length()>4)continue;
+            if(w.isEmpty()||w.length()>10)continue; // phrase remainders can be long
             boolean han=true;
             for(char c:w.toCharArray())if(c<0x4e00||c>0x9fff){han=false;break;}
             if(!han)continue;
