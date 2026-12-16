@@ -134,6 +134,56 @@ public class PhraseTest{
       &&e4.phraseCounts().getOrDefault("我到家了",0)==3,
       "cap 2000, frequent phrase kept");
 
+    // 8b) prefix prediction: first initials keys predict whole phrase
+    // （我到家了 learned x3 above; add same-prefix phrase x2)
+    say(e,new String[][]{{"我到了吗","wo dao le ma"}});
+    say(e,new String[][]{{"我到了","wo dao le"},{"吗","ma"}});
+    for(String pc:new String[]{"93","935"}){
+      List<String> l=e.candidates9(pc,"",30);
+      System.out.println("prefix "+pc+" 我到家了 rank="+rank(l,"我到家了")
+        +" top4="+l.subList(0,Math.min(4,l.size())));
+      check(rank(l,"我到家了")>=1&&rank(l,"我到家了")<=3,"prefix "+pc+" phrase top3");
+    }
+    for(String py:new String[]{"wd","wdj"}){
+      List<String> l=e.candidates(py,"",30);
+      System.out.println("prefix "+py+" 我到家了 rank="+rank(l,"我到家了")
+        +" top4="+l.subList(0,Math.min(4,l.size())));
+      check(rank(l,"我到家了")>=1&&rank(l,"我到家了")<=3,"prefix "+py+" phrase top3");
+    }
+    // same prefix: more frequent （我到家了 x3) before 我到了吗 x2
+    List<String> wd=e.candidates("wd","",30);
+    check(rank(wd,"我到家了")>=1&&rank(wd,"我到了吗")>rank(wd,"我到家了"),
+      "same-prefix frequency order wd");
+    // full-pinyin prefix: wodao (26) and its 9-key code 96326
+    List<String> fp=e.candidates("wodao","",30);
+    List<String> fp9=e.candidates9("96326","",30);
+    System.out.println("fullpy wodao rank="+rank(fp,"我到家了")+" top3="+fp.subList(0,3)
+      +" | 9key 96326 rank="+rank(fp9,"我到家了")+" top3="+fp9.subList(0,3));
+    check(rank(fp,"我到家了")==1,"wodao phrase #1 (beats half decode)");
+    check(rank(fp9,"我到家了")==1,"96326 phrase #1 (beats half decode)");
+    // full-pinyin prefix tiers, both keyboards, vs jianpin prefix
+    String[][] tiers={{"wo","96"},{"wodao","96326"},{"wodaojia","96326542"}};
+    for(String[] t:tiers){
+      List<String> l26=e.candidates(t[0],"",30);
+      List<String> l9=e.candidates9(t[1],"",30);
+      System.out.println("fullpy "+t[0]+" rank="+rank(l26,"我到家了")
+        +" top3="+l26.subList(0,3)+" | 9key "+t[1]+" rank="+rank(l9,"我到家了")
+        +" top3="+l9.subList(0,3));
+      if(t[0].equals("wo"))
+        check(rank(l26,"我到家了")>=1&&rank(l26,"我到家了")<=4
+           &&rank(l9,"我到家了")>=1&&rank(l9,"我到家了")<=4,
+           "wo/96 phrase front-visible");
+      else
+        check(rank(l26,"我到家了")==1&&rank(l9,"我到家了")==1,
+           t[0]+"/"+t[1]+" phrase #1");
+    }
+    // association completion after committing phrase head
+    List<String> assoc=e.associate("我到",10);
+    System.out.println("associate 我到 -> "+assoc.subList(0,Math.min(4,assoc.size())));
+    check(rank(assoc,"家了")==1,"associate completes 家了 #1");
+    // single key: no phrase flood
+    check(rank(e.candidates9("9","",30),"我到家了")!=1,"single key 9 no phrase #1");
+
     // 9) regression after learning
     check(rank(e.candidates9("64426","",30),"你好")==1,"after: 64426 你好 #1");
     check(rank(e.candidates9("996","",30),"谢谢你")==1,"after: 996 谢谢你 #1");
