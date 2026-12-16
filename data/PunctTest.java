@@ -1,5 +1,5 @@
 // Auto-punctuation + symbol candidates + long-press narrowing
-// test (v2.7.12, 2026-12-16).
+// test (v2.7.12; v2.7.15 symbols rank second, Han first).
 // Run from repo root:
 //   javac -encoding UTF-8 -d /tmp/ptest src/com/zwx/ime/Engine.java \
 //     src/com/zwx/ime/SelectionNarrower.java data/PunctTest.java
@@ -77,25 +77,27 @@ public class PunctTest{
     e.autoPunct=true;
 
     // 2) symbol by name: jianpin + full pinyin, both keyboards
-    check(rank(e.candidates("gth","",30),"！")==1,"gth -> ！ #1");
-    check(rank(e.candidates("gantanha"+"o","",30),"！")==1,"gantanha"+"o -> ！ #1");
-    check(rank(e.candidates("wenhao","",30),"？")==1,"wenhao -> ？ #1");
-    check(rank(e.candidates("wh","",30),"？")>=1&&rank(e.candidates("wh","",30),"？")<=3,"wh -> ？ front");
-    check(rank(e.candidates("juhao","",30),"。")==1,"juhao -> 。 #1");
-    check(rank(e.candidates("douhao","",30),"，")==1,"douhao -> ， #1");
-    check(rank(e.candidates("shengluehao","",30),"……")==1,"shengluehao -> …… #1");
-    check(rank(e.candidates("kuohao","",30),"（）")==1,"kuohao -> （） #1");
-    check(rank(e.candidates9("484","",30),"！")==1,"9-key 484 (gth) -> ！ #1");
-    check(rank(e.candidates9("936426","",30),"？")==1,"9-key wenhao code -> ？ #1");
+    List<String> gth=e.candidates("gth","",30);System.out.println("gth top4="+gth.subList(0,Math.min(4,gth.size())));
+    check(rank(gth,"感叹号")==1&&rank(gth,"！")==2,"gth -> 感叹号 #1, ！ #2");
+    check(rank(e.candidates("gantanhao","",30),"感叹号")==1&&rank(e.candidates("gantanhao","",30),"！")==2,"gantanhao -> 感叹号 #1, ！ #2");
+    check(rank(e.candidates("wenhao","",30),"问号")==1&&rank(e.candidates("wenhao","",30),"？")==2,"wenhao -> 问号 #1, ？ #2");
+    check(rank(e.candidates("wh","",30),"？")>=2&&rank(e.candidates("wh","",30),"？")<=3,"wh -> Han #1, ？ #2-3");
+    check(rank(e.candidates("juhao","",30),"句号")==1&&rank(e.candidates("juhao","",30),"。")==2,"juhao -> 句号 #1, 。 #2");
+    check(rank(e.candidates("douhao","",30),"逗号")==1&&rank(e.candidates("douhao","",30),"，")==2,"douhao -> 逗号 #1, ， #2");
+    check(rank(e.candidates("shengluehao","",30),"省略号")==1&&rank(e.candidates("shengluehao","",30),"……")==2,"shengluehao -> 省略号 #1, …… #2");
+    check(rank(e.candidates("kuohao","",30),"括号")==1&&rank(e.candidates("kuohao","",30),"（）")==2,"kuohao -> 括号 #1, （） #2");
+    List<String> g9=e.candidates9("484","",30);System.out.println("484 top4="+g9.subList(0,Math.min(4,g9.size())));
+    check(rank(g9,"感叹号")==1&&rank(g9,"！")==2,"9-key 484 -> 感叹号 #1, ！ #2");
+    check(rank(e.candidates9("936426","",30),"问号")==1&&rank(e.candidates9("936426","",30),"？")==2,"9-key wenhao -> 问号 #1, ？ #2");
     // prefix of symbol name still offers symbol
-    check(rank(e.candidates("gantan","",30),"！")>=1,"gantan prefix -> ！ present");
+    check(rank(e.candidates("gantan","",30),"！")>=2,"gantan prefix -> Han #1, ！ present after");
 
     // association row carries punctuation, mood first
     List<String> aq=e.associate("你吃饭了吗",12);
     System.out.println("assoc 你吃饭了吗 top5="+aq.subList(0,Math.min(5,aq.size())));
-    check(rank(aq,"？")==1,"assoc after question: ？ first");
+    check(rank(aq,"？")==2&&!aq.get(0).equals("？"),"assoc after question: Han first, ？ second");
     List<String> ad=e.associate("我到家了",12);
-    check(rank(ad,"。")>=1&&rank(ad,"。")<=3,"assoc after statement: 。 front");
+    check(rank(ad,"。")>=2&&rank(ad,"。")<=3,"assoc after statement: Han first, 。 #2-3");
     List<String> ac=e.associate("我到",12);
     System.out.println("assoc 我到 top5="+ac.subList(0,Math.min(5,ac.size())));
     check(rank(ac,"家了")==1&&rank(ac,"。")>=2,"assoc completion 家了 first, punct present");
@@ -128,25 +130,28 @@ public class PunctTest{
       for(char c:py.toCharArray())b.append("22233344455566677778889999".charAt(c-'a'));
       return b.toString();};
     for(String[] x:symTab){
-      boolean okFull=rank(e.candidates(x[1],"",40),x[2])>=1;
-      boolean okIni=x[3].length()<2||rank(e.candidates(x[3],"",40),x[2])>=1;
-      boolean ok9=rank(e.candidates9(code9.apply(x[1]),"",40),x[2])>=1;
+      boolean okFull=rank(e.candidates(x[1],"",40),x[2])>=2;
+      boolean okIni=x[3].length()<2||rank(e.candidates(x[3],"",40),x[2])>=2;
+      boolean ok9=rank(e.candidates9(code9.apply(x[1]),"",40),x[2])>=2;
       if(!(okFull&&okIni&&ok9)){symBad++;
         if(symBadList.length()<300)symBadList.append(x[0]).append("/").append(x[1])
           .append(okFull?"":" fullX").append(okIni?"":" iniX").append(ok9?"":" 9X").append("; ");}}
     System.out.println("symbol audit entries="+symTab.length+" bad="+symBad+" "+symBadList);
-    check(symBad==0,"symbol names exhaustive: "+symTab.length+" entries all reachable");
-    check(rank(e.candidates("my","",30),"$")==1,"my -> $ #1");
-    check(rank(e.candidates("meiyuan","",30),"$")==1,"meiyuan -> $ #1");
-    check(rank(e.candidates9("6349826","",30),"$")==1,"9-key meiyuan code -> $ #1");
+    check(symBad==0,"symbol names exhaustive: "+symTab.length+" entries reachable, never #1");
+    List<String> my=e.candidates("my","",30);System.out.println("my top4="+my.subList(0,Math.min(4,my.size())));
+    check(rank(my,"$")>=2&&rank(my,"$")<=3&&!my.get(0).equals("$"),"my -> Han #1, $ #2-3");
+    List<String> myFull=e.candidates("meiyuan","",30);System.out.println("meiyuan top4="+myFull.subList(0,Math.min(4,myFull.size())));
+    check(rank(myFull,"美元")==1&&rank(myFull,"$")==2,"meiyuan -> 美元 #1, $ #2");
+    List<String> my9=e.candidates9("6349826","",30);System.out.println("6349826 top4="+my9.subList(0,Math.min(4,my9.size())));
+    check(rank(my9,"美元")==1&&rank(my9,"$")==2,"9-key meiyuan -> 美元 #1, $ #2");
     List<String> c69=e.candidates9("69","",30);
     check(rank(c69,"没有")==1&&rank(c69,"$")>=2,"69: 没有#1, $ reachable "+c69.subList(0,Math.min(6,c69.size())));
-    check(rank(e.candidates("ouyuan","",30),"€")==1,"ouyuan -> € #1");
-    check(rank(e.candidates("yingbang","",30),"£")==1,"yingbang -> £ #1");
-    check(rank(e.candidates("bitebi","",30),"₿")==1,"bitebi -> ₿ #1");
-    check(rank(e.candidates("chuhao","",30),"÷")==1,"chuhao -> ÷ #1");
-    check(rank(e.candidates("aixin","",30),"♥")==1,"aixin -> ♥ #1");
-    check(rank(e.candidates("banquan","",30),"©")==1,"banquan -> © #1");
+    check(rank(e.candidates("ouyuan","",30),"欧元")==1&&rank(e.candidates("ouyuan","",30),"€")==2,"ouyuan -> 欧元 #1, € #2");
+    check(rank(e.candidates("yingbang","",30),"英镑")==1&&rank(e.candidates("yingbang","",30),"£")==2,"yingbang -> 英镑 #1, £ #2");
+    check(rank(e.candidates("bitebi","",30),"比特币")==1&&rank(e.candidates("bitebi","",30),"₿")==2,"bitebi -> 比特币 #1, ₿ #2");
+    check(rank(e.candidates("chuhao","",30),"除号")==1&&rank(e.candidates("chuhao","",30),"÷")==2,"chuhao -> 除号 #1, ÷ #2");
+    check(rank(e.candidates("aixin","",30),"爱心")==1&&rank(e.candidates("aixin","",30),"♥")==2,"aixin -> 爱心 #1, ♥ #2");
+    check(rank(e.candidates("banquan","",30),"版权")==1&&rank(e.candidates("banquan","",30),"©")==2,"banquan -> 版权 #1, © #2");
 
     // 3) long-press narrowing state machine
     List<String> segs=Arrays.asList("我到家了","到家","家了","我","到","家","了","吃饭","你吃饭了吗");
