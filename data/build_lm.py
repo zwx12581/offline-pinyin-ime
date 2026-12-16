@@ -33,6 +33,17 @@ for w in phrases:
     found=[r for r in rows if r[0]==w]
     if found: found[0][2]=max(found[0][2],-6.0)
     else: rows.append([w,py,-6.0])
+# handcrafted phrases with fixed scores (were only in lexicon2.tsv)
+for w,py,lf in [('打个电话','da ge dian hua',-4.0),('请再','qing zai',-4.0),
+                ('一起去吧','yi qi qu ba',-5.0)]:
+    if not any(r[0]==w and r[1]==py for r in rows):
+        rows.append([w,py,lf])
+# Single characters: corpus unigram boost makes common singles
+# outscore whole words; the shipped lexicon has always carried a
+# -3.0 single-char adjustment (undocumented before v2.7.7, found by
+# diffing a rebuild against the shipped file). Keep it explicit.
+for r in rows:
+    if len(r[0])==1: r[2]-=3.0
 with open('lexicon2.tsv','w',encoding='utf-8') as f:
     for w,py,lf in rows: f.write(f"{w}\t{py}\t{lf:.3f}\n")
 # bigram file: prev \t word \t weight (log conditional-ish), count>=3, top 120k

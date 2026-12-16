@@ -114,6 +114,28 @@ public class ImeService extends InputMethodService{
     private int inputKind=0; //0 pinyin 1 wubi 2 stroke
     private boolean assocOn=true; // 智能联想: association candidates after committing
     private boolean assocCleared=false; // ✕ tapped: hide association until next commit/typing
+    // After committing "@" the candidate row offers common email
+    // suffixes (qq.com / gmail.com / 163.com ...) to tap, Baidu-style;
+    // any other key / pick / delete clears it.
+    private boolean emailSuffixMode=false;
+    private static final String[] EMAIL_SUFFIXES={
+        "qq.com","gmail.com","163.com","126.com","outlook.com","hotmail.com",
+        "foxmail.com","sina.com","sohu.com","yeah.net","icloud.com","139.com",
+        "189.cn","aliyun.com","yahoo.com","live.com","msn.com","proton.me"};
+    // Characters/words picked one by one within one composing
+    // session （逐字选词）: when the session finishes, the combined
+    // word is learned as a user word so it appears directly next
+    // time （组+词 -> 组词）, even if the lexicon never had it.
+    private final StringBuilder sessionPickText=new StringBuilder();
+    private final List<String> sessionPickSyl=new ArrayList<>();
+    private void clearSessionPick(){sessionPickText.setLength(0);sessionPickSyl.clear();}
+    private void showEmailSuffixes(){
+        List<Engine.Cand> out=new ArrayList<>();
+        for(String s:EMAIL_SUFFIXES)out.add(new Engine.Cand(s,0));
+        candGen++; // stale async results must not overwrite the suffixes
+        setComp("");
+        showCandObjs(out,false,"");
+    }
     private String lastCommitted="";
     // ---- pick-again （选错重选）: recently committed segments ----
     // Every word/character picked from candidates is remembered with
@@ -531,12 +553,25 @@ public class ImeService extends InputMethodService{
         String s=Prefs.sp(this).getString("userWords","");
         for(String kv:s.split(";")){String[] p=kv.split("=");if(p.length==2)try{m.put(p[0],Integer.parseInt(p[1]));}catch(Exception ignored){}}
         engine.setUserCount(m);
+        // user-created words with their pinyin (逐字选词组词）: re-insert
+        // as real entries so they are direct candidates after restart
+        String up=Prefs.sp(this).getString("userWordPy","");
+        for(String kv:up.split(";")){
+            String[] p=kv.split("=");
+            if(p.length!=2)continue;
+            String[] syls=p[1].split("'");
+            if(syls.length==p[0].length())engine.addUserWord(p[0],syls);
+        }
     }
     private void saveUser(){
         StringBuilder sb=new StringBuilder();
         for(Map.Entry<String,Integer> e:engine.userCounts().entrySet())
             sb.append(e.getKey()).append("=").append(e.getValue()).append(";");
-        Prefs.sp(this).edit().putString("userWords",sb.toString()).apply();
+        StringBuilder ub=new StringBuilder();
+        for(Map.Entry<String,String> e:engine.userWordPinyin().entrySet())
+            ub.append(e.getKey()).append("=").append(e.getValue()).append(";");
+        Prefs.sp(this).edit().putString("userWords",sb.toString())
+            .putString("userWordPy",ub.toString()).apply();
     }
     // ---------- feedback ----------
     private void feedback(){
@@ -606,8 +641,10 @@ public class ImeService extends InputMethodService{
                 if(composing.length()>0){
                     composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;
                 }else if(ic()!=null){
+                    if(reselectSeg!=null){deleteReselectSeg();return;}
                     int cut=currentSentenceDeletable();
                     if(cut>0)ic().deleteSurroundingText(cut,0);
+                    lastCommitAt=System.currentTimeMillis();
                 }
                 refreshCandidates();
             }
@@ -615,6 +652,7 @@ public class ImeService extends InputMethodService{
             public void onCandidate(int i){
                 if(i<0||i>=currentCandObjs.size())return;
                 Engine.Cand c=currentCandObjs.get(i);
+                emailSuffixMode=false; // suffix picked (or any candidate): done offering
                 if(reselectSeg!=null)applyReselect(c);
                 else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(c.text);hw.clear();}else pick(c);
             }
@@ -789,6 +827,14 @@ public class ImeService extends InputMethodService{
     private void commit(String text){
         if(ic()!=null){ic().commitText(text,1);composingShown=false;}
         lastCommitAt=System.currentTimeMillis();
+        // "@" just committed (symbol keyboard / long-press popup /
+        // left column): offer email suffixes in the candidate row.
+        // Callers refreshCandidates() right after; refresh honours
+        // emailSuffixMode instead of overwriting with association.
+        if("@".equals(text)&&!passwordField){
+            emailSuffixMode=true;
+            showEmailSuffixes();
+        }
         if(passwordField)return; // never learn/record in password fields
         if(text.length()>=1&&text.charAt(0)>0x4e00){
             boolean known=false;
@@ -838,6 +884,12 @@ public class ImeService extends InputMethodService{
     private int longDelRemaining=-1;
     private boolean longDelComposingOnly=false;
     private void deleteLongStep(){
+        if(reselectSeg!=null&&composing.length()==0){
+            // long-press on a re-opened wrong segment deletes just it
+            // and stops: holding must not keep eating earlier text
+            if(longDelRemaining<0){deleteReselectSeg();longDelRemaining=0;}
+            return;
+        }
         if(longDelRemaining<0){
             longDelComposingOnly=composing.length()>0;
             longDelRemaining=longDelComposingOnly?composing.length():currentSentenceDeletable();
@@ -869,14 +921,73 @@ public class ImeService extends InputMethodService{
             refreshCandidates();
         }else{
             if(composing.length()>0||ic()==null){longDelRemaining=0;return;}
-            ic().deleteSurroundingText(1,0);
+            CharSequence sel=ic().getSelectedText(0);
+            if(sel!=null&&sel.length()>0)ic().commitText("",1);
+            else ic().deleteSurroundingText(1,0);
+            lastCommitAt=System.currentTimeMillis();
             longDelRemaining--;
             CharSequence before=ic().getTextBeforeCursor(20,0);
             lastCommitted=before==null?"":before.toString();
             refreshCandidates();
         }
     }
+    /** Delete while a wrong character/word is re-opened (highlighted
+     *  selection in the editor): delete THAT segment itself, once.
+     *  v2.7.7 field bug: deleteSurroundingText(1,0) with a selection
+     *  active deletes the character BEFORE the selection in many
+     *  editors, so the wrong character survived while earlier text
+     *  was eaten one by one, and each cursor move re-opened the
+     *  previous character as the new reselect target. Fix: verify
+     *  and replace exactly the segment (selection replace, or
+     *  cursor-relative delete of the whole segment), cancel
+     *  reselect, and stamp lastCommitAt so the cursor echo cannot
+     *  auto-select the previous character. */
+    private boolean deleteReselectSeg(){
+        Seg seg=reselectSeg;
+        if(seg==null||ic()==null)return false;
+        int before=reselectBefore,after=reselectAfter;
+        boolean bySel=reselectBySelection;
+        String selText=reselectSelText;int selOff=reselectSelOffset;
+        String gapB=reselectGapBefore,gapA=reselectGapAfter;
+        cancelReselect(false);
+        emailSuffixMode=false;
+        CharSequence curSel=ic().getSelectedText(0);
+        boolean selIsSeg=curSel!=null&&curSel.toString().equals(seg.text);
+        ic().beginBatchEdit();
+        if(selIsSeg){
+            ic().commitText("",1); // deletes exactly the highlighted segment
+        }else if(bySel&&curSel!=null&&selText!=null&&curSel.toString().equals(selText)
+                 &&selText.regionMatches(selOff,seg.text,0,seg.text.length())){
+            ic().commitText(selText.substring(0,selOff)
+                +selText.substring(selOff+seg.text.length()),1);
+        }else{
+            CharSequence b=ic().getTextBeforeCursor(before+gapB.length(),0);
+            CharSequence a=ic().getTextAfterCursor(after+gapA.length(),0);
+            boolean ok=(b!=null&&b.toString().equals(seg.text.substring(0,before)+gapB))
+                      &&(a!=null&&a.toString().equals(gapA+seg.text.substring(before)));
+            if(ok){
+                ic().deleteSurroundingText(before+gapB.length(),after+gapA.length());
+                if(!gapB.isEmpty()||!gapA.isEmpty())ic().commitText(gapB+gapA,1);
+            }else if(curSel!=null&&curSel.length()>0){
+                ic().commitText("",1); // a selection exists: delete it, never text before it
+            }else{
+                ic().endBatchEdit();
+                lastCommitAt=System.currentTimeMillis();
+                setComp("");refreshCandidates();
+                return true; // text moved: delete nothing rather than the wrong character
+            }
+        }
+        ic().endBatchEdit();
+        lastCommitAt=System.currentTimeMillis(); // echo must not auto-select previous char
+        recentSegs.remove(seg);
+        CharSequence bc=ic().getTextBeforeCursor(20,0);
+        lastCommitted=bc==null?"":bc.toString();
+        setComp("");refreshCandidates();
+        return true;
+    }
     private void deleteOne(){
+        if(reselectSeg!=null&&composing.length()==0&&deleteReselectSeg())return;
+        emailSuffixMode=false;
         if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
             // ONE letter per tap (the last letter of the selected
             // syllable), never the whole syllable at once (v2.5.2
@@ -913,7 +1024,18 @@ public class ImeService extends InputMethodService{
             }
             refreshCandidates();
         }
-        else if(ic()!=null)ic().deleteSurroundingText(1,0);
+        else if(ic()!=null){
+            // a selection deletes itself, never the character before
+            // it; and the cursor echo after any editor delete must
+            // not auto-open reselect on the previous character
+            CharSequence sel=ic().getSelectedText(0);
+            if(sel!=null&&sel.length()>0)ic().commitText("",1);
+            else ic().deleteSurroundingText(1,0);
+            lastCommitAt=System.currentTimeMillis();
+            CharSequence bc=ic().getTextBeforeCursor(20,0);
+            lastCommitted=bc==null?"":bc.toString();
+            refreshCandidates();
+        }
     }
     private void enter(){
         boolean hadComposing=composing.length()>0;
@@ -988,6 +1110,7 @@ public class ImeService extends InputMethodService{
         }
     }
     private void pick(Engine.Cand cand){
+        emailSuffixMode=false;
         if(composing.length()==0){
             // association / swipe pick: no typed code, derive pinyin
             // so the segment can still be re-picked later
@@ -998,12 +1121,41 @@ public class ImeService extends InputMethodService{
         if(!english&&!passwordField){
             int n=consumed<=0||consumed>=composing.length()?composing.length():consumed;
             recordSeg(cand.text,composing.substring(0,n),nine&&inputKind==0,inputKind);
+            // accumulate this session's picks for user-word learning
+            if(inputKind==0&&cand.text.length()>=1&&cand.text.charAt(0)>0x4e00){
+                String code=composing.substring(0,n).replace("'","");
+                String disp=nine?engine.bestPy9(code,lastCommitted,null).replaceAll("[0-9]","")
+                                 :engine.segmentDisplay(code);
+                String[] syls=disp.split("'");
+                if(syls.length!=cand.text.length()){
+                    syls=new String[cand.text.length()];
+                    for(int i=0;i<syls.length;i++){
+                        String py=engine.pinyinOf(cand.text.substring(i,i+1));
+                        syls[i]=py==null?"":py;
+                    }
+                }
+                boolean ok=true;
+                for(String sy:syls)if(sy.isEmpty()||!Engine.isLegalSyllable(sy))ok=false;
+                if(ok){sessionPickText.append(cand.text);sessionPickSyl.addAll(Arrays.asList(syls));}
+                else clearSessionPick();
+            }
         }
         pendingKey="";pendingIdx=-1;clearSelAndEdit();
         if(consumed<=0||consumed>=composing.length()){
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
             commit(english&&!passwordField?cand.text+" ":cand.text);
             setComp("");
+            // session finished: a word assembled character by
+            // character becomes a user word, direct candidate next
+            // time; a single whole-word pick is already counted by
+            // commit()/learn() and addUserWord no-ops for lexicon words
+            if(sessionPickText.length()>=2
+               &&sessionPickSyl.size()==sessionPickText.length()){
+                String w=sessionPickText.toString();
+                engine.addUserWord(w,sessionPickSyl.toArray(new String[0]));
+                engine.learn(w);saveUser();
+            }
+            clearSessionPick();
         }else{
             leftTargetStart=Math.max(0,leftTargetStart-consumed);
             // partial pick: commit this word, keep the remaining
@@ -1048,6 +1200,8 @@ public class ImeService extends InputMethodService{
     private void refreshCandidatesInner(){
         if(reselectSeg==null&&kb!=null)kb.setCompHighlightAll(false);
         if(passwordField){candGen++;setComp("密码");showCandidates(Collections.emptyList(),false);return;}
+        if(emailSuffixMode&&composing.length()==0){showEmailSuffixes();return;}
+        if(composing.length()==0)clearSessionPick(); // deleted/cleared mid-session: no stale word
         // Candidate computation (Viterbi over the lexicon) runs on a
         // background thread so key taps / vibration / layout switch on
         // the UI thread never wait for it. Generation guard drops stale
@@ -1879,6 +2033,7 @@ public class ImeService extends InputMethodService{
     }
     // ---------- keys ----------
     private void onKey(String code){
+        emailSuffixMode=false; // any key ends suffix offering ("@" re-sets it in commit)
         if(!code.equals("DEL_LONG")&&!code.equals("DEL_LONG_END"))
             longDelRemaining=-1; // stale session safety (missed finger-up)
         if(code.startsWith("CALC:")){calcKey(code.substring(5));return;}

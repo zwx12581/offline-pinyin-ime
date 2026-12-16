@@ -110,6 +110,14 @@ public class Engine {
     private final Set<Entry> fuzzyEntries=Collections.newSetFromMap(new IdentityHashMap<>());
     private List<Entry> spanEntries(String span,boolean[] fuzzyHit){
         List<Entry> exact=byPy.get(span);
+        List<Entry> user=userEntries(span);
+        if(!user.isEmpty()){
+            // user words first: span truncation (lim 24) must not
+            // cut the word the user personally created
+            List<Entry> merged=new ArrayList<>(user);
+            if(exact!=null)merged.addAll(exact);
+            exact=merged;
+        }
         List<Entry> fz=fuzzyIndex().get(fuzzyNorm(span));
         fuzzyEntries.clear();
         if(fz==null||fz.isEmpty()){fuzzyHit[0]=false;return exact;}
@@ -257,6 +265,7 @@ public class Engine {
         }
         r.close();
         addExtra(py,word,syl);
+        addPolyphones(py,word,syl);
         for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
@@ -423,6 +432,27 @@ public class Engine {
         "很好 hen hao -5.8","很饿 hen e -5.0","很冷 hen leng -6.2","很热 hen re -6.2",
         "很忙 hen mang -6.2","很累 hen lei -6.2","很困 hen kun -6.4","很开心 hen kai xin -6.4",
         "很高兴 hen gao xing -6.4","很舒服 hen shu fu -6.6","很漂亮 hen piao liang -6.6",
+        // v2.7.7: common words the lexicon frequency cap dropped
+        // （组词 jieba freq 3) + polyphonic-word readings; also in the
+        // rebuilt lexicon file, repeated here so an older downloaded
+        // lexicon cannot lose them
+        "组词 zu ci -8.6","造句 zao ju -8.6","弹出 tan chu -8.4","弹出来 tan chu lai -8.6",
+        "导弹 dao dan -8.4","词库 ci ku -8.6","字库 zi ku -9.0","热词 re ci -9.0",
+        "选字 xuan zi -9.0","重选 chong xuan -9.0","高亮 gao liang -8.8",
+        "候选词 hou xuan ci -9.0","候选字 hou xuan zi -9.0","验证码 yan zheng ma -8.4",
+        "扫码 sao ma -8.6","收货 shou huo -8.6","邮箱 you xiang -8.2","后缀 hou zhui -9.2",
+        "单字 dan zi -9.0","多音字 duo yin zi -9.0",
+        "中华人民共和国 zhong hua ren min gong he guo -7.6","全国人民代表大会 quan guo ren min dai biao da hui -7.6",
+        "全国人大常委会 quan guo ren da chang wei hui -7.6","最高人民检察院 zui gao ren min jian cha yuan -7.6",
+        "最高人民法院 zui gao ren min fa yuan -9.2","中国人民解放军 zhong guo ren min jie fang jun -7.6",
+        "第二次世界大战 di er ci shi jie da zhan -7.6","第一次世界大战 di yi ci shi jie da zhan -7.6",
+        "中央军事委员会 zhong yang jun shi wei yuan hui -7.6","联合国教科文组织 lian he guo jiao ke wen zu zhi -7.6",
+        "中国人民政治协商会议 zhong guo ren min zheng zhi xie shang hui yi -7.6","上海证券交易所 shang hai zheng quan jiao yi suo -7.6",
+        "澳门特别行政区 ao men te bie xing zheng qu -7.6","香港特别行政区 xiang gang te bie xing zheng qu -7.6",
+        "中共中央政治局 zhong gong zhong yang zheng zhi ju -7.6","抗日民族统一战线 kang ri min zu tong yi zhan xian -7.6",
+        "马克思列宁主义 ma ke si lie ning zhu yi -7.6","新民主主义革命 xin min zhu zhu yi ge ming -7.6",
+        "人民英雄纪念碑 ren min ying xiong ji nian bei -7.6","中华人民共和国宪法 zhong hua ren min gong he guo xian fa -7.6",
+        "中华人民共和国国务院 zhong hua ren min gong he guo guo wu yuan -7.6",
         "小狗 xiao gou -7.0","小猫 xiao mao -7.0","小红 xiao hong -7.6","小明 xiao ming -7.4",
         "小张 xiao zhang -7.6","小王 xiao wang -7.6","西湖 xi hu -6.8","想你 xiang ni -6.4","爱你吗 ai ni ma -6.0","想你吗 xiang ni ma -6.2","想你啊 xiang ni a -6.4","学习啊 xue xi a -6.6","学习 xue xi -4.6","游戏 you xi -7.2",
     };
@@ -446,6 +476,390 @@ public class Engine {
             for(String x:sy)syl.add(x);
         }
     }
+
+    /** All readings of every polyphonic single character in the
+     *  lexicon (pypinyin heteronym, MIT; filtered to the 406 legal
+     *  syllables), format char:reading1,reading2,... in reading-
+     *  frequency order. v2.7.7 field bug: the lexicon carried one
+     *  reading per character （弹 only dan), so tan never offered 弹
+     *  and 弹出来 could not be typed. The rebuilt lexicon file now
+     *  carries all readings too; this table guarantees them even if
+     *  an older downloaded lexicon (Updater filesDir) overrides the
+     *  bundled one. Index is by pinyin, so readings never overwrite
+     *  each other. */
+    private static final String POLY=
+        "了:le,liao 是:shi,ti 和:he,hu,huo 有:you,wei 他:ta,tuo 不:bu,fou,fu 的:de,di 也:ye,yi 年:nian,ning 说:shuo,shui,yue "+
+        "都:dou,du 着:zhe,zhao,zhuo 地:di,de 还:hai,huan,fu 大:da,dai,tai 而:er,neng 之:zhi,zhu 以:yi,si 得:de,dei "+
+        "她:ta,jie,chi 个:ge,gan 将:jiang,qiang 那:na,nuo,nei,ne,nai 但:dan,tan,yan 从:cong,zong 月:yue,ru 把:ba,pa "+
+        "被:bei,bi,pi 于:yu,wei,xu 可:ke,ge 能:neng,tai,nai,xiong 会:hui,kuai 或:huo,yu 由:you,yao 已:yi,si 其:qi,ji "+
+        "给:gei,ji 前:qian,jian 它:ta,tuo,yi 最:zui,cuo 见:jian,xian 才:cai,zai 便:bian,pian 没:mei,mo,me 内:nei,na,rui "+
+        "听:ting,yin,yi 事:shi,zi 号:hao,xiao 至:zhi,die 无:wu,mo 家:jia,jie,gu 长:zhang,chang 市:shi,fu 吃:chi,qi 比:bi,pi "+
+        "副:fu,pi 省:sheng,xing,xian 万:wan,mo 曾:ceng,zeng 呢:ne,ni 达:da,ti,ta 女:nv,ru 路:lu,luo 约:yue,yao 称:cheng,chen "+
+        "属:shu,zhu 谁:shui,shei 受:shou,dao 吧:ba,pa 占:zhan,tie 区:qu,ou 太:tai,ta 南:nan,na 共:gong,hong "+
+        "行:xing,hang,heng 派:pai,mai,bai,pa 啊:a,e 找:zhao,hua 均:jun,yun 种:zhong,chong 干:gan,an 王:wang,yu 次:ci,zi "+
+        "些:xie,suo 强:qiang,jiang 既:ji,xi 若:ruo,re 台:tai,yi,si 任:ren,lin 除:chu,zhu,shu 位:wei,li 明:ming,meng "+
+        "越:yue,huo 身:shen,juan 重:zhong,chong,tong 声:sheng,qing 儿:er,ren 红:hong,gong 朝:chao,zhao,zhu 部:bu,pou "+
+        "方:fang,pang,wang,feng 完:wan,kuan 涓:juan,yuan,xuan 式:shi,te 白:bai,bo 仅:jin,fu,nu 哪:na,ne,nuo,nai,nie,nei "+
+        "平:ping,pian,bing,beng 转:zhuan,zhuai 跑:pao,bo 穿:chuan,yuan 众:zhong,yin 么:me,yao,mo,ma 怕:pa,bo 信:xin,shen "+
+        "石:shi,dan 数:shu,shuo 亲:qin,qing 传:chuan,zhuan 接:jie,xie,sha,cha 且:qie,ju,cu 提:ti,di,chi,shi 系:xi,ji "+
+        "喝:he,ye,kai 车:che,ju 离:li,chi 言:yan,yin 体:ti,ben,cui 呀:ya,xia 令:ling,lian 足:zu,ju 合:he,ge 刀:dao,diao "+
+        "需:xu,nuo,ru,ruan 居:ju,ji 呈:cheng,kuang 眼:yan,wen 藏:cang,zang 落:luo,la,lao 土:tu,du,cha 率:lv,shuai,lve "+
+        "古:gu,ku 跳:tiao,diao,tao 某:mou,mei 惊:jing,liang 搞:gao,qiao,kao 六:liu,lu 掉:diao,nuo 立:li,wei 承:cheng,zheng "+
+        "半:ban,pan 活:huo,guo 余:yu,tu,xu 似:shi,si 调:diao,tiao 吴:wu,tun 英:ying,yang 血:xue,xie 治:zhi,chi 喜:xi,chi "+
+        "游:you,liu 差:cha,chai,ci,cuo,jie 姓:xing,sheng 朱:zhu,shu 刺:ci,qi 化:hua,huo 浜:bang,bin 底:di,de 洞:dong,tong "+
+        "机:ji,wei 色:se,shai 阿:a,e 块:kuai,yue 封:feng,bian 觉:jue,jiao 团:tuan,qiu 肉:rou,ru 期:qi,ji 敌:di,hua "+
+        "件:jian,mou 脚:jiao,jue 房:fang,pang 殑:qing,jing 食:shi,si,yi 句:ju,gou,qu 胜:sheng,xing,qing 斗:dou,zhu "+
+        "著:zhu,zhuo,chu,zhao,zhe 片:pian,pan 奔:ben,fen 抱:bao,pao,pou 拍:pai,bo 降:jiang,xiang 员:yuan,yun 解:jie,xie "+
+        "草:cao,zao 单:dan,chan,shan 吨:dun,tun 弄:nong,long 列:lie,li 厂:chang,han,yan,an 暖:nuan,xuan 感:gan,han "+
+        "追:zhui,dui,tui 读:du,dou 青:qing,jing 投:tou,dou 寺:si,shi 尚:shang,chang 末:mo,me 港:gang,hong 包:bao,pao,fu "+
+        "司:si,ci 卷:juan,quan,gun,jun 旁:pang,peng,beng,bang 夏:xia,jia 招:zhao,qiao,shao 冒:mao,mo 族:zu,sou,cou,zou "+
+        "硬:ying,geng 冷:leng,ling 假:jia,jie,xia,ge 御:yu,ya 度:du,duo,zhai 熟:shu,shou 射:she,ye,yi 乃:nai,ai "+
+        "垸:yuan,huan 咱:zan,za 支:zhi,qi 苦:ku,gu,hu 奇:qi,ji,ai,yi 喊:han,kan,jian 份:fen,bin 广:guang,yan,an "+
+        "坏:huai,pi,pei 叶:ye,xie 弹:dan,tan 扑:pu,pi 赶:gan,qian 果:guo,luo,guan 抬:tai,chi 齐:qi,ji 卒:zu,cu,cui "+
+        "哩:li,mai,ying 客:ke,qia 折:zhe,she,ti 呆:dai,bao,ai 毒:du,dai 泥:ni,nie,ning 味:wei,mei 横:heng,guang,huang "+
+        "倍:bei,pei 汗:han,gan 耳:er,reng 格:ge,luo,he 核:he,hu,gai,kai 盖:gai,ge 寨:zhai,se,qian 吓:xia,he,ha "+
+        "乘:cheng,sheng 叹:tan,yi,you 祭:ji,zhai 屽:han,an 僭:jian,zen 斯:si,shi 汤:tang,shang 精:jing,qing 岂:qi,kai "+
+        "奏:zou,cou 圣:sheng,ku 插:cha,zha 僧:seng,ceng 烟:yan,yin 超:chao,tiao 隔:ge,rong,ji 排:pai,bai 皇:huang,wang "+
+        "脱:tuo,tui 波:bo,bei,bi 告:gao,ju,gu 绿:lv,lu 乐:le,yue 失:shi,yi 害:hai,he 致:zhi,zhui 丁:ding,zheng 炮:pao,bao "+
+        "咬:yao,jiao 侧:ce,ze,zhai 寻:xun,xin 角:jiao,jue,lu,gu 哦:o,e 遇:yu,yong,ou 澶:chan,dan,zhan 谷:gu,lu,yu 印:yin,yi "+
+        "拖:tuo,chi 查:cha,zha,chai 灯:deng,ding 抗:kang,gang 兄:xiong,kuang 百:bai,bo,mo 移:yi,chi 呼:hu,xiao,xu,he,xia "+
+        "般:ban,pan,bo 盛:sheng,cheng 幺:yao,mi 吾:wu,yu,ya 弟:di,ti,tui 拱:gong,ju 洗:xi,xian 劲:jin,jing 恶:e,wu "+
+        "术:shu,zhu 涔:cen,qian,zan 棣:di,ti,dai 搭:da,ta 扶:fu,pu 脉:mai,mo 佛:fu,fo,bo,bi 穴:xue,jue 虫:chong,hui 莫:mo,mu "+
+        "价:jia,jie 造:zao,cao 登:deng,de 增:zeng,ceng 戏:xi,hu 鸟:niao,diao 切:qie,qi 踢:ti,die 卡:ka,qia 塔:ta,da 母:mu,wu "+
+        "滑:hua,gu 沙:sha,suo 鍦:shi,she 扎:zha,za 许:xu,hu 捧:peng,feng 塞:sai,se 震:zhen,shen 尾:wei,yi 混:hun,gun,kun "+
+        "累:lei,lv,lie 夹:jia,ga 搬:ban,su 跨:kua,ku 施:shi,yi 浅:qian,jian 参:can,cen,shen 斜:xie,xia,cha,ye "+
+        "挑:tiao,tao,diao 露:lu,lou 注:zhu,zhou 温:wen,yun 识:shi,zhi 醒:xing,cheng,jing 例:li,lie 番:fan,pan,bo,po,pi "+
+        "校:xiao,jiao,qiao 透:tou,shu 蓝:lan,la 薄:bao,bo,bu 狼:lang,hang 附:fu,bu 圈:quan,juan 容:rong,yong 思:si,sai "+
+        "拔:ba,bo,bie,fa,bei 顿:dun,du 俺:an,yan 氏:shi,zhi,jing 歇:xie,ya 划:hua,guo,huai 俩:lia,liang 妖:yao,jiao "+
+        "缺:que,kui 税:shui,tuo,tui,tuan 哈:ha,he,ta,sha 妃:fei,pei 堆:dui,zui 抵:di,zhi,qi 限:xian,wen 积:ji,zhi "+
+        "蛇:she,yi,tuo,chi 呵:he,ha,a,ke,huo 埋:mai,man 探:tan,xian 垂:chui,zhui 幅:fu,bi 休:xiu,xu 矣:yi,xian 握:wo,ou "+
+        "涌:yong,chong 抹:mo,ma 亡:wang,wu 冰:bing,ning 娶:qu,ju,shu 杂:za,duo 跌:die,tu 陆:lu,liu 搜:sou,xiao,shao "+
+        "助:zhu,chu 鏉:shou,sou 壳:ke,qiao 租:zu,ju 奥:ao,yu,you 剅:lou,dou 缩:suo,su 巨:ju,qu 己:ji,qi 景:jing,ying "+
+        "邪:xie,ya,ye,xu,she 盯:ding,cheng 净:jing,cheng 怀:huai,fu 担:dan,jie 园:yuan,wan 趁:chen,zhen,nian 猫:mao,miao "+
+        "贾:jia,gu 肩:jian,xian 颈:jing,geng 榜:bang,beng,pang,peng 祝:zhu,zhou,chu 赚:zhuan,zuan 零:ling,lian 臭:chou,xiu "+
+        "摩:mo,ma,mi 勒:lei,le 鹿:lu,lv 童:tong,zhong 宁:ning,zhu 免:mian,wen,wan 娃:wa,gui 尿:niao,sui 筋:jin,qian "+
+        "拆:chai,che,chi,ca 狂:kuang,jue 肥:fei,bi 瀹:yue,yao 阻:zu,zhu 铅:qian,yan 堤:di,ti,shi,wei 寰:huan,xian "+
+        "灌:guan,huan 盼:pan,fen 臂:bi,bei 埃:ai,zhi 颤:chan,zhan 液:ye,shi 槽:cao,zao 鏃:zu,chuo 察:cha,cui 窗:chuang,cong "+
+        "款:kuan,xin 哨:shao,sao,xiao 辟:pi,bi,mi 洋:yang,xiang 辨:bian,ban,pian 柴:chai,ci,zhai,zi 湪:tuan,nuan "+
+        "典:dian,tian 狠:hen,yan,ken,hang 惹:re,ruo 伯:bo,bai,mo,ba 庄:zhuang,peng 爆:bao,bo 祖:zu,jie 亏:kui,yu 鞋:xie,wa "+
+        "珞:luo,li 伴:ban,pan 召:zhao,shao 仇:chou,qiu,ju 砌:qi,qie 乾:qian,gan 卵:luan,kun 胖:pang,pan 幕:mu,man "+
+        "押:ya,xia,jia 桃:tao,tiao,zhao 堡:bao,bu,pu 扁:bian,pian 舍:she,shi 喀:ka,ke 野:ye,shu 檐:yan,dan 枝:zhi,qi "+
+        "淡:dan,yan,tan 涂:tu,chu,ye 坑:keng,kang 庵:an,yan,e 俊:jun,shun,dun 削:xue,xiao,qiao,shao 咋:za,ze,zha 籍:ji,jie "+
+        "肺:fei,pei 拾:shi,she,jie 怨:yuan,yun 抄:chao,suo 虾:xia,ha 磷:lin,ling 填:tian,chen,zhen 粘:zhan,nian "+
+        "沈:shen,chen,tan 扭:niu,chou,zhou 傛:yong,rong 允:yun,yuan 溪:xi,qi 炕:kang,hang 掘:jue,ku 袍:pao,bao 汪:wang,hong "+
+        "淑:shu,chu 姐:jie,ju,xu,zu 濂:lian,xian 兑:dui,rui,duo 焦:jiao,qiao 爪:zhao,zhua 蹲:dun,zun,cun,cuan,qun "+
+        "耐:nai,neng 堝:guo,wo 池:chi,tuo,che 舌:she,gua 杭:hang,kang 册:ce,zha 鏂:ou,kou 卞:bian,pan 蔡:cai,sa,ca "+
+        "砰:peng,ping 墨:mo,mei 激:ji,jiao 革:ge,ji 踩:cai,kui 什:shen,shi 筒:tong,dong 胆:dan,tan,da 牢:lao,lou 湴:ban,pan "+
+        "谜:mi,mei 拌:ban,pan 堵:du,zhe 繁:fan,po,pan 腔:qiang,kong 仰:yang,ang 棋:qi,ji 撰:zhuan,xuan,suan 棍:gun,hun,ao "+
+        "愁:chou,qiao,jiu 漆:qi,qie 遗:yi,wei 赦:she,ce 羽:yu,hu 陀:tuo,duo 魦:sha,suo 疑:yi,ning 拽:zhuai,ye "+
+        "扒:ba,pa,bai,bie 泛:fan,feng,fa 技:ji,qi 粥:zhou,yu 苕:shao,tiao 郢:ying,cheng 吞:tun,tian 嗗:wa,gu 倚:yi,ji "+
+        "耶:ye,xie 拼:pin,bing 服:fu,bi,bo 咽:yan,ye,yuan 盒:he,an 控:kong,qiang 揭:jie,qi,he 予:yu,zhu 梢:shao,xiao,sao "+
+        "隋:sui,duo,tuo 娜:na,nuo 模:mo,mu 吵:chao,miao 哇:wa,gui,hua 荒:huang,kang 潵:sa,san 援:yuan,huan "+
+        "彭:peng,pang,bang 洒:sa,xi,xian,sen,cui,xun 枯:ku,gu 硅:gui,he 沾:zhan,tian,dian,chan 泄:xie,yi 剥:bo,bao,pu "+
+        "秘:mi,bi,bie 鎯:lang,luo 凿:zao,zuo 捐:juan,yuan 勿:wu,mo 否:fou,pi 董:dong,zhong 鼎:ding,zhen 逢:feng,peng,pang "+
+        "扮:ban,fen,huo 碱:jian,xian 逐:zhu,di,zhou,tun 串:chuan,guan,quan 泊:po,bo 示:shi,qi,zhi 闂:hong,xiang,juan "+
+        "拚:pan,bian,fen,fan,pin 乙:yi,jue 浩:hao,gao,ge 屏:ping,bing 氣:qi,xi 鑰:yao,yue 嵌:qian,han,kan 倘:tang,chang "+
+        "胶:jiao,xiao 渠:qu,ju 逛:guang,kuang 迫:po,pai 奸:jian,gan 偅:zhong,chong,tong 熙:xi,yi 霍:huo,he,suo 撕:si,xi "+
+        "虹:hong,jiang,gong 豫:yu,xie,shu 棱:leng,ling,cheng 宅:zhai,che,du 龟:gui,jun,qiu 斡:wo,guan 潭:tan,xun,yin,dan "+
+        "脾:pi,pai,bi 撮:cuo,zuo,zui,zuan,chua 唇:chun,zhen 幸:xing,nie 煨:wei,yu 貌:mao,mo 枕:zhen,chen 宿:su,xiu,qi "+
+        "尺:chi,che 禅:chan,shan 拂:fu,bi,pi,fei 敕:chi,sou 扛:kang,gang 幼:you,yao 咀:ju,zui 析:xi,si 杜:du,tu 傝:tan,ta "+
+        "衰:shuai,suo,cui 焉:yan,yi 鎬:hao,gao 棵:ke,kuan 聊:liao,liu 咦:yi,xi 屯:tun,zhun 甘:gan,han 汁:zhi,xie,shi "+
+        "邓:deng,shan 噢:o,yu,ao 伽:ga,jia,qie 卜:bo,bu,pu 霸:ba,po 巡:xun,yan,shun 盟:meng,ming 咳:ke,hai,gai 涉:she,die "+
+        "窖:jiao,zao 售:shou,shu 荤:hun,xun 箢:yuan,wan 藉:ji,jie 徙:xi,si 嚼:jue,jiao 卤:lu,xi 揖:yi,ji 昆:kun,hun 逾:yu,dou "+
+        "堪:kan,chen 适:shi,kuo 噷:xin,hen 滇:dian,tian,zhen 促:cu,chuo 繀:sui,cui 彦:yan,pan 醋:cu,zuo 耙:ba,pa "+
+        "剿:jiao,chao 閬:lang,liang 暴:bao,pu,bo 捷:jie,qie,cha 炎:yan,tan 姥:lao,mu 陶:tao,yao,dao 羹:geng,lang 硫:liu,chu "+
+        "簿:bu,bo 唬:hu,xiao,guo,xia,hao 塌:ta,da 捆:kun,hun 勭:tong,dong 彬:bin,ban 葱:cong,chuang 捎:shao,xiao,qiao "+
+        "皖:wan,huan 杉:shan,sha 墮:duo,hui 挟:xie,jia 鐜:dui,dun 俞:yu,shu 堕:duo,hui 蒿:hao,gao 碟:die,she 栖:qi,xi "+
+        "兔:tu,chan 莎:sha,suo,sui 澳:ao,yu 拴:shuan,quan 盾:dun,shun,yun 勤:qin,qi 择:ze,zhai 帕:pa,mo 嶄:zhan,chan "+
+        "研:yan,xing 枉:wang,kuang 娉:ping,pin 柜:gui,ju 邑:yi,e 雇:gu,hu 滋:zi,ci,xuan 芒:mang,huang,wang 艾:ai,yi 凹:ao,wa "+
+        "菑:zai,zi 畜:chu,xu 禰:mi,ni,xian 扳:ban,pan 育:yu,zhou,yo 鞘:qiao,shao 虑:lv,bi 佷:hen,heng 冯:feng,ping "+
+        "丞:cheng,sheng,zheng 搓:cuo,chai 卑:bei,bi,pi,ban 磅:bang,pang 殷:yin,yan 趟:tang,zheng,cheng 庶:shu,zhu,zhe "+
+        "腊:la,xi 映:ying,yang 獾:huan,quan 匪:fei,fen 餐:can,sun 澄:cheng,deng 挎:kua,ku,kou 癌:ai,yan 隶:li,dai,yi,di "+
+        "澹:dan,tan,shan 刨:pao,bao 仿:fang,pang 吟:yin,jin 眠:mian,min 蕃:fan,bo,pi 邢:xing,geng 檀:tan,shan 芥:jie,gai "+
+        "蒲:pu,bo 猎:lie,xi,que 忒:te,tui 捻:nian,nie 耗:hao,mao 乍:zha,zuo 棰:chui,duo 滀:chu,xu 屈:qu,jue,que,ju "+
+        "昂:ang,yang 币:bi,yin 赫:he,shi 祠:ci,si 巷:xiang,hang 呰:zi,ci,ji,xi 潘:pan,bo,fan 褪:tui,tun 浸:jin,qin "+
+        "踁:jing,keng 嗔:chen,tian 甫:fu,pu 簨:sun,zhuan 扰:rao,you 拎:lin,ling 捶:chui,duo 詹:zhan,dan 湅:lian,lan "+
+        "濡:ru,ruan,er,nuan,nuo 聘:pin,ping 逮:dai,di 甭:beng,qi 揣:chuai,duo,zhui,tuan 瞥:pie,bi 契:qi,xie,qie,jie "+
+        "庇:bi,pi 掀:xian,hen 梭:suo,xun 拈:nian,dian 踅:xue,chi 茬:cha,chi 忓:gan,han 札:zha,ya 烛:zhu,chong 屎:shi,xi "+
+        "愬:su,se 淫:yin,yan,yao 驮:tuo,duo 亨:heng,xiang,peng 苑:yuan,yu,yun 尹:yin,yun 帘:lian,chen 镐:gao,hao 兹:zi,ci "+
+        "券:quan,xuan 捋:lv,luo 渴:ke,jie,kai,he 柟:nan,ran 蚌:bang,beng,pi,feng 雀:que,qiao 仔:zai,zi 蜡:la,qu,zha,ji "+
+        "嚜:me,mei,ma 肆:si,ti 舒:shu,yu 蛙:wa,jue 攒:zan,cuan 橙:cheng,deng,chen 揩:kai,jia 缴:jiao,zhuo 鍖:chen,zhen "+
+        "麽:mo,ma,me 於:yu,wu 嘿:hei,mo,mu 溃:kui,hui 啄:zhuo,zhou 姚:yao,tiao,tao 俸:feng,beng 殖:zhi,shi 幢:chuang,zhuang "+
+        "栎:li,yue 酮:tong,dong,chong 儴:rang,xiang 络:luo,lao 斥:chi,che,zhe 迭:die,yi,da 暨:ji,jie 昔:xi,cuo 斿:you,liu "+
+        "蛾:e,yi 踱:duo,chuo 撇:pie,bie 冥:ming,mian 腌:yan,a,ang 胞:bao,pao 撩:liao,lao 肢:zhi,shi 痕:hen,gen 咸:xian,jian "+
+        "挫:cuo,zuo 孴:ni,yi 椎:chui,zhui 龕:kan,ke 介:jie,ge 墠:shan,chan 概:gai,gui,jie 鑴:xi,hui 奲:duo,che 呐:na,ne,nuo "+
+        "括:kuo,gua 诘:ji,jie 厘:li,chan 砥:di,zhi 吱:zhi,zi,qi 咯:ge,ka,luo 悗:man,men 慎:shen,zhen 幓:shan,shen,qiao "+
+        "漂:piao,biao 逗:dou,zhu,tou,qi 阮:ruan,yuan 匀:yun,jun 狄:di,ti 鍊:lian,jian 氐:di,zhi 蹄:ti,di 肋:le,lei,jin "+
+        "叱:chi,hua,e 咪:mi,mie,mai 傍:bang,pang,beng,peng 濆:fen,pen 衙:ya,yu 夕:xi,yi 忔:qi,yi 纤:xian,qian 戎:rong,reng "+
+        "怠:dai,yi 淌:tang,chang 钀:nie,yi 簇:cu,chuo,cou 逞:cheng,ying 佃:dian,tian 裴:pei,fei 描:miao,mao 椾:jian,zhan "+
+        "姣:jiao,xiao 栫:jian,zun 淖:nao,zhao,zhuo,chuo 紵:zhu,shu 募:mu,bo 蚕:can,tian 俏:qiao,xiao 钯:ba,pa 姬:ji,yi "+
+        "昧:mei,wen,mo 燥:zao,sao 汵:gan,han,cen 奋:fen,kang 褚:chu,zhe,zhu 犵:ge,he 偕:xie,jie 嗨:hai,hei 佬:lao,liao "+
+        "昙:tan,yu 欑:cuan,zuan 楂:zha,cha 嗙:pang,beng,bang 恃:shi,zhi 犺:kang,gang 舂:chong,chuang,zhong 魁:kui,kuai "+
+        "洁:jie,ji 柑:gan,qian 螅:xi,ci 胺:an,e 婏:fan,fu 潰:kui,xie 倭:wo,wei 嬬:ru,nou 迦:jia,xie 骸:hai,gai 熜:cong,zong "+
+        "欙:lei,luo 怜:lian,ling 勺:shao,shuo,zhuo,di 泣:qi,li,se 舔:tian,tan 颯:sa,li 巳:si,yi 眽:mo,mi 轧:ya,zha,ga "+
+        "戚:qi,cu 邺:ye,qiu 稽:ji,qi 嗟:jie,jue 筽:ou,wu 荃:quan,chuo 婁:lou,lv,lei 汀:ting,ding 鑲:xiang,rang 秤:cheng,ping "+
+        "蟒:mang,meng 葡:pu,bei 岋:e,ji 恍:huang,guang 尉:wei,yu,yun 烙:lao,luo 隘:ai,e 嗒:da,ta 喏:nuo,re 吁:xu,yu "+
+        "恁:nen,ren,nin 撲:pu,bu 溴:xiu,chou 苻:fu,pu 茧:jian,chong 柏:bai,bo 溯:su,shuo 趣:qu,cu,cou,zou 跋:ba,bei "+
+        "泵:beng,pin,liu 甸:dian,tian,sheng,ying 匡:kuang,wang 呮:qi,zhi 茫:mang,huang 踹:chuai,shuan,duan,chuan "+
+        "碌:lu,liu,luo 暇:xia,jia 撅:jue,gui 妗:jin,xian 帧:zhen,zheng 嬭:nai,er,ni 淳:chun,zhun 俔:qian,xian 玹:xuan,xian "+
+        "窒:zhi,die 俟:qi,si 峙:zhi,shi 崚:leng,ling 闆:ban,pan 叭:ba,pa 皓:hao,hui 鎮:zhen,tian 拘:ju,gou 苞:bao,pao,biao "+
+        "郝:hao,shi 槌:chui,zhui,dui 嗛:qian,xian,qie 宪:xian,xiong 央:yang,ying 惰:duo,tuo 鍩:tian,nuo 鞈:ge,sa,ta "+
+        "醛:quan,chuo 佚:yi,die 敞:chang,cheng,zheng 椹:shen,zhen 遁:dun,qun,xun 唆:suo,shua 緢:miao,mao 鲌:ba,bo 齹:ci,cuo "+
+        "厦:sha,xia 喙:hui,zhou 稷:ji,ze 魄:po,bo,tuo 嗽:sou,shuo,shu 朴:pu,piao,po 眰:die,zhi 苛:ke,he 吭:keng,hang "+
+        "唷:yo,yu 繘:yu,jue 婄:pou,pei,bu 珩:hang,heng 拗:ao,niu,yu 浚:jun,xun,cun 戯:hu,xi 垦:ken,yin 晁:chao,zhao "+
+        "氽:tun,qiu 炖:dun,tun 箐:qing,jing,qiang 拓:tuo,ta,zhi 蝶:die,tie 郃:he,xia 靡:mi,ma 培:pei,pou,pi 嶉:cui,zui "+
+        "愉:yu,tou 剖:pou,po 综:zong,zeng 闟:xi,se,ta 呗:bei,bai 夐:xiong,xuan 呬:xi,chi 夯:hang,ben 摺:zhe,la,xie "+
+        "敦:dun,dui,tuan,diao,dao,zhun,tun 滈:hao,xue 孛:bei,bo 洿:wu,hu 栅:zha,shan,ce 絮:xu,chu,nv,na 稠:chou,tiao,diao "+
+        "蕉:jiao,qiao 嘘:xu,shi 宛:wan,yuan,yun,yu 啐:cui,zu,za,e,chuai 壇:tan,shan,dan 侗:dong,tong 橈:rao,nao "+
+        "欓:dang,tang 苫:shan,tian,chan 缉:ji,qi 斺:chan,jie 栗:li,lie 沸:fei,fu 盅:zhong,chong 艿:nai,reng 鹄:gu,hu "+
+        "旇:pi,bi 噶:ga,ge 倪:ni,nie 刹:sha,cha 毋:wu,mou 褶:zhe,die,xi 揍:zou,cou 伎:ji,zhi,qi 俾:bi,bei,pi 铣:xi,xian "+
+        "蝎:xie,he 牟:mou,mu,mao 圜:huan,yuan 蔽:bi,bie,pie 攘:rang,ning,xiang 叨:dao,tao 呷:ga,xia,jia 濈:ji,sha 忚:xi,lie "+
+        "緰:tou,xu,yu 髻:ji,jie 渥:wo,ou,wu 猓:guo,luo 蔓:man,wan 叓:shi,li 燂:tan,xun,qian 豁:huo,hua 嗖:sou,su 鐖:ji,qi "+
+        "噎:ye,yi,sha 措:cuo,ze,ci 掺:can,chan,shan 涡:wo,guo 旬:xun,jun 濞:bi,pi 弁:bian,pan 炰:pao,fou 迤:yi,tuo "+
+        "堥:mao,mou,wu 妞:niu,hao 湍:tuan,zhuan 睢:sui,hui,wei 哧:chi,xia,he 劾:he,kai 圩:wei,xu,yu 忕:shi,tai "+
+        "摧:cui,zui,cuo 翟:di,zhai 蹚:tang,cheng 沮:ju,jian,zu 跛:bo,bi,po 亥:hai,jie 膊:bo,po,lie 琢:zuo,zhuo 瞿:qu,ju,ji "+
+        "雉:zhi,kai,yi,si 濊:hui,wei,huo 隽:juan,jun 彀:gou,kou 掸:dan,shan 斫:zhuo,chuo 澡:zao,cao 绰:chuo,chao "+
+        "袷:jia,qia,jie 硝:xiao,qiao 匙:shi,chi 羡:xian,yan,yi 郅:zhi,ji 徊:huai,hui 茄:jia,qie 咎:jiu,gao 伺:ci,si "+
+        "溺:ni,ruo,niao 亟:ji,qi 矜:jin,qin,guan 僚:liao,lao 呴:xu,hou,gou,gu 壑:he,huo 痋:teng,chong 桐:tong,dong "+
+        "槛:kan,jian 狻:suan,xun,jun 颌:he,ge 沓:da,ta 僮:tong,zhuang,chong 嶏:pei,pi 冉:ran,nan,dan 桅:wei,gui "+
+        "跤:jiao,qiao 哺:bu,fu 涎:xian,yan,dian 硥:mang,bang 呃:e,ai 洓:se,qi,suo,zi 蟆:ma,mo 涳:kong,nang 硌:ge,luo,li "+
+        "蕊:rui,juan 厷:gong,hong 涣:huan,hui 畹:wan,yuan 莆:pu,fu 夭:yao,wo,wai 汽:qi,gai,yi 憿:jiao,ji "+
+        "磺:huang,kuang,gong 蜕:tui,yue 棿:ni,nie 嫖:piao,biao 萌:meng,ming 蔚:wei,yu 耆:qi,zhi,shi 莉:li,chi 偈:ji,jie,qi "+
+        "敱:ai,zhu 杠:gang,gong 沏:qi,qie 袜:wa,mo 嚓:ca,cha 埆:que,jue 峇:ba,ke 栓:shuan,quan 圪:ge,yi 孨:zhuan,ni "+
+        "煇:hui,hun,yun,xun,xuan 糜:mi,mei 蛆:qu,ju 涑:su,sou,shu 祈:qi,gui 仛:tuo,duo,cha,zhe 瑗:yuan,huan "+
+        "荼:tu,cha,ye,shu 奠:dian,ting,ding,zheng,zun 橐:tuo,du,luo 沂:yi,yin 洼:wa,gui 町:ting,ding,zheng,tian 嘀:di,zhe "+
+        "淨:jing,cheng 膻:shan,dan 咔:ka,nong 傕:jue,que 畨:pan,fan 宓:mi,fu 杓:biao,shao,shuo,di,zhuo 蟠:pan,fan "+
+        "哆:duo,chi,zha,die 巽:xun,zhuan 蛤:ha,ge,e 竻:le,jin 亢:kang,gang,geng 槾:man,wan 泌:mi,bi 眩:xuan,huan,juan "+
+        "厕:ce,si 斁:yi,du,tu 桔:ju,jie,xie 芦:lu,hu 鑫:xin,xun 咭:ji,xi,qia 帴:san,jian 槭:qi,cu,zu,se 爿:pan,qiang "+
+        "狡:jiao,xiao 臧:zang,cang 坯:pi,huai 硎:xing,keng 颉:jie,xie 飴:yi,si 慊:qian,qie,xian 潯:xun,yin 淬:cui,zu "+
+        "闇:an,yin 瀑:pu,bao,bo 竵:wai,hua 裨:bi,pi 镦:dui,dun 仡:ge,yi,wu 瘟:wen,wo,yun 箸:zhu,zhuo 犻:bo,pei,fei "+
+        "蓧:diao,tiao,di 蚴:you,niu 囤:dun,tun 婕:jie,qie 褥:ru,nu 茜:qian,xi 蛩:qiong,gong 螛:he,xia 硪:wo,e,yi "+
+        "倞:jing,liang 哐:kuang,qiang 彷:pang,fang 睾:gao,hao 稹:zhen,bian 倩:qian,qing 坨:tuo,yi 畬:she,yu 艮:gen,hen "+
+        "錯:cuo,cu,xi 喔:o,wo,wu 烻:yan,shan 掔:qian,wan 涮:shuan,shua 淙:cong,shuang 芟:shan,wei 匿:ni,te 洽:qia,he "+
+        "髁:ke,kua 乇:tuo,zhe 匕:bi,pin 昕:xin,xuan 鞠:ju,qu,qiong 钥:yao,yue 憾:han,dan 汻:hu,huang 咣:guang,gong 悆:yu,shu "+
+        "繚:liao,rao 蓼:liao,lu,lao,liu 叽:ji,jiao 呎:chi,ying 嗄:a,sha,xia 膀:bang,pang 卟:bu,ji 怵:chu,xu 跫:qiong,qiang "+
+        "濺:jian,zan 皋:gao,hao,gu 酢:cu,zuo 醮:jiao,qiao,zhan 霾:mai,li 嵁:kan,zhan 汾:fen,pen 笮:ze,zuo,zha 彈:dan,tan "+
+        "氶:zheng,cheng 犍:jian,qian 芋:yu,xu 蔪:jian,shan 遽:ju,qu 呶:nao,na,nu 掾:yuan,chuan 纛:dao,du 愠:yun,wen "+
+        "殁:mo,wen 洩:xie,yi 盹:dun,zhun 苹:ping,peng 噫:yi,ai 棬:quan,juan 楷:kai,jie 蜷:quan,juan 痪:huan,tuan 秸:jie,ji "+
+        "艽:jiao,qiu 掇:duo,zhuo 滂:pang,peng 牴:di,zhai 銐:chi,li 堋:peng,beng,ping 娍:cheng,sheng 鬴:fu,li 壅:yong,weng "+
+        "徵:zheng,zhi,cheng 甄:zhen,juan 硶:chen,cen 豚:tun,dun 阇:du,she 嘁:qi,zu,za 悇:tu,yu 掞:shan,yan 蔫:nian,yan "+
+        "螫:shi,zhe 踔:chuo,diao,zhuo,tiao 骰:tou,gu 沱:tuo,duo,chi 珲:hui,hun 硐:dong,tong,liu 穹:qiong,kong 芭:ba,pa "+
+        "黾:min,mian,meng 嫢:gui,zui 歹:dai,e 獬:xie,ha,jie 叟:sou,xiao 恿:yong,tong 梧:wu,yu 甾:zai,zi 胍:gua,gu,hu "+
+        "挝:wo,zhua 摢:hu,chu 櫨:lu,lv 蚤:zao,zhao 郴:chen,lan 鞫:ju,qu 鹘:gu,hu 嘲:chao,zhao 尌:shu,zhu 昢:po,pei "+
+        "湟:huang,kuang 疹:zhen,chen 嚣:xiao,ao 菏:he,ge 惴:zhui,chuan,gua 獠:liao,lao 稱:cheng,chen 缪:mou,miao,miu "+
+        "鲑:gui,xie 唑:zuo,shi 泯:min,mian 籴:di,za 鄱:po,pi,pan 匮:kui,gui 裳:shang,chang 踰:yu,yao,chu 悎:hao,jiao "+
+        "熨:yun,yu,wei 芪:qi,chi 厭:yan,ya,yi 吡:bi,pi 淦:gan,han 濄:guo,wo 箴:zhen,jian 貉:hao,he,mo,ma 倓:tan,dan "+
+        "爻:yao,xiao 壘:lei,lv 桁:heng,hang 炔:gui,que,xue 禨:ji,qi 戌:xu,qu 骱:jie,jia,xie 嗑:ke,he,xia 湫:jiao,qiu,jiu "+
+        "窬:yu,dou 苤:pie,pi 呱:gu,gua 哕:hui,yue 枋:fang,bing 柚:you,zhou 焘:dao,tao 綅:qin,xian 觳:hu,que,jue "+
+        "啜:chuai,chuo,zhuo 崛:jue,yu 搱:zhi,nai 焯:chao,zhuo,chuo 袒:tan,zhan 辗:nian,zhan 酪:lao,luo,lu 饧:tang,xing "+
+        "亶:dan,chan,zhan 懊:ao,yu 戛:jia,ga 敊:chu,shou 笤:tiao,shao 鐓:dui,dun 嗍:suo,shuo 昵:ni,zhi 汶:wen,min,men "+
+        "龈:ken,yin 嗻:zhe,zhu 脘:wan,huan 荨:xun,qian 哽:geng,ying 愩:gong,hong 憧:chong,zhuang 祁:qi,zhi 紕:pi,bi,chi "+
+        "胂:shen,chen 芾:fei,fu 贲:ben,bi 厝:cuo,ji 喟:kui,huai 巿:fu,po 忱:chen,dan 洮:tao,yao,dao 蹴:cu,zu,jiu "+
+        "嵊:sheng,cheng 綝:chen,shen 嘬:chuai,zuo 摑:guai,guo 頫:fu,tao,tiao 坳:ao,you 帑:tang,nu 昞:bing,fang 梩:li,si,qi "+
+        "祇:qi,chi,zhi 菀:wan,yu,yun 隧:sui,zhui 厔:zhi,shi 妯:zhou,chou 崤:xiao,yao 擽:lve,li,yue 曝:pu,bao 汕:shan,shuan "+
+        "潢:huang,guang 肮:ang,hang,gang 蚝:hao,ci 蜒:yan,dan 侥:jiao,yao 剳:da,zha 叚:jia,xia 埔:pu,bu 墿:yi,tu "+
+        "笏:hu,wen,wu 紡:fang,bang 緟:chong,zhong 蠖:huo,yue 誰:shui,shei 叕:zhuo,yi,li,jue 抻:chen,shen 捍:han,xian,gan "+
+        "棹:zhao,zhuo 樘:tang,cheng 涪:fu,pou 湮:yan,yin 枒:ya,ye 柢:di,chi 潦:lao,liao 竺:zhu,du 羧:suo,zui 蠡:li,luo "+
+        "伃:yu,xu 嗌:ai,yi,wo 撱:wei,tuo 泚:ci,zi 瓿:bu,pou 畸:ji,qi 萒:yan,juan 鞴:bei,fu,bu,bai 喳:zha,cha 噌:ceng,cheng "+
+        "崴:wai,wei 搷:tian,shen 疵:ci,zi,zhai,ji 睃:suo,jun,juan 蛑:mou,mao 崼:shi,die 旄:mao,wu 濯:zhuo,shuo,zhao "+
+        "繇:yao,you,zhou 菩:pu,bei,bo 亹:wei,men 捌:ba,bie 湛:zhan,chen,dan,tan,jin,yin,shen 糁:san,shen 缏:bian,pian "+
+        "芎:qiong,xiong 苴:ju,cha,zha,zu,jie,bao,xie 埄:beng,feng 帺:qi,ji 彊:jiang,qiang 歙:she,xi,xie 矖:xi,li "+
+        "芍:shao,xiao,que,di 啻:chi,di 拊:fu,bu 纶:lun,guan 苣:ju,qu 吋:cun,dou,ying 嬷:ma,mo 彗:hui,sui 忏:chan,qian "+
+        "怛:da,dan 枇:pi,bi 枈:bi,pi 珶:di,ti 跣:xian,sun 霰:xian,san 儗:ni,yi,ai 呫:tie,che 懔:lin,lan 淠:pi,pei 濬:jun,xun "+
+        "膘:biao,piao 芫:yan,yuan 铊:ta,tuo 俶:chu,shu,ti 杌:wu,wo 櫎:huang,guang,guo,gu 洸:guang,huang 湃:pai,ba 焱:yan,yi "+
+        "猗:yi,ji,e,wei 疋:pi,shu,ya 疟:nve,yao 窨:xun,yin 葉:ye,she 錞:chun,dui,duo 陂:bei,pi,bi,po 靓:jing,liang 呲:ci,zi "+
+        "嘞:lei,le 屸:long,hong 崎:qi,yi 帓:mo,wa 瓟:bo,pao 蜱:pi,miao 蜹:rui,wei 髂:qia,ge 佗:tuo,yi 挈:qie,qi,jia,qia,shi "+
+        "敺:qu,ou 樀:di,zhi,zhe 檻:kan,jian 甬:yong,dong 砩:fu,fei 鬩:xi,he 厖:pang,mang 薜:bi,bo,bai,pi 蛞:kuo,she "+
+        "鬻:yu,zhou,ju 擭:wo,huo,hu 潪:zhe,zhi 紮:za,zha 蠼:qu,jue 阬:keng,kang,gang 夂:zhi,zhong 娩:mian,wan,wen "+
+        "婺:wu,mou,mu 寘:zhi,tian 峤:jiao,qiao 戕:qiang,zang 溥:pu,fu,bu,bo,po 袂:mei,yi 鬲:ge,li,e 吇:zi,ji 怫:fu,fei,bei "+
+        "愍:min,fen 晟:cheng,sheng,jing 暅:geng,xuan 桧:gui,hui 灄:she,ni 焣:chao,ju 煦:xu,xiu 鞔:man,men 骠:biao,piao "+
+        "髟:biao,piao,shan 喋:die,zha,qie 嬗:shan,chan 曷:he,e 瀰:mi,ni 矸:gan,han 脯:pu,fu 靺:mo,wa 乜:mie,nie 咴:hui,hai "+
+        "唏:xi,xie 晢:zhe,zhi 葭:jia,xia 適:shi,di,ti,zhe 鞨:he,she,mo 叻:le,li 啋:cai,xiao 喁:yong,yu 強:qiang,jiang "+
+        "炪:zhuo,chu 碣:jie,ke,ya 穰:rang,reng 衿:jin,qin 貫:guan,wan 遺:yi,wei,sui 堇:jin,qin 槿:jin,qin 肷:qian,xu "+
+        "逯:lu,dai 隹:zhui,cui,wei 厶:si,mou 啡:fei,pei,pai,bai 嶷:yi,ni 扠:cha,chai,zha 疔:ding,ne 硦:luo,long 紒:ji,jie "+
+        "踒:wo,wei,rui 踦:yi,qi,ji 帹:sha,qie 隰:xi,xie 鶗:ti,chi 啘:ye,wa 荥:xing,ying 蹶:jue,gui 冼:xian,sheng "+
+        "哱:bo,po,bei,ba 坶:mu,mei 臑:nao,ru,er,nen,nuan 萷:xiao,shao,shuo 蓑:suo,sui 趿:ta,sa,qi 钿:dian,tian 勖:xu,mao "+
+        "墤:kuai,tui 姱:kua,hu 恂:xun,shun 捽:zuo,cu,su,zun 朐:qu,xu,chun 潚:su,xiao,sou 瓠:hu,huo,gu 箹:yue,yao,chuo "+
+        "紬:chou,zhou 緷:yun,gun 縎:gu,hu 芩:qin,yin 鎝:da,sa 侔:mou,mao 嫨:han,nan 峒:dong,tong 揵:qian,jian 柞:zha,zuo,ze "+
+        "蚰:you,zhu 鲭:qing,zheng 伒:jin,yin 艌:nian,qian 芮:rui,ruo 薟:xian,lian,yan,kan 阏:e,yan 懠:qi,ji 溉:gai,xie "+
+        "溲:sou,shao 牠:ta,tuo 簻:zhua,ke 偌:ruo,re 吩:fen,pen 哮:xiao,xue 坢:ban,pan 埢:quan,juan 奤:ha,po,tai 彴:zhuo,bo "+
+        "珵:cheng,ting 畝:mu,mou 蜚:fei,pei,bei 鐍:jue,yu 圻:qi,yin 妭:ba,bo 媪:ao,yun,wo 數:shu,shuo 暠:gao,hao 潬:shan,tan "+
+        "砉:huo,hua,xu 裼:ti,xi 韹:huang,ying 偻:lou,lv 咖:ka,ga,jia 哌:pai,gu 啉:lin,lan 嚯:huo,xue 墽:qiao,ao 嵯:cuo,ci "+
+        "枂:wo,yue 椆:chou,zhou,diao 琯:guan,gun 睫:jie,she 篦:bi,pi 綆:geng,bing 罷:ba,pi,bi,bai 袢:pan,fan 覃:tan,qin,yan "+
+        "恫:dong,tong 爞:chong,tong 祓:fu,fei 菽:shu,jiao 蹠:zhi,zhuo 陼:zhu,du 佼:jiao,xiao 徬:pang,bang 忾:kai,qi "+
+        "熀:huang,ye 猲:xie,he,ge,hai 瓨:xiang,hong 茤:ji,duo 蜓:ting,dian 踉:liang,lang 媿:kui,chou 嫚:man,yuan "+
+        "拺:ce,se,chuo 敫:jiao,qiao 柙:xia,jia 槢:xi,die 氤:yin,yan 芴:wu,hu 蚣:gong,zhong 铛:dang,cheng 鬵:qin,xin "+
+        "呔:dai,tai 弡:jue,zhang 樁:zhuang,chong 樆:li,chi 泺:luo,po 罱:lan,nan 肭:na,nu 蕈:xun,tan 藋:diao,di,zhuo "+
+        "蟊:mao,meng 逿:dang,tang 邚:ru,fu 鲅:ba,bo 黐:chi,li 惌:yuan,wan,yu 朊:ruan,wan 棁:zhuo,tuo,rui 泧:sa,xue 纥:ge,he "+
+        "莘:shen,xin 莞:guan,wan 踜:leng,cheng 剽:piao,biao 參:can,shen,san,cen 嘏:gu,jia 壹:yi,yin 奘:zang,zhuang 浒:hu,xu "+
+        "矞:yu,jue,xu 粹:cui,sui 肫:zhun,chun,tun,zhuo 萁:qi,ji 薔:qiang,se 譺:ai,yi,ni 豳:bin,ban 鄗:hao,qiao,jiao "+
+        "偢:chou,qiao,zou 孎:zhu,shu,chuo 尃:fu,bu,po 尥:liao,niao 嵒:yan,nie 朦:meng,mang 皻:zha,cu 瞠:cheng,zheng "+
+        "縯:yan,yin 胬:nu,nv 腝:ni,ruan,nao,nen,er 陟:zhi,de 黝:you,yi 儋:dan,shan 厓:ya,ai 妳:ni,nai 姽:gui,wa 屹:yi,ge "+
+        "恓:xi,qi,xu 惛:hun,men 懆:cao,sao 掴:guai,guo 瞑:ming,meng,mian 聒:gua,guo 胗:zhen,zhun 臢:za,zan "+
+        "蹻:jue,qiao,jiao,ju,xue 逡:qun,xun,suo 酐:gan,hang 陬:zou,zhe 儭:chen,qin 凵:qian,kan 圳:zhen,quan,chou,huai "+
+        "愀:qiao,qiu 扢:gu,qi,jie,ge 旰:gan,han 楯:dun,shun,chun 槁:gao,kao 檮:tao,chou,dao 獋:hao,gao 瘨:dian,chen "+
+        "皿:min,ming 瞏:qiong,huan 砝:fa,jie,ge 祢:mi,ni 藿:huo,he 釐:li,xi,lai,tai 鑿:zao,zuo,zu 馗:kui,qiu 倗:peng,ping "+
+        "倜:ti,diao,zhou 咻:xiu,xu,xiao 婼:chuo,ruo 擘:bai,bo 杅:yu,wu 枹:bao,fu 栩:xu,yu 欹:yi,qi 殗:ye,yan 氓:mang,meng "+
+        "泫:xuan,juan 泷:long,shuang 溟:ming,mi 瘈:chi,zhi 絙:huan,geng 萑:huan,zhui 蓿:xu,su 靬:qian,jian,kan,han "+
+        "哏:gen,hen 埅:fang,di 埡:ya,e,wu 廆:gui,wei,hui 彌:mi,ni 摷:jiao,chao 昰:shi,xia 暧:ai,nuan "+
+        "橦:tong,chuang,zhong,chong 湞:zhen,cheng 潙:wei,gui 獏:mo,mu 盍:he,ke 箬:ruo,na 蘖:nie,bo 蛸:shao,xiao 谿:xi,ji "+
+        "鄹:zou,ju 魟:hong,gong 亘:gen,xuan,geng 卬:ang,yang 噦:yue,hui 惆:chou,qiu,dao 浍:hui,kuai 湔:jian,zan,zhan,qian "+
+        "炅:jiong,gui 腧:shu,yu 舳:zhu,zhou 菅:jian,guan 蕞:zui,jue,zhuo 藐:miao,mo 锬:tan,xian 馥:fu,bi 麇:jun,qun "+
+        "剡:shan,yan 囱:cong,chuang 娊:xian,dan 帔:pei,pi 弇:yan,nan 拮:jie,jia 擿:ti,zhi,zhai 杼:zhu,shu 槟:bin,bing "+
+        "檷:ni,mi 漯:luo,ta,lei 烜:xuan,hui 眈:dan,chen 粢:zi,ci,ji 裢:lian,shao 訢:xin,xi,yin 許:xu,hu "+
+        "諎:ze,cuo,zuo,zha,jie 鏖:ao,biao 仠:gan,han 兒:er,ni 剢:du,zhuo 拶:za,zan 棓:bang,bei,pou,pei 洊:jian,cun "+
+        "洵:xun,xuan 渑:mian,sheng 湝:jie,xie 潼:tong,chong,zhong 緝:ji,qi 耷:da,zhe 肜:rong,chen 荑:ti,yi 薙:ti,zhi "+
+        "譕:wu,mo 跞:li,luo 鄜:fu,lu 隗:kui,wei,gui 丳:chan,chuan 嫈:ying,xing 宊:tu,jia 怙:hu,tie 惔:tan,dan 憞:dui,dun,tun "+
+        "摽:biao,piao,pao 昫:xu,xiong 畤:zhi,chou,shi 胝:zhi,chi,di 胳:ge,ga 茭:jiao,xiao,qiao 菹:ju,zu 蚺:ran,tian "+
+        "褊:bian,pian 伧:cang,chen 吖:ya,a 噣:zhou,zhuo,zhu,du 娾:ai,e 媲:pi,bi 巂:gui,xi,juan 彖:tuan,shi 徼:jiao,yao "+
+        "挄:kuo,guang 攉:huo,que 梌:tu,cha 棙:li,lie 棯:ren,shen 檫:cha,sa 渫:xie,die,zha,yi,qie 湣:min,hun,mian 燉:dun,tun "+
+        "睽:kui,ji 苓:ling,lian 蘋:ping,pin 贇:yun,bin 頞:e,an 吲:yin,shen 啁:zhao,zhou,dao,tiao,diao 坷:ke,jiong "+
+        "憖:yin,xin 敄:wu,mou 杷:pa,ba 椻:yan,ya 渾:hun,gun 漊:lou,lv 療:liao,shuo 礊:ke,huo 秅:cha,na 茁:zhuo,zhu "+
+        "莨:lang,liang 貊:mo,ma 逄:pang,feng 郄:qie,xi 剸:tuan,zhuan 夆:feng,pang 嵺:liao,jiao 扱:xi,cha,qi 挲:sa,suo,sha "+
+        "捇:huo,chi 檞:jie,xie 檠:qing,jing 純:chun,zhun,tun,quan,zi 腱:jian,qian 萆:bi,pi,bei,ba 蕹:weng,yong 蕺:ji,qie "+
+        "趼:jian,yan 铫:diao,yao 頃:qing,kui 鼂:chao,zhao 儻:tang,chang 墅:shu,ye 忐:tan,keng 怍:zuo,zha 慝:te,ni "+
+        "懽:huan,guan 戆:gang,zhuang 戔:jian,can 揄:yu,chou,you,shu,yao 搛:jian,lian 楮:chu,zhu 泅:qiu,you 荠:ji,qi "+
+        "荽:sui,wei 蚵:he,ke 衖:xiang,long 馇:cha,zha 佉:qu,qia 侉:kua,hua,e,wu 喦:nie,yi 墧:que,qiao 妧:wan,yuan 嵇:ji,xi "+
+        "徍:wang,wa 攲:qi,ji 旮:ga,xu 梘:jian,xian 澍:shu,zhu 獞:tong,zhuang 笓:bi,pi 羸:lei,lian 膦:lin,lian 芘:pi,bi "+
+        "軃:duo,tuo 圾:ji,jie 尐:jie,ji 徎:cheng,zheng 挼:rua,ruo,sui,luo 朷:dao,mu,tiao 涒:tun,yun 犴:an,han,jian "+
+        "瓊:qiong,xuan 窀:zhun,tun 綖:yan,xian 舡:chuan,xiang 袼:ge,luo 襝:lian,chan 貀:na,duo 趵:bao,bo,zhuo,chuo,pao "+
+        "跬:kui,xie 違:wei,hui 鎑:ye,ta,ge 題:ti,di 佝:gou,kou,ju 偬:zong,cong 唧:ji,jie 嚇:xia,he 囡:nan,nie 埥:qing,zheng "+
+        "彳:chi,fu 戡:kan,zhen 摵:she,su,mi 朓:tiao,you 朾:cheng,zheng,ting 枘:rui,nen 柨:bu,pu 殕:fou,ye,bo 洀:pan,zhou "+
+        "潎:pi,pie,piao 爾:er,mi,ni 瘕:jia,xia 蛖:mang,bang 蛡:yi,xu 躦:cuo,zuan 酡:tuo,duo 鉨:xi,ni,nie 丌:ji,qi 乂:yi,ai "+
+        "剠:qing,lve 卻:que,jiao,xi 噱:jue,xue 嚌:ji,jie,zhai 媰:chu,zou 尢:you,wang 崒:zu,cui 幾:ji,qi 愘:qia,ke "+
+        "揝:zan,zuan 搥:chui,dui 搫:pan,ban,po 搰:hu,ku 杚:gai,ge 柤:zha,zu 柭:ba,fu,bo,bie,pei 檜:gui,kuai,hui 櫡:zhuo,zhu "+
+        "準:zhun,zhuo 漡:shang,tang 瀼:rang,nang 睪:yi,ze,du,gao 腄:chui,hou,chuai 莠:you,xiu 衯:fen,pen 袤:mao,mou "+
+        "裒:pou,bao 襜:chan,dan 觜:zi,zui 詆:di,ti 钭:tou,dou 顒:yong,yu 亞:ya,e 侏:zhu,zhou 孱:can,chan,jian,zhan "+
+        "屬:shu,zhu 幆:yi,kai 忊:ding,ting 扜:yu,wu 揲:die,she,ye 攼:gan,han 棽:shen,chen 洇:yin,yan,ye 痳:lin,ma 砟:zha,zuo "+
+        "穇:can,shan,cen 箁:pou,bu,fu,pu 糸:mi,si 艟:chong,zhuang,tong 蜮:yu,guo 讉:yi,tui 驫:biao,piao 鮋:you,chou "+
+        "倢:jie,qie 刳:ku,kou 匋:tao,yao 匼:ke,e,an 吽:hong,ou,hou 嘾:dan,tan 噁:e,wu,wo 噭:jiao,qiao,chi 埝:nian,dian,nie "+
+        "嬛:huan,xuan,qiong 尨:mang,meng,pang 巜:kuai,huan 幹:gan,han,guan 憚:dan,da,chan 攽:ban,bin 敥:yan,jiao "+
+        "棇:cong,song 槮:sen,shen 檽:nou,ruan,ru 汧:qian,yan 濩:huo,hu 煖:nuan,xuan 燔:fan,fen 瓕:mi,xi 瓩:qian,wa "+
+        "眭:sui,hui,xie,wei 眴:xuan,shun,xun 睇:di,ti 矌:kuang,guo 絜:jie,xie,qia,jia,qi 緡:min,mian,hun 脥:qian,qu,jie "+
+        "莩:fu,piao 鄤:man,wan 釪:hua,yu 鉻:ge,luo 錡:qi,yi 鎉:da,ta 開:kai,qian 鬾:ji,qi 鴢:yao,ao 鵣:lai,chi 鹹:xian,jian "+
+        "仯:chao,miao 價:jia,qia,jie 姡:hua,huo 嫀:qin,shen 怘:hu,gu 慸:di,chi 挌:ge,he 杸:shu,dui 枞:cong,zong 枸:gou,ju,qu "+
+        "柷:chu,zhu 柽:cheng,jue 棴:fu,su 泔:gan,han 浛:han,gan 砬:la,li 粣:ce,se 綏:sui,shuai,rui,tuo 耑:duan,zhuan "+
+        "苾:bi,bie,mi 菥:xi,si 蔕:di,dai,chai 訬:chao,miao 釭:gang,gong 鈈:bu,pi 鈒:sa,xi 鐟:zan,ti 铻:wu,yu 雩:yu,xu "+
+        "顆:ke,kuan 骯:ang,kang 黧:li,lai 傀:gui,kui,kuai 垩:e,sheng 報:bao,fu 忞:min,wen 惽:min,hun 擐:huan,juan,xuan "+
+        "敩:xiao,xue 槯:cui,zui 汭:rui,tun 決:jue,que,xue 泃:ju,gou 泖:mao,liu 狢:he,mo 玢:bin,fen 砲:pao,bao,pu 箘:jun,qun "+
+        "籔:sou,shu 纔:cai,shan 翮:he,li 脔:luan,ji 脩:xiu,you,tiao,xiao 舄:xi,que,tuo 菴:an,yan 蔟:cu,cou,chuo "+
+        "蘘:rang,xiang,nang 蚳:chi,di 蜩:tiao,diao 蜻:qing,jing 蟦:fei,ben 謤:biao,piao 豊:li,feng 車:che,ju 鎗:qiang,cheng "+
+        "骀:dai,tai 黚:qian,jian 並:bing,ban,bang 倉:cang,chuang 劘:mo,mi 啅:zhuo,zhao 啢:liang,ying 嘚:de,dei,dai "+
+        "噍:jiao,jiu 噴:pen,fen 媠:tuo,duo,nuo 寽:lv,lve 嵑:ke,jie 嶒:ceng,zheng 嶡:gui,jue 捊:pou,fu 攣:luan,lian 敧:ji,qi "+
+        "會:hui,kuai,kuo 梡:hun,kuan 楖:zhi,ji 歍:wu,yang 洴:ping,peng 焞:tun,tui,jun 熯:han,ran 燠:yu,ao 疴:ke,e,qia "+
+        "瞋:chen,tian,shen 碂:zong,cong 碻:que,qiao 秴:he,ge 笍:zhui,rui 笚:da,xia,na 筠:yun,jun 箎:chi,hu 胵:chi,zhi "+
+        "薳:wei,yuan 藨:biao,pao 蘧:qu,ju 蚫:bao,pao 蜋:lang,liang 蠀:ci,ji 裯:chou,dao 訇:hong,jun,heng 豉:shi,chi "+
+        "踳:chuan,chun 躇:chu,chuo 邲:bi,bian 郇:huan,xun 鄫:zeng,ceng 鉩:xi,nie 鋆:yun,jun 鎚:chui,dui,zhui 麕:jun,qun "+
+        "齍:zi,ji 伉:kang,gang 佻:tiao,diao,yao,dao,zhao 劋:jiao,chao 唲:er,wa 坆:mei,fen 坈:rong,keng 坫:dian,zhen "+
+        "埉:jia,xia 奓:zha,she,chi 嫥:zhuan,tuan 廑:jin,qin 拃:zha,zhan 揌:sai,cai 朘:zui,juan 朮:shu,zhu 柠:ning,chu,zhu "+
+        "柣:zhi,die 沌:dun,zhuan,tun,chun 潨:cong,zong 焃:he,huo 焄:xun,hun 皤:po,pan 盩:zhou,chou 碏:que,xi 磼:za,she "+
+        "箑:sha,zha 箠:chui,zhui 簛:shai,si 緤:xie,ye 繑:qiao,jue 肄:yi,si 膭:gui,kui,dui 荖:lao,cha 葶:ting,ding "+
+        "蔵:zang,cang 親:qin,qing 趄:ju,qie 踠:wan,wo 酂:cuo,zan 鉤:gou,qu 铤:ding,ting 阘:da,ta 鞸:bi,bing 鸂:xi,qi "+
+        "點:dian,zhan,duo 黮:dan,tan,zhen,shen 齁:hou,ku 齣:chu,chi 佰:bai,mo 偲:cai,si 僜:cheng,deng,teng 厹:rou,qiu "+
+        "咹:e,an 唼:sha,qie 垧:shang,jiong 媵:ying,sheng 嫎:pang,bang 嫧:ze,ce 專:zhuan,tuan,shuan 尋:xun,xin 岈:ya,xia "+
+        "忬:yu,shu 惢:suo,rui 抨:peng,beng 摋:sa,shai,sha 栟:ben,bing 梣:cen,chen,qin 椯:duo,chuan 槱:you,chao "+
+        "橚:su,xiao,qiu 毳:cui,qiao,xia 汙:wu,yu,wa 湯:tang,shang,yang 灒:zan,cuan,qian,za 煴:yun,wen 燾:dao,tao 猚:ya,wei "+
+        "琿:hun,hui 皪:li,luo,bo 瞀:mao,wu 磃:si,ti 籓:fan,ban,pan 結:jie,ji 緶:bian,pian 繆:mou,jiu,miu,mu,miao,liao,lu "+
+        "脞:cuo,qie 臾:yu,yong,kui 菸:yan,yu 蒐:sou,hui 蓨:tiao,xiu 蜍:chu,yu 豸:zhi,zhai 這:zhe,yan 選:xuan,suan,shua "+
+        "阚:han,kan 靦:tian,mian 餘:yu,ye 饹:le,ge 馘:guo,xu 鮈:ju,qu,gou 鱓:shan,tuo 亝:qi,zhai 伋:ji,fan 偄:ruan,ru "+
+        "剟:duo,chi 卙:ji,chi 啑:sha,za,jie,die,ti 嚊:pi,xi,xiu 坻:chi,di 垠:yin,ken 奡:ao,xiao 妶:xian,xuan,xu 姫:ji,zhen "+
+        "孈:hui,xie 孖:ma,zi 學:xue,hua,jiao 惡:e,wu,hu 愒:kai,qi,he 慴:she,zhe 慹:zhi,zhe 抴:ye,she 掊:pou,fu,pei 揾:wen,wu "+
+        "搨:ta,da 敠:duo,que 斀:zhuo,zhu 栝:gua,tian,kuo 棧:zhan,chen 槀:gao,kao 汩:gu,yu,hu 沬:mei,hui 溘:ke,kai 漷:huo,kuo "+
+        "澉:gan,han 痷:an,ye,e 硾:zhui,duo 筩:tong,yong,dong 筴:ce,jia 縿:shan,xian,xiao,sao,can 蓁:zhen,qin 虩:xi,se "+
+        "蛒:ge,luo 蝙:bian,pian 螃:pang,bang 褎:xiu,you 賁:bi,fen,ben,fei,ban,lu,pan 迮:ze,zuo 過:guo,huo 邋:la,lie "+
+        "鄚:mao,mo 鈚:pi,bi 俍:liang,lang 倅:cui,zu 僥:jiao,yao 儠:lie,la 兓:jin,zan 吥:bu,pou 員:yuan,yun 唄:bei,bai "+
+        "唸:nian,dian 嘯:xiao,chi 塙:que,qiao 壆:xue,jue,bo 峛:li,lie 峫:xie,ye 崥:pi,bi 嵪:qiao,kao 嶜:jin,qin 幵:jian,qian "+
+        "庳:bi,pi 從:cong,zong 怗:tie,zhan 悂:pi,bi 惓:quan,juan 捩:lie,li 旲:tai,ying 朏:fei,ku 杻:chou,niu 枓:dou,zhu "+
+        "柲:bi,bie 桲:po,bo 棖:cheng,chang 棷:zou,sou 楪:ye,die 檗:bo,bi 欄:lan,lian 歲:sui,suo 殽:xiao,yao 焻:chang,gua "+
+        "煠:zha,ye 燭:zhu,kuo 疙:ge,yi 痭:beng,peng,bing 瘧:nve,yao 眊:mao,mei 眑:yao,ao 眜:mo,mie 睉:cuo,zhuai 窋:zhu,ku "+
+        "箷:yi,shi 絺:chi,zhi 綉:tou,xiu 綮:qi,qing 總:zong,cong 肐:ge,qi 茛:gen,jian 莋:zuo,ji 菉:lu,lv 蠃:luo,guo 袓:ju,jie "+
+        "費:fei,fu,bi 踣:bo,pou 鎈:suo,cha 鏐:liu,liao 長:zhang,chang 靸:sa,ta 鮊:ba,bo 黹:zhi,xian 仱:qian,jing 俥:che,ju "+
+        "倕:chui,zhui 偒:tang,dang 偪:bi,fu 僑:qiao,jiao 儵:shu,tiao 厱:lan,qian 唪:feng,beng 喈:jie,xie 嚂:lan,han "+
+        "圫:yu,tuo,zhun 垺:fu,fou,pei,pou 墥:dong,tuan 嬎:fan,fu 嵍:wu,mao 嵦:kai,ai 巙:kui,nao 忑:te,dao 忪:song,zhong "+
+        "恆:heng,geng 悈:jie,ke 悛:quan,xun 悝:kui,li 惝:chang,tang 愾:kai,xi,qi 慺:lou,lv 懝:ai,ni 扺:zhi,qi "+
+        "捒:shu,sou,song 揞:an,yan,ye 摓:feng,peng 撖:han,qian 擔:dan,shan 朣:tong,chuang 枻:yi,xie 柁:duo,tuo 梏:gu,jue "+
+        "樚:lu,du 橏:zhan,jian 橑:lao,liao 橪:ran,yan 欻:chua,xu,hu 洫:xu,yi 淉:guo,guan 漴:zhuang,chong,shuang,chuang "+
+        "潏:yu,jue,shu 潑:po,bo 灘:tan,han,nan 焌:jun,qu 熥:teng,tong 牞:jiu,le 獝:xu,yu 獦:ge,xie,lie 獪:kuai,hua 疸:dan,da "+
+        "瘳:chou,lu 睄:shao,qiao,xiao 碡:du,zhou 磝:ao,qiao 稜:leng,ling 穉:zhi,chi,ti 箾:shuo,xiao,qiao "+
+        "紅:hong,gong,jiang 翛:xiao,shu 莜:you,diao,di 蜎:yuan,xuan 蝕:shi,li,long 螲:zhi,die 蠠:min,mian 衕:tong,dong "+
+        "訑:yi,dan,shi,tuo 識:shi,zhi 貇:kun,mao,ken 趙:zhao,diao 跼:ju,qu 蹊:qi,xi 躔:chan,zhan 酻:zui,fu 醎:xian,jian "+
+        "鈶:si,ci,tai 鉏:chu,zu,zhu,ju,cha,xu 鑐:xu,ru,rou 顔:yan,ya 鳷:zhi,chi 仳:pi,bi 佮:ge,e 侲:zhen,chen 侸:shu,dou "+
+        "傭:yong,chong 僄:piao,biao 僝:chan,zhuan 僢:chuan,chun 剹:lu,jiu 厲:li,lai 吅:xuan,song 呾:da,ya,ta,dan 咍:hai,tai "+
+        "咷:tao,tiao 唫:jin,yin 唶:ze,jie 啙:zi,ci 圌:chuan,chui 坋:ben,fen 坥:qu,ju 埏:shan,yan 埐:jin,qin 娖:chuo,cu "+
+        "嫅:jie,suo 嫗:yu,kou 孫:sun,xun 屟:xie,ti 嵽:die,di 弔:diao,di 彯:piao,miao 忮:zhi,qi 忼:kang,hang 怞:chou,you "+
+        "怢:tu,die,tui 恔:jiao,xiao 悁:yuan,juan 惐:yu,xu 惙:chuo,chui 愢:sai,si 慥:zao,cao 掎:ji,yi 揳:xie,jia "+
+        "搋:chuai,chi,yi 搳:hua,xia,qia 擣:dao,chou 攢:zan,cuan,zuan 晇:xu,kua 杔:tuo,zhe 柍:yang,ying 柮:duo,zuo,wu "+
+        "棑:pai,bei,pei 榅:wen,yun 榑:fu,bo 構:gou,jue 樂:le,yue,yao,luo,liao 橔:dun,tui 檘:ping,bo 櫖:lv,chu 權:quan,guan "+
+        "欸:ai,xie,ei 歃:sha,xia 歭:chi,zhi 歰:se,sha 歸:gui,kui 殨:hui,kui 毹:shu,yu 氂:mao,li 氜:yang,ri 氿:gui,jiu,qiu "+
+        "汋:zhuo,yue,que,shuo 沑:nv,niu 洯:qie,jie 浥:yi,ya 浰:lian,li 溱:qin,zhen 漸:jian,qian,chan 澣:huan,han "+
+        "灥:xun,quan 烴:ting,jing 爌:kuang,huang 犄:ji,yi 狤:ji,jie,kuai 玆:zi,xuan 玟:wen,min 琣:beng,pei 瑱:zhen,tian "+
+        "癉:dan,tan 發:fa,bo 盧:lu,lv,lei 睖:leng,cheng 瞢:meng,mang 硔:hong,gong 秏:hao,mao 稞:ke,hua 笧:ce,shan 紲:xie,yi "+
+        "紴:bo,bi 絃:xian,xuan 給:gei,ji,xia 絧:dong,tong 羛:yi,xi 職:zhi,te 肸:xi,bi 苽:gu,gua 茇:ba,pei,fei 萩:qiu,jiao "+
+        "葴:zhen,qian 蝤:qiu,you,jiu 蟜:jiao,qiao 蟲:chong,zhong,tong 訄:qiu,kao 跂:qi,ji,zhi 轉:zhuan,zhuai 迆:yi,tuo "+
+        "迋:wang,guang,kuang 達:da,ta 酖:zhen,dan 酾:shai,shi 銾:hong,gong 鋘:hua,wu,hu 鍉:di,chi,shi 鎩:sha,shi,se "+
+        "镡:chan,tan,xin 關:guan,wan 離:li,chi,gu 難:nan,nuo 魣:xu,yu 鯈:tiao,you,chou 鸛:guan,huan,quan 黵:zhan,dan "+
+        "齛:xie,shi 丂:kao,qiao,yu 伹:qu,zu 佔:zhan,chan,dian 俓:jing,ying 倀:chang,cheng,zheng 倈:lai,lie 倰:leng,ling "+
+        "偞:xie,ye,zha 側:ce,ze,zhai 傢:jia,xiang 傪:can,san,ca,sen 僇:lu,liao 儔:chou,dao 凔:chuang,cang 剴:kai,ai "+
+        "劦:xie,lie 咇:bie,bi 咥:xi,die,zhi 咶:huai,shi,guo,gua,hua 咼:guo,wai,he,wo,gua 喛:huan,yuan,xuan,he "+
+        "嘼:chu,xu,shou 噲:kuai,guai,kuo,wei 嚗:bo,pao,bao 囗:wei,guo 囝:jian,nan,yue 團:tuan,chuan 坔:di,lan 埤:pi,bi,bei "+
+        "埱:chu,tou 堨:ye,e,ai 場:chang,shang,dang 夬:guai,jue 夾:jia,xie,xia,ga 妎:hai,jie 姺:shen,xian 娭:ai,xi "+
+        "孃:niang,rang 寠:ju,lv,lou 將:jiang,qiang,yang 尵:tui,zhuai 嵾:cen,can 巛:chuan,shun 帗:bo,fu 庉:dun,tun "+
+        "廁:ce,ci,ze,si 廣:guang,kuang 廬:lu,lv 彵:tuo,yi 忹:kuang,wang 怶:bi,pi 惏:lan,lin 愖:chen,dan,xin 慀:xi,xie "+
+        "慅:sao,cao 扞:gan,han 拵:cun,zun 搊:chou,zou,zhu 搕:ke,e 摲:chan,can 擊:ji,xi 擴:kuo,tang,guang 攠:mi,mo 攦:li,shai "+
+        "攭:li,luo 晻:an,yan 朚:huang,mang,wang,meng 杫:si,zhi,xi 杮:fei,bei 杴:xian,qian 柸:pei,bei 栒:xun,sun "+
+        "桯:ting,ying 梎:ao,you 棏:de,zhe 棲:qi,xi 椄:jie,qie 椊:zuo,cui 楇:huo,guo,kua 楬:jie,qia 楱:zou,cou 榗:jian,jin "+
+        "槍:qiang,cheng 槷:nie,xie,yi 樓:lou,lv 橾:shu,qiao,sao 櫟:li,luo,yue 櫹:xiao,qiu,xiu 歘:chua,xu 氼:ni,mei "+
+        "汎:fan,fa 汸:fang,pang 沰:tuo,duo 泑:you,ao 泞:ning,zhu 泬:jue,xue 浬:li,hai 淒:qi,qian 渞:qiu,wu 渹:hong,qing "+
+        "溎:yan,gui 滲:shen,sen,qin,lin 潠:xun,sun 潳:tu,zha 澴:huan,xuan 灂:zhuo,ze,jiao 烏:wu,ya 無:wu,mo 焫:ruo,re "+
+        "焸:xiong,ying,gu 煾:en,yun 熒:ying,xing,jiong 犛:mao,li 玚:chang,yang 玪:jian,yin,qian,lin 琗:se,cui "+
+        "瓛:huan,ye,yan 瘵:zhai,ji 癿:qie,bie 皽:zhao,zhan,dan 監:jian,kan 盻:xi,pan 瞵:lin,lian 矻:ku,qia "+
+        "矼:gang,kong,qiang 砵:bo,e 硞:que,ke,ku 硧:yong,tong 磹:tan,dian 礙:ai,yi 稌:tu,shu 稧:xi,qie 穋:lu,jiu "+
+        "穜:zhong,tong 竘:qu,kou 筊:xiao,jiao 篔:yun,xun 篲:hui,sui 篴:di,zhu 紆:yu,ou 紗:sha,miao 絏:xie,yi "+
+        "絩:tiao,diao,dao 絯:gai,hai 綃:xiao,shao 維:wei,yi 缲:qiao,sao 罝:ju,jie 羋:mi,mie 義:yi,xi 脧:juan,zui "+
+        "腂:lei,guo,hua 膴:hu,wu,mei 臡:ni,luan 興:xing,xin 芣:fu,fou 茈:ci,zi,chai 茝:chai,zhi 莧:xian,wan 菍:nie,ren "+
+        "蒍:wei,hua,kui,e 蒩:zu,ju,ji 蓂:ming,mi 蓋:gai,ge 蔨:juan,jun 薥:shu,zhu 藥:yao,shuo,lve 虠:jiao,hao 蚖:yuan,wan "+
+        "蛪:qie,ni 蜴:yi,xi 蜾:guo,luo 袲:chi,nuo 裿:yi,qi 襬:bai,bei 觝:di,zhi 譔:zhuan,quan 跩:zhuai,shi 蹅:cha,zha "+
+        "蹱:zhong,chong 躅:zhu,zhuo 躍:yue,ti 軋:ya,zha,ga 轑:lao,liao 連:lian,lan 醈:tan,dan 釿:jin,yin 銊:xu,hui "+
+        "銿:zhong,yong 録:lu,lv 鍱:ye,xie 鎒:nou,hao 鎞:bi,pi 鐵:tie,die 閘:zha,ya,ge 閜:xia,e 阨:e,ai 阽:dian,yan "+
+        "陁:tuo,zhi,yi 陰:yin,an 陴:pi,bi 隓:hui,duo 雱:pang,fang 霅:zha,sha,sa,yi 霿:meng,mao,wu 鞁:bei,bai,bi "+
+        "鞞:bing,bi,pi,bei 顃:tan,shan 駃:jue,kuai 駔:zang,zu 騃:ai,si,tai 髳:mao,rou,meng 鮝:xiang,zhen 鮨:yi,qi 鵏:bu,pu "+
+        "鷉:ti,si 鸊:pi,bi 龜:gui,qiu,jun";
+    private void addPolyphones(Map<String,List<Entry>> py,Map<String,Entry> word,Set<String> syl){
+        // readings used inside multi-character words are real common
+        // readings （弹 tan in 弹出）; unused ones （但 tan) are rare
+        Set<String> supported=new HashSet<>();
+        for(List<Entry> es:py.values())for(Entry e:es)
+            if(e.word.length()>1&&e.syl.length==e.word.length())
+                for(int k=0;k<e.word.length();k++)
+                    supported.add(e.word.charAt(k)+"\u0001"+e.syl[k]);
+        for(String tok:POLY.split(" ")){
+            int c=tok.indexOf(':');if(c!=1)continue;
+            String ch=tok.substring(0,1);
+            String[] readings=tok.substring(2).split(",");
+            // base score = strongest existing entry for this character
+            double base=Double.NaN;
+            for(String r:readings){
+                List<Entry> es=py.get(r);
+                if(es!=null)for(Entry e:es)
+                    if(e.word.equals(ch)&&(Double.isNaN(base)||e.score>base))base=e.score;
+            }
+            if(Double.isNaN(base))continue; // character not in lexicon
+            for(int i=0;i<readings.length;i++){
+                String r=readings[i];
+                List<Entry> es=py.computeIfAbsent(r,k->new ArrayList<>());
+                boolean have=false;
+                for(Entry e:es)if(e.word.equals(ch)){have=true;break;}
+                if(have)continue;
+                // alternate reading penalised by list order, same as
+                // the lexicon build; rare readings no word uses are
+                // penalised far more （但 tan must not beat 谈）
+                double pen=supported.contains(ch+"\u0001"+r)
+                    ?0.6+0.5*i:5.5+0.5*i;
+                es.add(new Entry(ch,new String[]{r},base-pen));
+                syl.add(r);
+            }
+        }
+    }
     public int size(){return byWord.size();}
     /** Toneless pinyin of a known word/character, or null. Used to
      *  re-open candidates for an already-committed segment that was
@@ -458,6 +872,40 @@ public class Engine {
     public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);cache9Code=null;cache9Best=null;}
     public void learn(String w){userCount.merge(w,1,Integer::sum);cache9Code=null;cache9Best=null;}
     public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
+    /** User-created words (picked character by character, e.g. 组+词
+     *  when 组词 was not in the lexicon): learn() alone only counts,
+     *  and a word with no lexicon entry can never become a candidate,
+     *  so the word is inserted as a real entry keyed by its pinyin.
+     *  Next time its pinyin is typed it appears directly, ranked by
+     *  personal memory like any learned word. Copy-on-write maps:
+     *  candidate computation reads them on a background thread. */
+    private volatile Map<String,List<Entry>> userByPy=Collections.emptyMap();
+    private final Map<String,String> userWordPy=new java.util.concurrent.ConcurrentHashMap<>();
+    public Map<String,String> userWordPinyin(){return new HashMap<>(userWordPy);}
+    public synchronized void addUserWord(String word,String[] syl){
+        if(word==null||word.length()<2||syl==null||syl.length!=word.length())return;
+        String py=String.join("",syl);
+        if(userWordPy.containsKey(word))return;
+        // already a lexicon word with this reading: counting is enough
+        List<Entry> es=byPy.get(py);
+        if(es!=null)for(Entry e:es)if(e.word.equals(word))return;
+        Entry e=new Entry(word,syl,-8.8);
+        Map<String,List<Entry>> next=new HashMap<>(userByPy);
+        List<Entry> l=new ArrayList<>(next.getOrDefault(py,Collections.emptyList()));
+        l.add(e);next.put(py,Collections.unmodifiableList(l));
+        userByPy=next;
+        userWordPy.put(word,String.join("'",syl)); // syllable-separated: joined form is ambiguous （西安 xian)
+        if(byCode!=null){
+            String code=digitCode(py);
+            List<Entry> cl=new ArrayList<>(byCode.getOrDefault(code,Collections.emptyList()));
+            cl.add(e);byCode.put(code,cl);
+        }
+        cache9Code=null;cache9Best=null;
+    }
+    private List<Entry> userEntries(String py){
+        List<Entry> l=userByPy.get(py);
+        return l==null?Collections.emptyList():l;
+    }
 
     private double score(Entry e,String prev){
         double s=e.score+commonBoost(e.word);
@@ -702,8 +1150,15 @@ public class Engine {
             bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
         // first-word candidates (exact span prefixes that are valid words)
         List<Object[]> scored=new ArrayList<>();
-        for(int j=1;j<=Math.min(py.length(),24);j++){
+        // span cap 40: long proper nouns (zhongyangjunshiweiyuanhui=25)
+        for(int j=1;j<=Math.min(py.length(),40);j++){
             List<Entry> es=byPy.get(py.substring(0,j));
+            List<Entry> user=userEntries(py.substring(0,j));
+            if(!user.isEmpty()){
+                List<Entry> merged=new ArrayList<>(user);
+                if(es!=null)merged.addAll(es);
+                es=merged;
+            }
             if(es==null) continue;
             boolean full=(j==py.length());
             for(int t=0;t<Math.min(es.size(),full?80:8);t++){
@@ -762,8 +1217,17 @@ public class Engine {
         }
         // english mixed input: exact/prefix english words after Chinese candidates
         for(String w:englishCandidates(py,4))cand.putIfAbsent(w,new Cand(w,py.length()));
+        // Single-character fallback (v2.7.7): after whole sentence /
+        // words, list ALL single characters of the first syllable,
+        // not just the first few dozen the limit kept -- a character
+        // that exists must be findable by scrolling （弹 under tan).
+        String firstSyl=segmentDisplay(py).split("'")[0];
+        if(LEGAL.contains(firstSyl))
+            for(String ch:charsForSyllable(firstSyl,300))
+                cand.putIfAbsent(ch,new Cand(ch,firstSyl.length()));
         List<Cand> out=new ArrayList<>(cand.values());
-        return out.size()>limit+4?out.subList(0,limit+4):out;
+        int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
+        return out.size()>cap?out.subList(0,cap):out;
     }
     /** 9-key: digit code -> candidates. Code from pinyin letters mapping. */
     public static String digitCode(String py){
@@ -782,6 +1246,8 @@ public class Engine {
         if(byCode!=null)return;
         byCode=new TreeMap<>();
         for(List<Entry> es:byPy.values()) for(Entry e:es)
+            byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
+        for(List<Entry> es:userByPy.values()) for(Entry e:es)
             byCode.computeIfAbsent(digitCode(e.py),k->new ArrayList<>()).add(e);
         for(List<Entry> l:byCode.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
     }
@@ -987,7 +1453,15 @@ public class Engine {
             cand.putIfAbsent((String)o[0],new Cand((String)o[0],(Integer)o[2]));
             if(cand.size()>=limit)break;
         }
-        return new ArrayList<>(cand.values());
+        // Single-character fallback (9-key): all single characters
+        // of the first decoded syllable, scrollable （弹 under 826=tan)
+        String firstSyl=bestPy9(code,prev,forced).replaceAll("[0-9]","").split("'")[0];
+        if(LEGAL.contains(firstSyl))
+            for(String ch:charsForSyllable(firstSyl,300))
+                cand.putIfAbsent(ch,new Cand(ch,firstSyl.length()));
+        List<Cand> out=new ArrayList<>(cand.values());
+        int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
+        return out.size()>cap?out.subList(0,cap):out;
     }
     /** Display form of composing pinyin with syllable separators, e.g. ni'hao.
      *  DP segmentation, not greedy: a 4-6 letter syllable (ming, zhang,
