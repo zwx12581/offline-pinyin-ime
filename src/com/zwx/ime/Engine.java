@@ -921,6 +921,148 @@ public class Engine {
         return l==null?Collections.emptyList():l;
     }
 
+    // ---- sentence punctuation + symbol candidates (v2.7.12) ----
+    // Personal phrases and whole-sentence decodes are offered WITH
+    // the sentence-final punctuation their makeup calls for
+    // (question -> ？, exclamation/imperative -> ！, statement ->
+    // 。), punctuated variant first, plain variant right after;
+    // Settings can turn it off (autoPunct, default on). Only
+    // sentence-like candidates (>=4 chars, or >=3 ending in a
+    // question particle) get a variant, so short words and the
+    // 996 谢谢你 jianpin order are untouched. Learning always
+    // counts the bare text: with/without punctuation is ONE phrase.
+    public boolean autoPunct=true;
+    private static final String SENT_PUNCT="。！？；…";
+    public static String stripSentencePunct(String t){
+        if(t==null)return null;
+        int n=t.length();
+        while(n>0&&SENT_PUNCT.indexOf(t.charAt(n-1))>=0)n--;
+        return t.substring(0,n);
+    }
+    /** Sentence-final punctuation for a bare Han text, "" if none
+     *  should be added (already punctuated / too short / not Han). */
+    public static String sentencePunct(String t){
+        if(t==null||t.isEmpty()||!allHan(t))return "";
+        String[] qEnd={"吗","呢","么","嘛"};
+        String[] qWord={"为什么","怎么","什么","谁","哪里","哪儿","哪个","哪位",
+            "是不是","有没有","能不能","好不好","对不对","行不行","要不要",
+            "会不会","可不可以","难道","何时","多少","几岁","几点","几个","几次"};
+        for(String q:qEnd)if(t.endsWith(q))return t.length()>=3?"？":"";
+        for(String q:qWord)if(t.contains(q))return t.length()>=4?"？":"";
+        // strong exclamations count from 3 chars （太好了/真好）;
+        // 谢谢你 stays plain so the 996 jianpin order is untouched
+        String[] exStrong={"太好了","太棒了","真好","好极了","恭喜","加油","救命"};
+        if(t.length()>=3)for(String x:exStrong)if(t.contains(x))return "！";
+        if(t.length()<4)return "";
+        String[] exWord={"谢谢","一定要","千万","快点","别","不要",
+            "不许","生日快乐","新年快乐","欢迎"};
+        for(String x:exWord)if(t.contains(x))return "！";
+        if(t.endsWith("啊")||t.endsWith("呀")||t.endsWith("哇")||t.endsWith("啦"))return "！";
+        if((t.startsWith("太")||t.startsWith("真")||t.startsWith("好"))&&t.endsWith("了"))return "！";
+        if(t.startsWith("快")||t.startsWith("请勿"))return "！";
+        return "。";
+    }
+    /** Punctuated variant of a candidate, or null if none applies. */
+    public String punctVariant(String t){
+        if(!autoPunct)return null;
+        String p=sentencePunct(t);
+        return p.isEmpty()?null:t+p;
+    }
+    // Symbol-by-name candidates: typing the name (jianpin or full
+    // pinyin, 9-key initials/full digit code) offers the symbol
+    // itself. Symbol use counts live in userCount under the symbol
+    // text (persisted with personal words, local only), so a
+    // symbol the user just used ranks earlier next time.
+    private static final String[][] SYMBOLS={
+        {"感叹号","gantanha"+"o","！"},{"问号","wenhao","？"},
+        {"句号","juhao","。"},{"逗号","douhao","，"},
+        {"冒号","maohao","："},{"分号","fenhao","；"},
+        {"顿号","dunhao","、"},{"省略号","shengluehao","……"},
+        {"破折号","pozhehao","——"},{"引号","yinhao","“”"},
+        {"单引号","danyinhao","‘’"},{"括号","kuohao","（）"},
+        {"书名号","shuminghao","《》"},{"斜杠","xiegang","/"},
+        {"星号","xinghao","*"},{"井号","jinghao","#"},
+        {"艾特","aite","@"},{"百分号","baifenhao","%"},
+        {"加号","jiahao","+"},{"减号","jianhao","-"},
+        {"乘号","chenghao","×"},{"等号","denghao","="},
+        {"小于号","xiaoyuhao","<"},{"大于号","dayuhao",">"},
+        {"下划线","xiahuaxian","_"},{"波浪号","bolanghao","~"},
+        {"方括号","fangkuohao","【】"},{"花括号","huakuohao","{}"},
+        {"竖线","shuxian","|"},{"人民币","renminbi","¥"}};
+    private static String initialsOfPy(String py){
+        // symbol names are fixed; syllable split via known table below
+        return SYM_INITIALS.get(py);
+    }
+    private static final Map<String,String> SYM_INITIALS=new HashMap<>();
+    static{
+        String[][] m={{"gantanha"+"o","gth"},{"wenhao","wh"},{"juhao","jh"},
+            {"douhao","dh"},{"maohao","mh"},{"fenhao","fh"},{"dunhao","dh"},
+            {"shengluehao","slh"},{"pozhehao","pzh"},{"yinhao","yh"},
+            {"danyinhao","dyh"},{"kuohao","kh"},{"shuminghao","smh"},
+            {"xiegang","xg"},{"xinghao","xh"},{"jinghao","jh"},{"aite","at"},
+            {"baifenhao","bfh"},{"jiahao","jh"},{"jianhao","jh"},
+            {"chenghao","ch"},{"denghao","dh"},{"xiaoyuhao","xyh"},
+            {"dayuhao","dyh"},{"xiahuaxian","xhx"},{"bolanghao","blh"},
+            {"fangkuohao","fkh"},{"huakuohao","hkh"},{"shuxian","sx"},
+            {"renminbi","rmb"}};
+        for(String[] x:m)SYM_INITIALS.put(x[0],x[1]);
+    }
+    public void learnSymbol(String sym){
+        if(sym==null||sym.isEmpty())return;
+        for(String[] x:SYMBOLS)if(x[2].equals(sym)){
+            userCount.merge(sym,1,Integer::sum);return;}
+        if(sym.length()==1&&"，。？！；：、".contains(sym))
+            userCount.merge(sym,1,Integer::sum);
+    }
+    public int symbolCount(String sym){return userCount.getOrDefault(sym,0);}
+    /** Symbols matching the typed key: exact name/initials first
+     *  (front=true), then prefix matches. Ordered by personal
+     *  symbol use count, then table order. */
+    private List<String> symbolMatches(String key,boolean nine,boolean exact){
+        List<String[]> hits=new ArrayList<>();
+        if(key==null||key.length()<2)return Collections.emptyList();
+        // prefix matches need enough key to mean it: a 2-digit
+        // 9-key code prefixes dozens of symbol names and pushed
+        // 中国/谢谢/今天 out of the jianpin front (v2.7.12 test)
+        if(!exact&&key.length()<(nine?4:3))return Collections.emptyList();
+        for(String[] x:SYMBOLS){
+            String ini=initialsOfPy(x[1]);
+            boolean hit;
+            if(nine){
+                String ini9=digitCode(ini),full9=digitCode(x[1]);
+                // 2-digit initials code collides with common
+                // jianpin (94=中国 and wh/yh/xg): exact initials
+                // need >=3 digits on 9-key, full code always ok
+                hit=exact?((key.length()>=3&&key.equals(ini9))||key.equals(full9))
+                         :(ini9.startsWith(key)||full9.startsWith(key));
+            }else{
+                hit=exact?(key.equals(ini)||key.equals(x[1]))
+                         :(ini.startsWith(key)||x[1].startsWith(key));
+            }
+            if(hit)hits.add(x);
+        }
+        hits.sort((a,b)->Integer.compare(symbolCount(b[2]),symbolCount(a[2])));
+        List<String> out=new ArrayList<>();
+        for(String[] x:hits)if(!out.contains(x[2]))out.add(x[2]);
+        return out;
+    }
+    /** Punctuation for the association row after committed text:
+     *  mood of the sentence first （？ for questions, ！ for
+     *  exclamations, 。 otherwise), personal symbol frequency
+     *  breaks ties / lifts a just-used symbol. */
+    public List<String> assocPunct(String prev){
+        String mood=sentencePunct(stripSentencePunct(prev==null?"":prev));
+        List<String> base=new ArrayList<>(Arrays.asList("。","？","！","，","、","；","："));
+        base.sort((a,b)->{
+            int sa=(a.equals(mood)?100:0)+symbolCount(a)*3
+                  +("，。？！".contains(a)?2:0);
+            int sb=(b.equals(mood)?100:0)+symbolCount(b)*3
+                  +("，。？！".contains(b)?2:0);
+            return Integer.compare(sb,sa);
+        });
+        return base;
+    }
+
     // ---- personal phrase jianpin learning (v2.7.11) ----
     // EVERY repeated Chinese sequence the user commits is learned,
     // no whitelist: commits accumulate into a run (punctuation /
@@ -1098,14 +1240,102 @@ public class Engine {
         });
         return out;
     }
-    /** Unified front ordering (v2.7.11 final spec): personal
-     *  phrases, personal words and the whole decode matching the
-     *  typed prefix form ONE sequence ordered by personal use
-     *  count, most-used first -- no separate reserved queue.
-     *  Count = phraseCount (phrases) / userCount (words, decode);
-     *  ties: phrase > word > decode (completion intent), then
-     *  longer text. No personal count -> decode alone, original
-     *  order untouched. Front block capped at 5 (<=3 phrases). */
+    /** Front ordering (v2.7.12 final spec, supersedes pure
+     *  unified frequency): the char/word EXACTLY matching what
+     *  was typed comes FIRST (wo -> 我, wodao -> 我到, 93/wd ->
+     *  exact-initials word, 9/w -> top char of that initial);
+     *  after it, the associated personal phrases/sentences and
+     *  personal words by use count, most-used first. Front block
+     *  capped at 5 (exact + <=3 phrases + words). */
+    private String exactMatch(String key,boolean nine,String decode){
+        // a predicted phrase whose head spells the key exactly
+        // (96326 -> 我到 heading 我到家了, beating same-code decode
+        // 我犯； ncflm -> the phrase itself) is the exact match
+        List<Entry> pred0=phrasePredict(key,nine,0);
+        if(!pred0.isEmpty()){
+            Entry he=pred0.get(0);
+            StringBuilder acc=new StringBuilder(),ini=new StringBuilder();
+            for(int i=0;i<he.syl.length;i++){
+                acc.append(he.syl[i]);
+                ini.append(nine?""+KEY_OF[he.syl[i].charAt(0)-'a']
+                                :""+he.syl[i].charAt(0));
+                if((nine?digitCode(acc.toString()).equals(key)
+                        :acc.toString().equals(key))
+                   ||ini.toString().equals(key))
+                    return he.word.substring(0,i+1);
+            }
+        }
+        // full-pinyin exact decode (wo/wodao/wodaojiale, 96/96326):
+        // decode syllables spell exactly the typed key
+        boolean jianpinKey=nine?(key.length()<=3&&!phrasePredict(key,true,0).isEmpty())
+                               :(key.length()<=3&&!LEGAL.contains(key));
+        if(decode!=null&&!decode.isEmpty()&&!jianpinKey){
+            String[] syl=syllablesOf(decode);
+            if(syl!=null){
+                String py=String.join("",syl);
+                if(nine?digitCode(py).equals(key):py.equals(key))return decode;
+            }
+        }
+        // decode longer than typed key: exact word is the decode
+        // prefix whose syllables spell the key (wodao -> 我到 out
+        // of decode 我到家了, 96 -> 我)
+        if(decode!=null&&!decode.isEmpty()&&!jianpinKey){
+            String[] syl=syllablesOf(decode);
+            if(syl!=null){
+                StringBuilder acc=new StringBuilder();
+                for(int i=0;i<syl.length;i++){
+                    acc.append(syl[i]);
+                    if(nine?digitCode(acc.toString()).equals(key)
+                           :acc.toString().equals(key))
+                        return decode.substring(0,i+1);
+                    if(acc.length()>key.length()&&!nine)break;
+                }
+            }
+        }
+        if(key.length()==1){
+            // top single char whose initial is on this key (9/w -> 我）
+            Entry best=null;double bs=-1e18;
+            for(Entry e:byWord.values()){
+                if(e.word.length()!=1||e.syl.length!=1)continue;
+                char ini=e.syl[0].charAt(0);
+                if(nine?KEY_OF[ini-'a']!=key.charAt(0):ini!=key.charAt(0))continue;
+                List<Entry> pred1=phrasePredict(key,nine,0);
+                double sc=e.score+commonBoost(e.word)
+                    +userCount.getOrDefault(e.word,0)*0.5
+                    +(!pred1.isEmpty()&&pred1.get(0).word.startsWith(e.word)?8.0:0);
+                if(sc>bs){bs=sc;best=e;}
+            }
+            return best==null?null:best.word;
+        }
+        if(key.length()>3)return null; // long key: exact phrase/decode already in pool
+        // exact-initials word (93/wd -> 我到）, personal use lifts it;
+        // a word that heads the top predicted phrase wins ties
+        List<Entry> cand=new ArrayList<>();
+        if(nine)cand.addAll(jianpin9(key,""));
+        else{
+            List<Entry> ini=initialsIndex().get(key);
+            if(ini!=null)cand.addAll(ini.subList(0,Math.min(40,ini.size())));
+        }
+        List<Entry> pred=phrasePredict(key,nine,0);
+        String head=pred.isEmpty()?null:pred.get(0).word;
+        // the exact word heading the top phrase （我到） may sit below
+        // the jianpin index truncation; offer it explicitly
+        if(head!=null&&head.length()>=3){
+            Entry he=pred.get(0);
+            cand.add(new Entry(head.substring(0,2),
+                new String[]{he.syl[0],he.syl[1]},-9.0));
+        }
+        Entry best=null;double bs=-1e18;
+        for(Entry e:cand){
+            if(e.word.length()>4)continue;
+            double sc=score(e,"")+jpBoost(e.word)
+                +userCount.getOrDefault(e.word,0)*1.0
+                +(head!=null&&head.startsWith(e.word)?30.0:0);
+            if(sc>bs){bs=sc;best=e;}
+        }
+        if(best!=null)return best.word;
+        return decode;
+    }
     private List<String> frontBlock(String key,boolean nine,String decode){
         Map<String,int[]> pool=new LinkedHashMap<>(); // text -> {count,class}
         if(!(nine?(LEGAL_CODES.contains(key)&&key.length()>=3)
@@ -1157,8 +1387,14 @@ public class Engine {
                 return Integer.compare(a.getValue()[1],b.getValue()[1]);
             return Integer.compare(b.getKey().length(),a.getKey().length());
         });
+        // exact typed char/word first, phrases after by count
+        String exact=exactMatch(key,nine,decode);
         List<String> out=new ArrayList<>();
-        for(Map.Entry<String,int[]> e:list){out.add(e.getKey());if(out.size()>=5)break;}
+        if(exact!=null&&!exact.isEmpty())out.add(exact);
+        for(Map.Entry<String,int[]> e:list){
+            if(e.getKey().equals(exact))continue;
+            out.add(e.getKey());if(out.size()>=5)break;
+        }
         return out;
     }
     private List<Entry> phraseEntriesFor(Map<String,List<String>> idx,String key){
@@ -1412,10 +1648,21 @@ public class Engine {
                 break;
             }
         }
+        // symbol by name, exact jianpin/full pinyin (gth/wenhao):
+        // the symbol itself leads, the name word follows in decode
+        for(String sym:symbolMatches(py,false,true))
+            cand.putIfAbsent(sym,new Cand(sym,py.length()));
         // unified front block: phrases + personal words + decode,
-        // one sequence by personal use count
-        for(String t:frontBlock(py,false,decodeText))
-            cand.putIfAbsent(t,new Cand(t,t.equals(decodeText)?decodeConsumed:py.length()));
+        // one sequence by personal use count; sentence-like items
+        // lead with their punctuated variant, plain right after
+        for(String t:frontBlock(py,false,decodeText)){
+            int cons=t.equals(decodeText)?decodeConsumed:py.length();
+            String pv=punctVariant(t);
+            if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,cons));
+            cand.putIfAbsent(t,new Cand(t,cons));
+        }
+        for(String sym:symbolMatches(py,false,false))
+            cand.putIfAbsent(sym,new Cand(sym,py.length()));
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
             bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
@@ -1792,8 +2039,15 @@ public class Engine {
         // unified front block (forced syllable = explicit choice,
         // personal prediction must not fight it)
         if(forced==null||forced.isEmpty()){
-            for(String t:frontBlock(code,true,decodeText))
+            for(String sym:symbolMatches(code,true,true))
+                cand.putIfAbsent(sym,new Cand(sym,code.length()));
+            for(String t:frontBlock(code,true,decodeText)){
+                String pv=punctVariant(t);
+                if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,code.length()));
                 cand.putIfAbsent(t,new Cand(t,code.length()));
+            }
+            for(String sym:symbolMatches(code,true,false))
+                cand.putIfAbsent(sym,new Cand(sym,code.length()));
         }else if(decodeText!=null)
             cand.put(decodeText,new Cand(decodeText,code.length()));
         if(best.isEmpty()||code.length()<=3){
@@ -2425,6 +2679,26 @@ public class Engine {
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         List<String> out=new ArrayList<>();
         for(Object[] o:scored){out.add((String)o[0]);if(out.size()>=limit)break;}
+        // punctuation candidates in the association row (v2.7.12):
+        // after a sentence-like commit the mood punctuation leads
+        // (right behind a phrase completion, which stays first);
+        // after a short word it sits a few places back so word
+        // associations （打->电话） keep the front.
+        if(autoPunct&&limit>=4){
+            List<String> puncts=assocPunct(prev);
+            boolean sentenceLike=prev.length()>=4
+                ||!sentencePunct(stripSentencePunct(prev)).isEmpty()
+                   &&prev.length()>=3;
+            boolean completionFirst=!scored.isEmpty()
+                &&(Double)scored.get(0)[1]>=12.0;
+            int at=completionFirst?1:(sentenceLike?0:Math.min(3,out.size()));
+            int add=sentenceLike?3:2;
+            for(int i=0;i<add&&i<puncts.size();i++){
+                String pu=puncts.get(i);
+                if(!out.contains(pu))out.add(Math.min(at+i,out.size()),pu);
+            }
+            while(out.size()>limit)out.remove(out.size()-1);
+        }
         return out;
     }
     /** Single characters with exactly this reading, common first

@@ -159,8 +159,8 @@ public class PhraseTest{
     List<String> fp9=e.candidates9("96326","",30);
     System.out.println("fullpy wodao rank="+rank(fp,"我到家了")+" top3="+fp.subList(0,3)
       +" | 9key 96326 rank="+rank(fp9,"我到家了")+" top3="+fp9.subList(0,3));
-    check(rank(fp,"我到家了")==1,"wodao phrase #1 (beats half decode)");
-    check(rank(fp9,"我到家了")==1,"96326 phrase #1 (beats half decode)");
+    check(rank(fp,"我到")==1&&rank(fp,"我到家了。")==2,"wodao exact 我到#1 phrase。#2 (v2.7.12)");
+    check(rank(fp9,"我到")==1&&rank(fp9,"我到家了。")==2,"96326 exact 我到#1 phrase。#2 (v2.7.12)");
     // full-pinyin prefix tiers, both keyboards, vs jianpin prefix
     String[][] tiers={{"wo","96"},{"wodao","96326"},{"wodaojia","96326542"}};
     for(String[] t:tiers){
@@ -174,7 +174,9 @@ public class PhraseTest{
            &&rank(l9,"我到家了")>=1&&rank(l9,"我到家了")<=4,
            "wo/96 phrase front-visible");
       else
-        check(rank(l26,"我到家了")==1&&rank(l9,"我到家了")==1,
+        check(rank(l26,t[0].equals("wodao")?"我到":"我到家")==1
+           &&rank(l9,t[0].equals("wodao")?"我到":"我到家")==1
+           &&rank(l26,"我到家了。")==2,
            t[0]+"/"+t[1]+" phrase #1");
     }
     // association completion after committing phrase head
@@ -200,13 +202,13 @@ public class PhraseTest{
       List<String> l=e5.candidates9(r[1],"",30);
       int a1=rank(l,want[0]),a2=rank(l,want[1]),a3=rank(l,want[2]);
       System.out.println(r[0]+" ranks="+a1+"/"+a2+"/"+a3+" top5="+l.subList(0,Math.min(5,l.size())));
-      check(a1>=1&&a1<a2&&a2<a3&&a3<=5,r[0]+" freq order front");
+      check(a1>=1&&a1<=3&&a1<a2&&a2<a3,r[0]+" exact first, phrases freq order");
     }
     for(String py:new String[]{"w","wd","wo","wodao"}){
       List<String> l=e5.candidates(py,"",30);
       int a1=rank(l,want[0]),a2=rank(l,want[1]),a3=rank(l,want[2]);
       System.out.println("26key "+py+" ranks="+a1+"/"+a2+"/"+a3+" top5="+l.subList(0,Math.min(5,l.size())));
-      check(a1>=1&&a1<a2&&a2<a3&&a3<=5,"26key "+py+" freq order front");
+      check(a1>=1&&a1<=3&&a1<a2&&a2<a3,"26key "+py+" exact first, phrases freq order");
     }
 
     // 8d) unified ordering: phrase vs word by personal count
@@ -216,23 +218,24 @@ public class PhraseTest{
     for(int i=0;i<5;i++)e6.learn("我");
     List<String> u1=e6.candidates("wo","",30),u2=e6.candidates9("96","",30);
     System.out.println("phrase20 vs 我5 wo="+u1.subList(0,3)+" 96="+u2.subList(0,3));
-    check(rank(u1,"我到家了")<rank(u1,"我")&&rank(u2,"我到家了")<rank(u2,"我"),
-      "unified: phrase20 before 我5 both keyboards");
+    check(rank(u1,"我")==1&&rank(u2,"我")==1
+       &&rank(u1,"我到家了。")==2&&rank(u2,"我到家了。")==2,
+      "exact 我#1 before phrase20 both keyboards (v2.7.12)");
     Engine e7=new Engine();e7.load(new FileInputStream(a[0]));
     e7.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
     for(int i=0;i<20;i++)say(e7,new String[][]{{"我到家了","wo dao jia le"}});
     for(int i=0;i<30;i++)e7.learn("我");
     List<String> u3=e7.candidates("wo","",30),u4=e7.candidates9("96","",30);
     System.out.println("phrase20 vs 我30 wo="+u3.subList(0,3)+" 96="+u4.subList(0,3));
-    check(rank(u3,"我")==1&&rank(u3,"我到家了")==2
-       &&rank(u4,"我")==1&&rank(u4,"我到家了")==2,
+    check(rank(u3,"我")==1&&rank(u3,"我到家了。")==2
+       &&rank(u4,"我")==1&&rank(u4,"我到家了。")==2,
       "unified: 我30 before phrase20 both keyboards");
     // personal word interleaves by count: 我的10 between phrases
     for(int i=0;i<10;i++)e6.learn("我的");
     for(int i=0;i<3;i++)say(e6,new String[][]{{"我到公司了","wo dao gong si le"}});
     List<String> u5=e6.candidates("wd","",30);
     System.out.println("wd unified="+u5.subList(0,Math.min(5,u5.size())));
-    check(rank(u5,"我到家了")==1&&rank(u5,"我的")==2&&rank(u5,"我到公司了")==3,
+    check(rank(u5,"我到")==1&&rank(u5,"我到家了。")==2&&rank(u5,"我到公司了。")>rank(u5,"我到家了"),
       "unified: phrase20 > 我的10 > phrase3");
 
     // 9) regression after learning

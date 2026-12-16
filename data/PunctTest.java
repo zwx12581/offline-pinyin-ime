@@ -1,0 +1,156 @@
+// Auto-punctuation + symbol candidates + long-press narrowing
+// test (v2.7.12, 2026-12-16).
+// Run from repo root:
+//   javac -encoding UTF-8 -d /tmp/ptest src/com/zwx/ime/Engine.java \
+//     src/com/zwx/ime/SelectionNarrower.java data/PunctTest.java
+//   java -Dfile.encoding=UTF-8 -cp /tmp/ptest PunctTest app/assets/lexicon.tsv.gz std
+//   java -Dfile.encoding=UTF-8 -cp /tmp/ptest PunctTest /tmp/lex-rimeice.gz rimeice
+import com.zwx.ime.*;
+import java.io.*;
+import java.util.*;
+public class PunctTest{
+  static int fail=0;
+  static void check(boolean ok,String msg){
+    System.out.println((ok?"PASS ":"FAIL ")+msg); if(!ok)fail++;
+  }
+  static int rank(List<String> l,String w){int i=l.indexOf(w);return i<0?-1:i+1;}
+  static long now=2000000L;
+  static void say(Engine e,String text,String syl){
+    now+=1000;e.noteCommittedPhrase(text,syl.split(" "),now);e.breakPhraseRun();
+  }
+  public static void main(String[] a)throws Exception{
+    String label=a.length>1?a[1]:"";
+    Engine e=new Engine();
+    e.load(new FileInputStream(a[0]));
+    e.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
+    System.out.println("== "+label+" size="+e.size());
+
+    // regression: short jianpin untouched by punctuation variants
+    check(rank(e.candidates9("996","",30),"谢谢你")==1,"996 谢谢你 #1 (no punct variant)");
+    check(rank(e.candidates9("64426","",30),"你好")==1,"64426 你好 #1");
+    List<String> xiang=e.candidates9("94264","",30);
+    check(rank(xiang,"想")<=3&&rank(xiang,"向")<=3,"94264 想/向 front");
+    List<String> tan=e.candidates9("826","",30);
+    check(rank(tan,"谈")<=3&&rank(tan,"弹")>=1&&rank(tan,"弹")<=8,"826 谈/弹 front");
+
+    // 1) punctuation judgment rules
+    check(Engine.sentencePunct("你吃饭了吗").equals("？"),"question 吗 -> ？");
+    check(Engine.sentencePunct("你在哪里").equals("？"),"question 哪里 -> ？");
+    check(Engine.sentencePunct("这是什么").equals("？"),"question 什么 -> ？");
+    check(Engine.sentencePunct("太好了").equals("！"),"exclaim 太好了 -> ！");
+    check(Engine.sentencePunct("谢谢你的帮助").equals("！"),"exclaim 谢谢 -> ！");
+    check(Engine.sentencePunct("快点过来").equals("！"),"imperative 快点 -> ！");
+    check(Engine.sentencePunct("我到家了").equals("。"),"statement -> 。");
+    check(Engine.sentencePunct("我到家了。").equals(""),"already punctuated -> none");
+    check(Engine.sentencePunct("谢谢你").equals(""),"short word -> none");
+    check(Engine.stripSentencePunct("我到家了。").equals("我到家了"),"strip punct");
+
+    // learned phrases carry punctuation, punctuated first, plain next
+    say(e,"你吃饭了吗","ni chi fan le ma");say(e,"你吃饭了吗","ni chi fan le ma");
+    List<String> q9=e.candidates9("62356","",30); // n c f l m initials
+    System.out.println("62356 top4="+q9.subList(0,Math.min(4,q9.size())));
+    check(rank(q9,"你吃饭了吗？")==1&&rank(q9,"你吃饭了吗")==2,
+      "question phrase ？ first, plain second (9-key jianpin)");
+    List<String> q26=e.candidates("ncflm","",30);
+    check(rank(q26,"你吃饭了吗？")==1,"question phrase ？ first (26-key jianpin)");
+
+    say(e,"我到家了","wo dao jia le");say(e,"我到家了","wo dao jia le");
+    List<String> d9=e.candidates9("9355","",30);
+    System.out.println("9355 top4="+d9.subList(0,Math.min(4,d9.size())));
+    check(rank(d9,"我到家了。")==1&&rank(d9,"我到家了")==2,
+      "statement phrase 。 first, plain second");
+    // prefix prediction also punctuated
+    List<String> pre=e.candidates9("93","",30);
+    check(rank(pre,"我到家了。")>=1&&rank(pre,"我到家了。")<=3,
+      "prefix 93 predicts 我到家了。 front "+pre.subList(0,Math.min(4,pre.size())));
+    // whole-sentence decode punctuated
+    List<String> dec=e.candidates("wodaojiale","",30);
+    System.out.println("wodaojiale top4="+dec.subList(0,Math.min(4,dec.size())));
+    check(rank(dec,"我到家了。")==1,"full-pinyin decode 。 first");
+    // learning counts bare text: punctuated commit still one phrase
+    check(e.phraseCounts().getOrDefault("我到家了",0)==2,"phrase count on bare text");
+    // autoPunct off: plain only
+    e.autoPunct=false;
+    check(rank(e.candidates9("9355","",30),"我到家了")==1
+      &&rank(e.candidates9("9355","",30),"我到家了。")<0,"autoPunct off -> plain only");
+    e.autoPunct=true;
+
+    // 2) symbol by name: jianpin + full pinyin, both keyboards
+    check(rank(e.candidates("gth","",30),"！")==1,"gth -> ！ #1");
+    check(rank(e.candidates("gantanha"+"o","",30),"！")==1,"gantanha"+"o -> ！ #1");
+    check(rank(e.candidates("wenhao","",30),"？")==1,"wenhao -> ？ #1");
+    check(rank(e.candidates("wh","",30),"？")>=1&&rank(e.candidates("wh","",30),"？")<=3,"wh -> ？ front");
+    check(rank(e.candidates("juhao","",30),"。")==1,"juhao -> 。 #1");
+    check(rank(e.candidates("douhao","",30),"，")==1,"douhao -> ， #1");
+    check(rank(e.candidates("shengluehao","",30),"……")==1,"shengluehao -> …… #1");
+    check(rank(e.candidates("kuohao","",30),"（）")==1,"kuohao -> （） #1");
+    check(rank(e.candidates9("484","",30),"！")==1,"9-key 484 (gth) -> ！ #1");
+    check(rank(e.candidates9("936426","",30),"？")==1,"9-key wenhao code -> ？ #1");
+    // prefix of symbol name still offers symbol
+    check(rank(e.candidates("gantan","",30),"！")>=1,"gantan prefix -> ！ present");
+
+    // association row carries punctuation, mood first
+    List<String> aq=e.associate("你吃饭了吗",12);
+    System.out.println("assoc 你吃饭了吗 top5="+aq.subList(0,Math.min(5,aq.size())));
+    check(rank(aq,"？")==1,"assoc after question: ？ first");
+    List<String> ad=e.associate("我到家了",12);
+    check(rank(ad,"。")>=1&&rank(ad,"。")<=3,"assoc after statement: 。 front");
+    List<String> ac=e.associate("我到",12);
+    System.out.println("assoc 我到 top5="+ac.subList(0,Math.min(5,ac.size())));
+    check(rank(ac,"家了")==1&&rank(ac,"。")>=2,"assoc completion 家了 first, punct present");
+    List<String> aw=e.associate("打",12);
+    check(rank(aw,"。")>=1||rank(aw,"，")>=1,"assoc after word: punct present "+aw);
+    // symbol frequency learning lifts a just-used symbol
+    for(int i=0;i<5;i++)e.learnSymbol("！");
+    List<String> af=e.associate("我到家了",12);
+    System.out.println("assoc after ！x5 top5="+af.subList(0,Math.min(5,af.size())));
+    check(rank(af,"！")>=1&&rank(af,"！")<rank(af,"？"),
+      "used ！ ranks before unused ？");
+    check(e.symbolCount("！")==5,"symbol count persisted in userCount");
+
+    // ordering: exact char/word first, phrases after by count
+    List<String> oWo=e.candidates("wo","",30);
+    check(rank(oWo,"我")==1&&rank(oWo,"我到家了。")==2,"wo: 我#1 phrase#2");
+    List<String> oWd=e.candidates("wodao","",30);
+    check(rank(oWd,"我到")==1&&rank(oWd,"我到家了。")==2,"wodao: 我到#1 phrase#2");
+    List<String> o9=e.candidates9("9","",30);
+    check(rank(o9,"我")==1&&rank(o9,"我到家了。")==2,"9: 我#1 phrase#2 "+o9.subList(0,3));
+    List<String> o93=e.candidates9("93","",30);
+    check(rank(o93,"我到")==1&&rank(o93,"我到家了。")==2,"93: 我到#1 phrase#2 "+o93.subList(0,3));
+
+    // 3) long-press narrowing state machine
+    List<String> segs=Arrays.asList("我到家了","到家","家了","我","到","家","了","吃饭","你吃饭了吗");
+    int[] n1=SelectionNarrower.narrow("你吃饭了吗",2,segs);
+    check(n1!=null&&n1[0]==1&&n1[1]==2,"whole sentence -> word 吃饭 at anchor");
+    int[] n2=SelectionNarrower.narrow("我现在在路上了马上到",5,
+      Arrays.asList("现在","路上","马上","我","现","在","路","上","了","马","到"));
+    check(n2!=null&&n2[1]>=2&&n2[1]<=4&&n2[0]<=5&&5<n2[0]+n2[1],
+      "long sentence -> word segment containing anchor "+Arrays.toString(n2));
+    int[] n3=SelectionNarrower.narrow("我到家了",-1,segs);
+    check(n3!=null&&n3[0]==0&&n3[1]==4,"word-length selection unchanged");
+    int[] n4=SelectionNarrower.narrow("今天天气真不错啊",3,Arrays.asList("今天","天气","不错"));
+    check(n4!=null&&n4[0]==2&&n4[1]==2,"anchor in 天气 -> 天气");
+    int[] n5=SelectionNarrower.narrow("今天天气真不错啊",4,Collections.emptyList());
+    check(n5!=null&&n5[0]==4&&n5[1]==1,"no segments -> single char at anchor");
+    // replacement touches only the narrowed target
+    String sel="你吃饭了吗";int[] nn=SelectionNarrower.narrow(sel,2,segs);
+    String replaced=sel.substring(0,nn[0])+"喝水"+sel.substring(nn[0]+nn[1]);
+    check(replaced.equals("你喝水了吗"),"replace only narrowed word: "+replaced);
+
+    // drag-expand: narrowed word -> drag handles to whole sentence
+    // exits pick-again (copy), word-sized selection keeps it
+    check(SelectionNarrower.isDragExpand(10,true,false,true),
+      "drag to sentence -> exit reselect (copy)");
+    check(!SelectionNarrower.isDragExpand(2,true,false,true),
+      "word selection -> reselect stays");
+    check(!SelectionNarrower.isDragExpand(10,false,false,true),
+      "no reselect active -> ordinary selection untouched");
+    check(!SelectionNarrower.isDragExpand(10,true,true,true),
+      "echo of narrowed range -> not a drag");
+
+    check(!SelectionNarrower.isDragExpand(10,true,false,false),
+      "fresh long-press elsewhere -> re-narrow, not drag-exit");
+    System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
+    if(fail>0)System.exit(1);
+  }
+}
