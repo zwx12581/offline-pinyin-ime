@@ -165,10 +165,21 @@ public class ImeService extends InputMethodService{
     // selected the previous character every time, forcing an extra
     // tap per delete. The old 600ms cursor-only suppression missed
     // selection echoes and late echoes.
-    private long deleteSuppressUntil=0;
-    private void stampDelete(){
+    private final DeleteEchoGuard deleteGuard=new DeleteEchoGuard();
+    /** MUST be called BEFORE the editor mutation: editors may echo
+     *  onUpdateSelection synchronously during deleteSurroundingText,
+     *  before a post-delete stamp could exist (v2.7.11 field bug). */
+    private void stampDelete(){stampDelete(1);}
+    private void stampDelete(int cut){
         lastCommitAt=System.currentTimeMillis();
-        deleteSuppressUntil=lastCommitAt+1500;
+        int pre=-1;
+        try{
+            if(ic()!=null){
+                ExtractedText et=ic().getExtractedText(new ExtractedTextRequest(),0);
+                if(et!=null)pre=et.selectionStart;
+            }
+        }catch(Throwable ignored){}
+        deleteGuard.stampDelete(pre,cut,lastCommitAt);
     }
     private void recordSeg(String text,String code,boolean nineLayout,int kind){
         if(passwordField||text==null||text.isEmpty()||code==null||code.isEmpty())return;
@@ -304,6 +315,7 @@ public class ImeService extends InputMethodService{
         }
         if(!ok){refreshCandidates();return;} // text moved/changed: never guess-replace
         if(!cand.text.equals(seg.text)){
+            stampDelete(0); // before mutation: echo must not re-open
             ic().beginBatchEdit();
             if(selIsSeg)ic().commitText(cand.text,1); // replaces highlighted segment
             else if(bySel)ic().commitText(selText.substring(0,selOff)+cand.text
@@ -363,7 +375,8 @@ public class ImeService extends InputMethodService{
             // echo of our own delete: never auto-select / auto-open
             // reselect on the previous character. Only the user
             // tapping a character themselves opens pick-again.
-            if(System.currentTimeMillis()<deleteSuppressUntil){
+            if(deleteGuard.shouldSuppress(oldSelStart,oldSelEnd,
+                    newSelStart,newSelEnd,System.currentTimeMillis())){
                 if(reselectSeg!=null)cancelReselect(true);
                 return;
             }
@@ -385,7 +398,7 @@ public class ImeService extends InputMethodService{
             if(newSelStart==newSelEnd&&sinceCommit<600)return;
             boolean moved=oldSelStart!=newSelStart||oldSelEnd!=newSelEnd;
             boolean settled=sinceCommit>1200;
-            if(newSelStart!=newSelEnd){
+            if(DeleteEchoGuard.opensReselect(newSelStart,newSelEnd,false)){
                 CharSequence selCs=ic().getSelectedText(0);
                 if(selCs!=null){
                     String sel=selCs.toString();
@@ -407,39 +420,12 @@ public class ImeService extends InputMethodService{
                 }
                 cancelReselect(true);return;
             }
-            CharSequence bcs=ic().getTextBeforeCursor(60,0);
-            CharSequence acs=ic().getTextAfterCursor(60,0);
-            String before=bcs==null?"":bcs.toString();
-            String after=acs==null?"":acs.toString();
-            // v2.7.4 field bug: cursor right AFTER a segment only
-            // triggered for the NEWEST segment, but tapping a wrong
-            // character usually lands the cursor right after it --
-            // every older character/word was unreachable. Now any
-            // segment triggers on a real tap (cursor moved here, or
-            // settled long after our own commit; the 600ms echo
-            // suppression above still guards our own commits).
-            // Shortest segment wins (single character over the whole
-            // sentence it came from); at a boundary between two
-            // characters the one ENDING at the cursor wins.
-            Seg best=null;int bestPre=0,bestScore=Integer.MAX_VALUE;
-            int order=0;
-            for(Seg seg:recentSegs){
-                String t=seg.text;
-                for(int pre=0;pre<=t.length();pre++){
-                    if(!before.endsWith(t.substring(0,pre))
-                       ||!after.startsWith(t.substring(pre)))continue;
-                    if((pre==0||pre==t.length())&&!moved&&!settled)continue;
-                    int score=t.length()*1000+(pre==t.length()?0:100)+order;
-                    if(score<bestScore){bestScore=score;best=seg;bestPre=pre;}
-                }
-                order++;
-            }
-            if(best!=null){
-                if(best==reselectSeg&&reselectBefore==bestPre&&!reselectBySelection)return;
-                openReselect(best,bestPre,best.text.length()-bestPre,false);
-                return;
-            }
-            cancelReselect(true); // tapped elsewhere: back to association
+            // Cursor landing (start==end): tap = place cursor only,
+            // insert between characters. NEVER auto-select a
+            // character or open pick-again (2026-12-16 final spec,
+            // replaces tap-to-fix). Pick-again: long-press/drag
+            // selection above, or the 改错字 dropdown entry.
+            if(reselectSeg!=null)cancelReselect(true);
         }catch(Throwable t){logError("onUpdateSelection",t);}
     }
     private Voice voice;
@@ -680,12 +666,13 @@ public class ImeService extends InputMethodService{
                     refreshCandidates();return;
                 }
                 if(composing.length()>0){
+                    stampDelete(composing.length());
                     composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;
                 }else if(ic()!=null){
                     if(reselectSeg!=null){deleteReselectSeg();return;}
                     int cut=currentSentenceDeletable();
+                    stampDelete(cut); // BEFORE mutation
                     if(cut>0)ic().deleteSurroundingText(cut,0);
-                    stampDelete(); // echo must not auto-select previous char
                 }
                 refreshCandidates();
             }
@@ -995,7 +982,7 @@ public class ImeService extends InputMethodService{
     private void deleteEditorChars(int n){
         if(ic()==null)return;
         CharSequence sel=ic().getSelectedText(0);
-        if(sel!=null&&sel.length()>0){ic().commitText("",1);stampDelete();}
+        if(sel!=null&&sel.length()>0){stampDelete(0);ic().commitText("",1);}
         else{
             CharSequence before=ic().getTextBeforeCursor(n+1,0);
             if(before==null||before.length()==0)return; // box empty
@@ -1005,8 +992,8 @@ public class ImeService extends InputMethodService{
                &&Character.isHighSurrogate(before.charAt(before.length()-cut-1))
                &&Character.isLowSurrogate(before.charAt(before.length()-cut)))
                 cut++;
+            stampDelete(cut); // BEFORE mutation
             ic().deleteSurroundingText(cut,0);
-            stampDelete();
         }
         CharSequence bc=ic().getTextBeforeCursor(20,0);
         lastCommitted=bc==null?"":bc.toString();
@@ -1033,6 +1020,7 @@ public class ImeService extends InputMethodService{
         emailSuffixMode=false;
         CharSequence curSel=ic().getSelectedText(0);
         boolean selIsSeg=curSel!=null&&curSel.toString().equals(seg.text);
+        stampDelete(selIsSeg?0:before); // BEFORE mutation
         ic().beginBatchEdit();
         if(selIsSeg){
             ic().commitText("",1); // deletes exactly the highlighted segment
@@ -1066,7 +1054,9 @@ public class ImeService extends InputMethodService{
         return true;
     }
     private void deleteOne(){
+        stampDelete(1); // every delete path, composing included, BEFORE mutation
         if(reselectSeg!=null&&composing.length()==0&&deleteReselectSeg())return;
+        if(reselectSeg!=null)cancelReselect(false);
         emailSuffixMode=false;
         if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
             // ONE letter per tap (the last letter of the selected
@@ -1109,9 +1099,9 @@ public class ImeService extends InputMethodService{
             // it; and the cursor echo after any editor delete must
             // not auto-open reselect on the previous character
             CharSequence sel=ic().getSelectedText(0);
+            stampDelete(sel!=null&&sel.length()>0?0:1); // BEFORE mutation
             if(sel!=null&&sel.length()>0)ic().commitText("",1);
             else ic().deleteSurroundingText(1,0);
-            stampDelete(); // echo must not auto-select previous char
             CharSequence bc=ic().getTextBeforeCursor(20,0);
             lastCommitted=bc==null?"":bc.toString();
             refreshCandidates();
@@ -2128,7 +2118,7 @@ public class ImeService extends InputMethodService{
                 deleteLongStep();return;
             case "DEL_LONG_END":
                 longDelRemaining=-1;stampDelete();return;
-            case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
+            case "CLEAR": stampDelete(composing.length());composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "PERIOD": // tap = . ; long-press popup slide picks ,
                 if(composing.length()>0)commitAllComposing();
