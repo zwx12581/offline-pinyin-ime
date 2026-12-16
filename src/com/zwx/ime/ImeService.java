@@ -157,6 +157,19 @@ public class ImeService extends InputMethodService{
     private String reselectSelText=null; private int reselectSelOffset=0;
     private String reselectGapBefore="",reselectGapAfter=""; // text between segment and cursor (explicit 改错字 entry)
     private long lastCursorSlideAt=0; // space-slide cursor moves must not trigger reselect
+    // After OUR OWN delete (tap / long-press / batch / reselect-delete)
+    // the editor echoes cursor AND sometimes selection changes; those
+    // must NEVER auto-open reselect on the previous character. Only a
+    // genuine user tap on a character (outside this window) opens it.
+    // v2.7.9 field bug: deleting a re-picked wrong character auto-
+    // selected the previous character every time, forcing an extra
+    // tap per delete. The old 600ms cursor-only suppression missed
+    // selection echoes and late echoes.
+    private long deleteSuppressUntil=0;
+    private void stampDelete(){
+        lastCommitAt=System.currentTimeMillis();
+        deleteSuppressUntil=lastCommitAt+1500;
+    }
     private void recordSeg(String text,String code,boolean nineLayout,int kind){
         if(passwordField||text==null||text.isEmpty()||code==null||code.isEmpty())return;
         // only CJK segments are re-pickable
@@ -300,7 +313,7 @@ public class ImeService extends InputMethodService{
                 ic().commitText(cand.text+gapB+gapA,1);
             }
             ic().endBatchEdit();
-            lastCommitAt=System.currentTimeMillis(); // its cursor echo must not re-open reselect
+            stampDelete(); // echo must not auto-select previous char
             seg.text=cand.text; // re-tapping it re-opens with the new text
             assocCleared=false;
             CharSequence bc=ic().getTextBeforeCursor(20,0);
@@ -347,6 +360,13 @@ public class ImeService extends InputMethodService{
             // space-slide cursor movement passes segment boundaries;
             // that is not a tap-to-fix
             if(newSelStart==newSelEnd&&System.currentTimeMillis()-lastCursorSlideAt<800)return;
+            // echo of our own delete: never auto-select / auto-open
+            // reselect on the previous character. Only the user
+            // tapping a character themselves opens pick-again.
+            if(System.currentTimeMillis()<deleteSuppressUntil){
+                if(reselectSeg!=null)cancelReselect(true);
+                return;
+            }
             // v2.6.8 field bug (three symptoms, one root cause): our
             // OWN commitText echoes back here as a cursor move landing
             // right after the just-picked segment, and it was mistaken
@@ -644,7 +664,7 @@ public class ImeService extends InputMethodService{
                     if(reselectSeg!=null){deleteReselectSeg();return;}
                     int cut=currentSentenceDeletable();
                     if(cut>0)ic().deleteSurroundingText(cut,0);
-                    lastCommitAt=System.currentTimeMillis();
+                    stampDelete(); // echo must not auto-select previous char
                 }
                 refreshCandidates();
             }
@@ -873,63 +893,79 @@ public class ImeService extends InputMethodService{
         }
         return end-start;
     }
-    // Long-press delete scope, fixed when the long-press starts and
-    // held until DEL_LONG_END (finger up): composing sentence ->
-    // only the composing pinyin, stop when it is gone, NEVER touch
-    // committed editor text; no composing -> only the current
-    // committed sentence, stop at its start. The scope must not be
-    // re-decided mid-hold: the old 600ms-gap reset re-scoped to the
-    // committed sentence once the pinyin was gone and a repeat was
-    // delayed, deleting earlier text (v2.5.1 field bug).
+    // Long-press delete (v2.7.9, user request): tap deletes one,
+    // HOLD keeps deleting until the input box before the cursor is
+    // empty -- composing pinyin first, then committed text, across
+    // sentence boundaries, accelerating the longer it is held
+    // (KeyboardView repeat interval 90ms -> 25ms, chunk size here
+    // 1 -> 2 -> 4 chars/step). Previously scope was capped at the
+    // composing pinyin / current sentence and stopped, which read
+    // as "long-press does not delete". longDelRemaining is now the
+    // step counter of the current hold session (-1 = not holding).
     private int longDelRemaining=-1;
-    private boolean longDelComposingOnly=false;
     private void deleteLongStep(){
+        if(longDelRemaining<0)longDelRemaining=0;
+        longDelRemaining++;
+        stampDelete(); // echoes during/after the hold never auto-select
         if(reselectSeg!=null&&composing.length()==0){
-            // long-press on a re-opened wrong segment deletes just it
-            // and stops: holding must not keep eating earlier text
-            if(longDelRemaining<0){deleteReselectSeg();longDelRemaining=0;}
+            // first step deletes the re-opened wrong segment itself;
+            // holding on keeps deleting the text before it
+            deleteReselectSeg();
             return;
         }
-        if(longDelRemaining<0){
-            longDelComposingOnly=composing.length()>0;
-            longDelRemaining=longDelComposingOnly?composing.length():currentSentenceDeletable();
-        }
-        if(longDelRemaining<=0)return; // current sentence gone: hold deletes nothing more
-        if(longDelComposingOnly){
-            if(composing.length()==0){longDelRemaining=0;return;}
-            int before=composing.length();
-            // delete composing chars directly; deleteOne() could fall
-            // through to editor text once composing empties
+        if(composing.length()>0){
+            // delete composing chars directly, one per step
             if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
                 int at=selEnd-1;
                 adjustForced(at,at+1,0);
                 composing.deleteCharAt(at);
                 selEnd--;editPos=at;leftTargetStart=selStart;
                 if(selEnd<=selStart)clearSel(); // editPos retained
-            }else if(editPos>=0&&editPos<=composing.length()){
-                if(editPos==0){longDelRemaining=0;refreshCandidates();return;}
+            }else if(editPos>0&&editPos<=composing.length()){
                 adjustForced(editPos-1,editPos,0);
                 composing.deleteCharAt(editPos-1);
                 editPos--;leftTargetStart=Math.min(editPos,composing.length());
+            }else if(editPos==0){
+                // cursor at composing start: fall through to editor text
+                deleteEditorChars(longDelChunk());
+                refreshCandidates();return;
             }else{
                 adjustForced(composing.length()-1,composing.length(),0);
                 composing.deleteCharAt(composing.length()-1);
             }
             pendingKey="";pendingIdx=-1;
-            longDelRemaining-=before-composing.length();
             if(composing.length()==0)leftTargetStart=0;
             refreshCandidates();
-        }else{
-            if(composing.length()>0||ic()==null){longDelRemaining=0;return;}
-            CharSequence sel=ic().getSelectedText(0);
-            if(sel!=null&&sel.length()>0)ic().commitText("",1);
-            else ic().deleteSurroundingText(1,0);
-            lastCommitAt=System.currentTimeMillis();
-            longDelRemaining--;
-            CharSequence before=ic().getTextBeforeCursor(20,0);
-            lastCommitted=before==null?"":before.toString();
-            refreshCandidates();
+            return;
         }
+        deleteEditorChars(longDelChunk());
+        refreshCandidates();
+    }
+    private int longDelChunk(){
+        return longDelRemaining<15?1:longDelRemaining<30?2:4;
+    }
+    /** Delete up to n chars before the cursor (selection deletes
+     *  itself first). Stops naturally when nothing is before the
+     *  cursor -- the input box is empty. Never splits a surrogate
+     *  pair at the chunk boundary. */
+    private void deleteEditorChars(int n){
+        if(ic()==null)return;
+        CharSequence sel=ic().getSelectedText(0);
+        if(sel!=null&&sel.length()>0){ic().commitText("",1);stampDelete();}
+        else{
+            CharSequence before=ic().getTextBeforeCursor(n+1,0);
+            if(before==null||before.length()==0)return; // box empty
+            int cut=Math.min(n,before.length());
+            // do not leave a lone high surrogate behind
+            if(before.length()>cut
+               &&Character.isHighSurrogate(before.charAt(before.length()-cut-1))
+               &&Character.isLowSurrogate(before.charAt(before.length()-cut)))
+                cut++;
+            ic().deleteSurroundingText(cut,0);
+            stampDelete();
+        }
+        CharSequence bc=ic().getTextBeforeCursor(20,0);
+        lastCommitted=bc==null?"":bc.toString();
     }
     /** Delete while a wrong character/word is re-opened (highlighted
      *  selection in the editor): delete THAT segment itself, once.
@@ -972,13 +1008,13 @@ public class ImeService extends InputMethodService{
                 ic().commitText("",1); // a selection exists: delete it, never text before it
             }else{
                 ic().endBatchEdit();
-                lastCommitAt=System.currentTimeMillis();
+                stampDelete(); // echo must not auto-select previous char
                 setComp("");refreshCandidates();
                 return true; // text moved: delete nothing rather than the wrong character
             }
         }
         ic().endBatchEdit();
-        lastCommitAt=System.currentTimeMillis(); // echo must not auto-select previous char
+        stampDelete(); // echo must not auto-select previous char
         recentSegs.remove(seg);
         CharSequence bc=ic().getTextBeforeCursor(20,0);
         lastCommitted=bc==null?"":bc.toString();
@@ -1031,7 +1067,7 @@ public class ImeService extends InputMethodService{
             CharSequence sel=ic().getSelectedText(0);
             if(sel!=null&&sel.length()>0)ic().commitText("",1);
             else ic().deleteSurroundingText(1,0);
-            lastCommitAt=System.currentTimeMillis();
+            stampDelete(); // echo must not auto-select previous char
             CharSequence bc=ic().getTextBeforeCursor(20,0);
             lastCommitted=bc==null?"":bc.toString();
             refreshCandidates();
@@ -2045,7 +2081,7 @@ public class ImeService extends InputMethodService{
                 if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
                 deleteLongStep();return;
             case "DEL_LONG_END":
-                longDelRemaining=-1;return;
+                longDelRemaining=-1;stampDelete();return;
             case "CLEAR": composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "PERIOD": // tap = . ; long-press popup slide picks ,
