@@ -578,6 +578,7 @@ public class ImeService extends InputMethodService{
                 try{engine.loadWubi(openData("wubi.tsv.gz"));}catch(Exception ignored){}
                 try{engine.loadStroke(openData("stroke.tsv.gz"));}catch(Exception ignored){}
                 loadUser();
+                engine.warmUp(); // indexes ready before first keystroke
                 ui.post(this::refreshCandidates);
             }catch(Exception ignored){}
         }).start();
@@ -630,7 +631,14 @@ public class ImeService extends InputMethodService{
         }
         userLoaded=true;
     }
+    private final Runnable saveUserTask=this::saveUserNow;
     private void saveUser(){
+        // coalesce: fast committing must not rebuild the whole
+        // personal lexicon strings on the UI thread per commit
+        ui.removeCallbacks(saveUserTask);
+        ui.postDelayed(saveUserTask,800);
+    }
+    private void saveUserNow(){
         if(!userLoaded)return; // never wipe prefs before loadUser ran
         StringBuilder sb=new StringBuilder();
         for(Map.Entry<String,Integer> e:engine.userCounts().entrySet())
@@ -650,15 +658,18 @@ public class ImeService extends InputMethodService{
             .putString("userPhrases",pb.toString()).apply();
     }
     // ---------- feedback ----------
+    private Vibrator vibSvc; private AudioManager audioSvc;
     private void feedback(){
         SharedPreferences sp=Prefs.sp(this);
         if(sp.getBoolean("sound",false)){
-            try{((AudioManager)getSystemService(AUDIO_SERVICE)).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD,0.6f);}catch(Exception ignored){}
+            try{if(audioSvc==null)audioSvc=(AudioManager)getSystemService(AUDIO_SERVICE);
+                audioSvc.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD,0.6f);}catch(Exception ignored){}
         }
         int vib=sp.getInt("vib",40);
         if(vib>0){
             try{
-                Vibrator v=(Vibrator)getSystemService(VIBRATOR_SERVICE);
+                if(vibSvc==null)vibSvc=(Vibrator)getSystemService(VIBRATOR_SERVICE);
+                Vibrator v=vibSvc;
                 if(v!=null&&v.hasVibrator()){
                     int amp=1+(int)(254*(vib/100.0));
                     if(Build.VERSION.SDK_INT>=26)v.vibrate(VibrationEffect.createOneShot(18,amp));

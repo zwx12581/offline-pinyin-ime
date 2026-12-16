@@ -1315,6 +1315,42 @@ public class Engine {
     private final Map<String,Entry> phraseEntries=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,List<String>> phraseByInitials=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,List<String>> phraseByCode9=new java.util.concurrent.ConcurrentHashMap<>();
+    // v2.7.16 perf: per-phrase precomputed codes {ini,ini9,full,full9}
+    // + prediction memo; phrasePredict used to recompute codes for
+    // every phrase on every keystroke, several times per query.
+    private final Map<String,String[]> phraseCodes=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,List<Entry>> predMemo=new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile int phraseVersion=0;
+    private final Map<String,String[]> sylCache=new java.util.concurrent.ConcurrentHashMap<>();
+    // top single chars per initial letter, built once (v2.7.16:
+    // single-key exact match used to scan all 387k lexicon entries
+    // AND call phrasePredict inside the loop: 30-50ms desktop,
+    // worse on phone -- the fast-typing lag the user felt)
+    private volatile Map<Character,List<Entry>> topSingles=null;
+    /** Prebuild lazy indexes on the loader thread so the first
+     *  keystroke never pays index construction (v2.7.16: first
+     *  9/w key spiked 80-170ms building them on demand). */
+    public void warmUp(){
+        try{ensureByCode();topSingles();initialsIndex();}catch(Throwable ignored){}
+    }
+    private Map<Character,List<Entry>> topSingles(){
+        Map<Character,List<Entry>> m=topSingles;
+        if(m!=null)return m;
+        synchronized(this){
+            if(topSingles!=null)return topSingles;
+            Map<Character,List<Entry>> mm=new HashMap<>();
+            for(Entry e:byWord.values()){
+                if(e.word.length()!=1||e.syl.length!=1||e.syl[0].isEmpty())continue;
+                mm.computeIfAbsent(e.syl[0].charAt(0),k->new ArrayList<>()).add(e);
+            }
+            for(List<Entry> l:mm.values()){
+                l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),
+                                              a.score+commonBoost(a.word)));
+                if(l.size()>80)l.subList(80,l.size()).clear();
+            }
+            topSingles=mm;return mm;
+        }
+    }
     private long phraseSeq=0;
     private final StringBuilder runText=new StringBuilder();
     private final List<String> runSyl=new ArrayList<>();
@@ -1329,6 +1365,8 @@ public class Engine {
      *  word itself, else per-character primary reading. */
     public String[] syllablesOf(String text){
         if(!allHan(text))return null;
+        String[] cached=sylCache.get(text);
+        if(cached!=null)return cached.clone();
         Entry e=byWord.get(text);
         if(e!=null&&e.syl.length==text.length())return e.syl.clone();
         String up=userWordPy.get(text);
@@ -1339,6 +1377,8 @@ public class Engine {
             if(c==null||c.syl.length!=1)return null;
             out[i]=c.syl[0];
         }
+        if(sylCache.size()>4096)sylCache.clear();
+        sylCache.put(text,out.clone());
         return out;
     }
     public synchronized void noteCommittedPhrase(String text,String[] syl,long now){
@@ -1366,6 +1406,7 @@ public class Engine {
         runText.setLength(0);runSyl.clear();
     }
     private void countPhrase(String w,String[] syl,boolean whole){
+        phraseVersion++;predMemo.clear();
         int c=phraseCount.merge(w,1,Integer::sum);
         phrasePy.put(w,String.join("'",syl));
         phraseSeen.put(w,++phraseSeq);
@@ -1384,6 +1425,9 @@ public class Engine {
             k->Collections.synchronizedList(new ArrayList<>())).add(w);
         phraseByCode9.computeIfAbsent(code.toString(),
             k->Collections.synchronizedList(new ArrayList<>())).add(w);
+        phraseCodes.put(w,new String[]{ini.toString(),code.toString(),
+            String.join("",syl),digitCode(String.join("",syl))});
+        phraseVersion++;predMemo.clear();
     }
     /** Cap 2000: evict lowest-frequency first (substring chunks
      *  before whole sentences, oldest first); a phrase used >=3
@@ -1441,24 +1485,30 @@ public class Engine {
     // prefix 93/wd, or one syllable of full pinyin wo/96 -- phrase
     // sits right after the whole decode, front and visible)
     private List<Entry> phrasePredict(String key,boolean nine,int mode){
+        if(key==null||key.isEmpty())return new ArrayList<>(); // 1 key already predicts
+        String memoKey=phraseVersion+"|"+(nine?1:0)+"|"+mode+"|"+key;
+        List<Entry> memo=predMemo.get(memoKey);
+        if(memo!=null)return memo;
         List<Entry> out=new ArrayList<>();
-        if(key==null||key.isEmpty())return out; // 1 key already predicts
         for(Entry e:phraseEntries.values()){
             if(phraseCount.getOrDefault(e.word,0)<2)continue;
+            String[] codes=phraseCodes.get(e.word);
+            if(codes==null){ // phrase activated before this cache existed
+                StringBuilder ini=new StringBuilder(),ini9=new StringBuilder();
+                for(String sy:e.syl){ini.append(sy.charAt(0));ini9.append(KEY_OF[sy.charAt(0)-'a']);}
+                codes=new String[]{ini.toString(),ini9.toString(),e.py,digitCode(e.py)};
+                phraseCodes.put(e.word,codes);
+            }
             boolean strong=false,weak=false;
             if(nine){
-                String ini=initialsCode9(e);
-                if(ini!=null&&ini.length()>key.length()&&ini.startsWith(key))weak=true;
-                String full=digitCode(e.py);
-                if(full.length()>key.length()&&full.startsWith(key)){
+                if(codes[1].length()>key.length()&&codes[1].startsWith(key))weak=true;
+                if(codes[3].length()>key.length()&&codes[3].startsWith(key)){
                     if(key.length()>=4)strong=true;else weak=true;
                 }
             }else{
-                StringBuilder ini=new StringBuilder();
-                for(String sy:e.syl)ini.append(sy.charAt(0));
-                if(!LEGAL.contains(key)&&ini.length()>key.length()
-                   &&ini.toString().startsWith(key))weak=true;
-                if(e.py.length()>key.length()&&e.py.startsWith(key)){
+                if(!LEGAL.contains(key)&&codes[0].length()>key.length()
+                   &&codes[0].startsWith(key))weak=true;
+                if(codes[2].length()>key.length()&&codes[2].startsWith(key)){
                     if(key.length()>=4)strong=true;else weak=true;
                 }
             }
@@ -1469,6 +1519,8 @@ public class Engine {
                                   phraseCount.getOrDefault(a.word,0));
             return c!=0?c:Integer.compare(a.word.length(),b.word.length());
         });
+        if(predMemo.size()>512)predMemo.clear();
+        predMemo.put(memoKey,out);
         return out;
     }
     /** Front ordering (v2.7.12 final spec, supersedes pure
@@ -1524,17 +1576,21 @@ public class Engine {
             }
         }
         if(key.length()==1){
-            // top single char whose initial is on this key (9/w -> 我）
+            // top single char whose initial is on this key (9/w -> 我）.
+            // Cached top-80 per initial (v2.7.16 perf fix; was a full
+            // 387k-entry scan with phrasePredict inside the loop).
+            List<Entry> pred1=phrasePredict(key,nine,0);
+            String head=pred1.isEmpty()?null:pred1.get(0).word;
             Entry best=null;double bs=-1e18;
-            for(Entry e:byWord.values()){
-                if(e.word.length()!=1||e.syl.length!=1)continue;
-                char ini=e.syl[0].charAt(0);
+            for(Map.Entry<Character,List<Entry>> en:topSingles().entrySet()){
+                char ini=en.getKey();
                 if(nine?KEY_OF[ini-'a']!=key.charAt(0):ini!=key.charAt(0))continue;
-                List<Entry> pred1=phrasePredict(key,nine,0);
-                double sc=e.score+commonBoost(e.word)
-                    +userCount.getOrDefault(e.word,0)*0.5
-                    +(!pred1.isEmpty()&&pred1.get(0).word.startsWith(e.word)?8.0:0);
-                if(sc>bs){bs=sc;best=e;}
+                for(Entry e:en.getValue()){
+                    double sc=e.score+commonBoost(e.word)
+                        +userCount.getOrDefault(e.word,0)*0.5
+                        +(head!=null&&head.startsWith(e.word)?8.0:0);
+                    if(sc>bs){bs=sc;best=e;}
+                }
             }
             return best==null?null:best.word;
         }
@@ -2007,17 +2063,19 @@ public class Engine {
                 cand.putIfAbsent(ch,new Cand(ch,firstSyl.length()));
         // single letter: common characters starting with it, so
         // phrase prediction never squeezes single chars out (w -> 我/无/五...)
-        if(py.length()==1&&byPy instanceof TreeMap){
-            List<Object[]> singles=new ArrayList<>();
-            for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byPy).tailMap(py).entrySet()){
-                if(!en.getKey().startsWith(py))break;
-                for(Entry e:en.getValue())
-                    if(e.word.length()==1)
-                        singles.add(new Object[]{e.word,e.score+commonBoost(e.word)});
-            }
-            singles.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        if(py.length()==1){
+            // cached top singles for this initial (v2.7.16 perf fix;
+            // was a full tailMap scan of every word starting with
+            // the letter, tens of thousands of entries per keystroke)
+            List<Entry> singles=topSingles().getOrDefault(py.charAt(0),
+                Collections.emptyList());
+            List<Object[]> scoredSingles=new ArrayList<>();
+            for(Entry e:singles)
+                scoredSingles.add(new Object[]{e.word,
+                    e.score+commonBoost(e.word)+userCount.getOrDefault(e.word,0)*0.5});
+            scoredSingles.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
             Set<String> seen=new HashSet<>();
-            for(Object[] o:singles){
+            for(Object[] o:scoredSingles){
                 if(!seen.add((String)o[0]))continue;
                 cand.putIfAbsent((String)o[0],new Cand((String)o[0],1));
                 if(seen.size()>=60)break;
