@@ -1069,7 +1069,7 @@ public class Engine {
     // sits right after the whole decode, front and visible)
     private List<Entry> phrasePredict(String key,boolean nine,int mode){
         List<Entry> out=new ArrayList<>();
-        if(key==null||key.length()<2)return out;
+        if(key==null||key.isEmpty())return out; // 1 key already predicts
         for(Entry e:phraseEntries.values()){
             if(phraseCount.getOrDefault(e.word,0)<2)continue;
             boolean strong=false,weak=false;
@@ -1354,9 +1354,10 @@ public class Engine {
         }
         // personal phrase prefix prediction: right after the whole
         // decode, before tiers (wd/wdj/wodao -> 我到家了）
+        int weakReserved=0;
         for(Entry e:phrasePredict(py,false,2)){
-            cand.putIfAbsent(e.word,new Cand(e.word,py.length()));
-            if(cand.size()>=5)break;
+            if(weakReserved>=3)break; // front slots: <=3 phrases
+            if(cand.putIfAbsent(e.word,new Cand(e.word,py.length()))==null)weakReserved++;
         }
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
@@ -1442,6 +1443,24 @@ public class Engine {
         if(LEGAL.contains(firstSyl))
             for(String ch:charsForSyllable(firstSyl,300))
                 cand.putIfAbsent(ch,new Cand(ch,firstSyl.length()));
+        // single letter: common characters starting with it, so
+        // phrase prediction never squeezes single chars out (w -> 我/无/五...)
+        if(py.length()==1&&byPy instanceof TreeMap){
+            List<Object[]> singles=new ArrayList<>();
+            for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byPy).tailMap(py).entrySet()){
+                if(!en.getKey().startsWith(py))break;
+                for(Entry e:en.getValue())
+                    if(e.word.length()==1)
+                        singles.add(new Object[]{e.word,e.score+commonBoost(e.word)});
+            }
+            singles.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+            Set<String> seen=new HashSet<>();
+            for(Object[] o:singles){
+                if(!seen.add((String)o[0]))continue;
+                cand.putIfAbsent((String)o[0],new Cand((String)o[0],1));
+                if(seen.size()>=60)break;
+            }
+        }
         List<Cand> out=new ArrayList<>(cand.values());
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
@@ -1730,7 +1749,7 @@ public class Engine {
         // after the whole-sentence decode. Never for a code that
         // is one whole syllable (826/94264 keep their characters),
         // never on a single key.
-        if(code.length()>=2&&!(LEGAL_CODES.contains(code)&&code.length()>=3)
+        if(!(LEGAL_CODES.contains(code)&&code.length()>=3)
            &&(forced==null||forced.isEmpty())){
             List<Entry> pp=new ArrayList<>();
             for(Entry e:jp)if(phraseCount.getOrDefault(e.word,0)>=2)pp.add(e);
