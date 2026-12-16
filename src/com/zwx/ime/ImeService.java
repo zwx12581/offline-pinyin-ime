@@ -157,6 +157,8 @@ public class ImeService extends InputMethodService{
     private String reselectSelText=null; private int reselectSelOffset=0;
     private String reselectGapBefore="",reselectGapAfter=""; // text between segment and cursor (explicit 改错字 entry)
     private long lastCursorSlideAt=0; // space-slide cursor moves must not trigger reselect
+    private long narrowedAt=0; // long-press selection narrowed at
+    private int narrowedStart=-1,narrowedEnd=-1; // narrowed range (handles stay draggable)
     // After OUR OWN delete (tap / long-press / batch / reselect-delete)
     // the editor echoes cursor AND sometimes selection changes; those
     // must NEVER auto-open reselect on the previous character. Only a
@@ -404,18 +406,58 @@ public class ImeService extends InputMethodService{
                     String sel=selCs.toString();
                     // our own highlight selection: already re-opened
                     if(reselectSeg!=null&&sel.equals(reselectSeg.text))return;
-                    Seg best=null;int bestAt=-1;
-                    for(Seg seg:recentSegs)if(seg.text.equals(sel)){best=seg;bestAt=0;break;}
-                    if(best==null)for(Seg seg:recentSegs){
-                        int at=sel.indexOf(seg.text);
-                        if(at>=0&&(best==null||seg.text.length()<best.text.length())){
-                            best=seg;bestAt=at;
-                        }
-                    }
-                    if(best!=null){
-                        if(best!=reselectSeg||!reselectBySelection)
-                            openReselectSel(best,sel,bestAt);
+                    // Dragging the handles to EXPAND the narrowed
+                    // word/char selection (to a whole sentence for
+                    // copying) exits pick-again and restores the
+                    // ordinary selection: handles/menu are the
+                    // editor's, IME does not intercept. Only a
+                    // selection that is one char/word segment
+                    // shows pick-again candidates.
+                    if(SelectionNarrower.isDragExpand(sel.length(),
+                           reselectSeg!=null&&reselectBySelection,
+                           newSelStart==narrowedStart&&newSelEnd==narrowedEnd,
+                           narrowedStart>=0&&newSelStart<=narrowedStart
+                               &&newSelEnd>=narrowedEnd)){
+                        cancelReselect(true);
                         return;
+                    }
+                    // Long-press often selects the WHOLE sentence
+                    // (v2.7.12 field feedback): narrow to the word
+                    // segment (2-4 chars) at the pre-press cursor,
+                    // else the single character there. Highlight
+                    // then shows exactly that word/char and
+                    // replacement touches only it.
+                    int anchor=(oldSelStart>=newSelStart&&oldSelStart<newSelEnd)
+                        ?oldSelStart-newSelStart:-1;
+                    List<String> segTexts=new ArrayList<>();
+                    for(Seg seg:recentSegs)segTexts.add(seg.text);
+                    int[] nar=SelectionNarrower.narrow(sel,anchor,segTexts);
+                    if(nar!=null){
+                        String target=sel.substring(nar[0],nar[0]+nar[1]);
+                        Seg best=null;
+                        for(Seg seg:recentSegs)if(seg.text.equals(target)){best=seg;break;}
+                        if(best==null){
+                            String code=engine.pinyinOf(target);
+                            if(code==null||code.isEmpty()){
+                                StringBuilder cb=new StringBuilder();
+                                for(int i=0;i<target.length();i++){
+                                    String py=engine.pinyinOf(target.substring(i,i+1));
+                                    if(py==null){cb.setLength(0);break;}
+                                    cb.append(py);
+                                }
+                                code=cb.toString();
+                            }
+                            if(!code.isEmpty())best=new Seg(target,code,lastCommitted,false,0);
+                        }
+                        if(best!=null){
+                            narrowedAt=System.currentTimeMillis();
+                            narrowedStart=newSelStart+nar[0];
+                            narrowedEnd=narrowedStart+nar[1];
+                            if(best!=reselectSeg||!reselectBySelection
+                               ||!sel.equals(reselectSelText))
+                                openReselectSel(best,sel,nar[0]);
+                            return;
+                        }
                     }
                 }
                 cancelReselect(true);return;
@@ -553,6 +595,7 @@ public class ImeService extends InputMethodService{
         engine.fuzzyNL=sp.getBoolean("fuzzyNL",false);
         engine.fuzzyNasal=sp.getBoolean("fuzzyNasal",true);
         engine.fuzzyFH=sp.getBoolean("fuzzyFH",false);
+        engine.autoPunct=sp.getBoolean("autoPunct",true);
     }
     private volatile boolean userLoaded=false;
     private void loadUser(){
@@ -878,24 +921,30 @@ public class ImeService extends InputMethodService{
             showEmailSuffixes();
         }
         if(passwordField)return; // never learn/record in password fields
-        // phrase run: Han continues it, anything else breaks+counts
-        boolean han=text.length()>=1&&text.charAt(0)>0x4e00&&text.length()<=24
-            &&text.chars().allMatch(c->c>=0x4e00&&c<=0x9fff);
+        // auto-punctuated candidate （我到家了。): learning counts
+        // the BARE text, with/without punctuation is one phrase
+        String core=Engine.stripSentencePunct(text);
+        boolean han=core.length()>=1&&core.charAt(0)>0x4e00&&core.length()<=24
+            &&core.chars().allMatch(c->c>=0x4e00&&c<=0x9fff);
         if(han){
-            boolean fed=text.equals(phraseFedText)
+            boolean fed=core.equals(phraseFedText)
                 &&System.currentTimeMillis()-phraseFedAt<2000;
             phraseFedText=null;
-            if(!fed)feedPhrase(text,engine.syllablesOf(text));
-        }else breakPhrase();
-        if(text.length()>=1&&text.charAt(0)>0x4e00){
+            if(!fed)feedPhrase(core,engine.syllablesOf(core));
+            if(core.length()<text.length())breakPhrase(); // sentence ended
+        }else{
+            breakPhrase();
+            engine.learnSymbol(text);saveUser(); // symbol frequency (local)
+        }
+        if(core.length()>=1&&core.charAt(0)>0x4e00){
             boolean known=false;
-            for(Seg e:recentSegs)if(e.text.equals(text)){known=true;break;}
-            if(!known)recordSeg(text,engine.pinyinOf(text),false,0);
+            for(Seg e:recentSegs)if(e.text.equals(core)){known=true;break;}
+            if(!known)recordSeg(core,engine.pinyinOf(core),false,0);
         }
         assocCleared=false;
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
-        if(text.length()>=1&&text.charAt(0)>0x4e00){engine.learn(text);saveUser();}
+        if(core.length()>=1&&core.charAt(0)>0x4e00){engine.learn(core);saveUser();}
         else if(english){
             // English personal memory (local only): whole committed
             // words are learned, so a frequently used word rises to
@@ -1184,31 +1233,35 @@ public class ImeService extends InputMethodService{
         if(composing.length()==0){
             // association / swipe pick: no typed code, derive pinyin
             // so the segment can still be re-picked later
-            if(!english){recordSeg(cand.text,engine.pinyinOf(cand.text),false,0);
-                feedPhrase(cand.text,engine.syllablesOf(cand.text));}
+            String core0=Engine.stripSentencePunct(cand.text);
+            if(!english&&core0.length()>=1&&core0.charAt(0)>0x4e00){
+                recordSeg(core0,engine.pinyinOf(core0),false,0);
+                feedPhrase(core0,engine.syllablesOf(core0));}
             commit(cand.text);setComp("");refreshCandidates();return;
         }
         int consumed=cand.consumed;
+        String core=Engine.stripSentencePunct(cand.text);
         if(!english&&!passwordField){
             int n=consumed<=0||consumed>=composing.length()?composing.length():consumed;
-            recordSeg(cand.text,composing.substring(0,n),nine&&inputKind==0,inputKind);
+            if(core.length()>=1&&core.charAt(0)>0x4e00)
+                recordSeg(core,composing.substring(0,n),nine&&inputKind==0,inputKind);
             // accumulate this session's picks for user-word learning
-            if(inputKind==0&&cand.text.length()>=1&&cand.text.charAt(0)>0x4e00){
+            if(inputKind==0&&core.length()>=1&&core.charAt(0)>0x4e00){
                 String code=composing.substring(0,n).replace("'","");
                 String disp=nine?engine.bestPy9(code,lastCommitted,null).replaceAll("[0-9]","")
                                  :engine.segmentDisplay(code);
                 String[] syls=disp.split("'");
-                if(syls.length!=cand.text.length()){
-                    syls=new String[cand.text.length()];
+                if(syls.length!=core.length()){
+                    syls=new String[core.length()];
                     for(int i=0;i<syls.length;i++){
-                        String py=engine.pinyinOf(cand.text.substring(i,i+1));
+                        String py=engine.pinyinOf(core.substring(i,i+1));
                         syls[i]=py==null?"":py;
                     }
                 }
                 boolean ok=true;
                 for(String sy:syls)if(sy.isEmpty()||!Engine.isLegalSyllable(sy))ok=false;
-                if(ok){sessionPickText.append(cand.text);sessionPickSyl.addAll(Arrays.asList(syls));
-                    feedPhrase(cand.text,syls);} // actual typed reading
+                if(ok){sessionPickText.append(core);sessionPickSyl.addAll(Arrays.asList(syls));
+                    feedPhrase(core,syls);} // actual typed reading
                 else clearSessionPick();
             }
         }

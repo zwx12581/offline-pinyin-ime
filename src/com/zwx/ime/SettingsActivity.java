@@ -202,6 +202,11 @@ public class SettingsActivity extends Activity{
         assocSw.setChecked(sp.getBoolean("assoc",true));
         assocSw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("assoc",c).apply());
         root.addView(assocSw);
+        Switch punctSw=new Switch(this);
+        punctSw.setText("整句候选自动带标点（疑问？/感叹！/陈述。；联想里也出标点）");
+        punctSw.setChecked(sp.getBoolean("autoPunct",true));
+        punctSw.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("autoPunct",c).apply());
+        root.addView(punctSw);
         // handwriting auto-commit (v2.6.4): default ON, 2 seconds
         root.addView(label("手写自动上屏"));
         Switch hwAuto=new Switch(this);
