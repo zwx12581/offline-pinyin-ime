@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.zwx.ime" android:versionCode="44" android:versionName="2.7.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.zwx.ime" android:versionCode="45" android:versionName="2.7.8-rimeice">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- INTERNET declared for optional model updates; code default OFF, zero requests when switch off -->
     <uses-permission android:name="android.permission.INTERNET"/>

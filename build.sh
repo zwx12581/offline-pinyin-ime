@@ -26,7 +26,7 @@ if [ ! -f keystore.jks ]; then
 fi
 mkdir -p ~/workspace/your_files
 $BT/apksigner sign --ks keystore.jks --ks-pass pass:android --key-pass pass:android \
-  --out ~/workspace/your_files/offline-pinyin-ime.apk build/app-aligned.apk
-ls -lh ~/workspace/your_files/offline-pinyin-ime.apk
-$BT/aapt2 dump badging ~/workspace/your_files/offline-pinyin-ime.apk | head -5
-$BT/aapt2 dump permissions ~/workspace/your_files/offline-pinyin-ime.apk
+  --out ~/workspace/your_files/offline-pinyin-ime-rimeice.apk build/app-aligned.apk
+ls -lh ~/workspace/your_files/offline-pinyin-ime-rimeice.apk
+$BT/aapt2 dump badging ~/workspace/your_files/offline-pinyin-ime-rimeice.apk | head -5
+$BT/aapt2 dump permissions ~/workspace/your_files/offline-pinyin-ime-rimeice.apk
