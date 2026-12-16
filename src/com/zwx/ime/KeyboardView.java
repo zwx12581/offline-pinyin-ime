@@ -84,6 +84,7 @@ public class KeyboardView extends View{
     private final List<RectF> rects=new ArrayList<>();
     private final List<String> codes=new ArrayList<>(), labels=new ArrayList<>(), subs=new ArrayList<>();
     private int pressed=-1;
+    private final TouchLogic.Tracker tracker=new TouchLogic.Tracker(); // per-pointer regions (v2.7.16)
     private int downIdx=-1; // key where finger landed; drift never changes it
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private float downX,downY,lastX; private long downTime;
@@ -292,7 +293,7 @@ public class KeyboardView extends View{
         popupItems=null;popupSel=-1;popupAnchor=null;
         topTouch=0;topDragged=false;candScrollX=0;
         leftTouch=false;leftDragged=false;leftPressedIdx=-1;leftDownIdx=-1;leftTouchItems=null;
-        swipePath.setLength(0);trail.clear();
+        swipePath.setLength(0);trail.clear();tracker.clear();
         stopRepeat();stopLong();
     }
     private int bg(){return dark?0xFF17181C:0xFFECEEF3;}
@@ -719,9 +720,8 @@ public class KeyboardView extends View{
         cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);
         }
     }
-    private boolean onTopTouch(MotionEvent e){
-        float x=e.getX(),y=e.getY();
-        switch(e.getAction()){
+    private boolean onTopTouch(int act,float x,float y){
+        switch(act){
             case MotionEvent.ACTION_DOWN:
                 topTouch=1; topDownX=x; topDownY=y; topDragged=false;
                 if(listener!=null)listener.onKeyDownFeedback();
@@ -729,7 +729,7 @@ public class KeyboardView extends View{
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dx=topDownX-x;
-                if(Math.abs(dx)>dp(16))topDragged=true;
+                if(Math.abs(dx)>dp(TouchLogic.CAND_DRAG_DP))topDragged=true;
                 if(topDragged){
                     float areaW=getWidth()-dp(106);
                     float max=Math.max(0,candContentW-areaW+dp(20));
@@ -783,9 +783,8 @@ public class KeyboardView extends View{
      *  the key grid so a candidate refresh rebuilding rects/codes
      *  mid-touch can never retarget or drop the tap (v2.3.1: taps did
      *  nothing); the item list is snapshotted at DOWN for the same reason. */
-    private boolean onLeftTouch(MotionEvent e){
-        float y=e.getY();
-        switch(e.getActionMasked()){
+    private boolean onLeftTouch(int act,float x,float y){
+        switch(act){
             case MotionEvent.ACTION_DOWN:
                 leftTouch=true;leftDragged=false;
                 leftTouchPunct=leftPunct();
@@ -798,7 +797,7 @@ public class KeyboardView extends View{
                 invalidate();return true;
             case MotionEvent.ACTION_MOVE:{
                 float dy=leftDownY-y;
-                if(Math.abs(dy)>dp(12))leftDragged=true;
+                if(Math.abs(dy)>dp(TouchLogic.LIST_DRAG_DP))leftDragged=true;
                 if(leftDragged&&leftColRect!=null&&leftTouchItems!=null){
                     float maxScroll=Math.max(0,leftTouchItems.size()*leftStride-leftColRect.height());
                     float v=Math.max(0,Math.min(maxScroll,leftDownScroll+dy));
@@ -828,17 +827,16 @@ public class KeyboardView extends View{
     }
     /** Symbol grid touch: light tap picks the symbol (recorded into
      *  最近； returns to letters unless 锁 is on); slide up/down scrolls. */
-    private boolean onSymTouch(MotionEvent e){
-        float y=e.getY();
-        switch(e.getActionMasked()){
+    private boolean onSymTouch(int act,float x,float y){
+        switch(act){
             case MotionEvent.ACTION_DOWN:
                 symTouch=true;symDragged=false;symDownY=y;symDownScroll=symScroll;
-                symDownIdx=idxAt(e.getX(),y);
+                symDownIdx=idxAt(x,y);
                 if(listener!=null)listener.onKeyDownFeedback();
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dy=symDownY-y;
-                if(Math.abs(dy)>dp(12))symDragged=true;
+                if(Math.abs(dy)>dp(TouchLogic.LIST_DRAG_DP))symDragged=true;
                 if(symDragged){symScroll=symDownScroll+dy;invalidate();}
                 return true;
             }
@@ -860,17 +858,16 @@ public class KeyboardView extends View{
     }
     /** Category column touch: slide up/down scrolls the 27
      *  categories, light tap selects (grid refills, scroll reset). */
-    private boolean onCatTouch(MotionEvent e){
-        float y=e.getY();
-        switch(e.getActionMasked()){
+    private boolean onCatTouch(int act,float x,float y){
+        switch(act){
             case MotionEvent.ACTION_DOWN:
                 catTouch=true;catDragged=false;catDownY=y;catDownScroll=catScroll;
-                catDownIdx=idxAt(e.getX(),y);
+                catDownIdx=idxAt(x,y);
                 if(listener!=null)listener.onKeyDownFeedback();
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dy=catDownY-y;
-                if(Math.abs(dy)>dp(12))catDragged=true;
+                if(Math.abs(dy)>dp(TouchLogic.LIST_DRAG_DP))catDragged=true;
                 if(catDragged){catScroll=catDownScroll+dy;invalidate();}
                 return true;
             }
@@ -923,174 +920,217 @@ public class KeyboardView extends View{
         }
     }
     private int idxAt(float x,float y){
-        for(int i=0;i<rects.size();i++) if(rects.get(i).contains(x,y))return i;
-        return -1;
+        // gap tolerance: taps landing in the 6dp gaps between keys
+        // go to the nearest key instead of hitting nothing
+        float[][] rr=new float[rects.size()][4];
+        for(int i=0;i<rects.size();i++){RectF r=rects.get(i);
+            rr[i][0]=r.left;rr[i][1]=r.top;rr[i][2]=r.right;rr[i][3]=r.bottom;}
+        return TouchLogic.hitIndex(rr,x,y,dp(TouchLogic.HIT_EXPAND_DP));
     }
     public boolean onTouchEvent(MotionEvent e){
         try{return touchInner(e);}catch(Throwable t){android.util.Log.e("OfflineIME","onTouch nine="+nine+" mode="+mode,t);resetTouchState();invalidate();return true;}
     }
+    /** Multi-touch dispatch (v2.7.16): every pointer is tracked by
+     *  id and region. Two-thumb rollover commits the first key the
+     *  moment the second finger lands (SPACE/DEL/popup included --
+     *  they used to vanish); a candidate/left-column finger no
+     *  longer blocks a key finger; POINTER_UP commits that
+     *  finger's key instead of waiting for the first finger. */
     private boolean touchInner(MotionEvent e){
-        // fast two-thumb typing: second finger lands before first lifts.
-        // Commit the first key immediately, then treat the new finger as
-        // a fresh DOWN, so no keystroke is ever lost.
-        if(e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN){
-            if(leftTouch||topTouch!=0)return true;
-            int pi=e.getActionIndex();
-            if(downIdx>=0&&downIdx<codes.size()&&listener!=null&&!popupActive()
-               &&!codes.get(downIdx).equals("DEL")&&!codes.get(downIdx).equals("SPACE"))
-                listener.onKey(codes.get(downIdx));
-            stopRepeat();stopLong();
-            MotionEvent syn=MotionEvent.obtain(e);
-            syn.setAction(MotionEvent.ACTION_DOWN);
-            syn.setLocation(e.getX(pi),e.getY(pi));
-            boolean r=touchInner(syn); syn.recycle(); return r;
+        int act=e.getActionMasked();
+        if(act==MotionEvent.ACTION_DOWN||act==MotionEvent.ACTION_POINTER_DOWN){
+            int pi=e.getActionIndex(),pid=e.getPointerId(pi);
+            float x=e.getX(pi),y=e.getY(pi);
+            int region=regionAt(x,y);
+            int verdict=tracker.onDown(pid,region);
+            if(verdict==TouchLogic.IGNORE)return true;
+            if(verdict==TouchLogic.ROLLOVER)finishKey(true); // commit first key now
+            switch(region){
+                case TouchLogic.R_TOP:return onTopTouch(MotionEvent.ACTION_DOWN,x,y);
+                case TouchLogic.R_LEFT:return onLeftTouch(MotionEvent.ACTION_DOWN,x,y);
+                case TouchLogic.R_SYM:return onSymTouch(MotionEvent.ACTION_DOWN,x,y);
+                case TouchLogic.R_CAT:return onCatTouch(MotionEvent.ACTION_DOWN,x,y);
+                default:keyDown(x,y);return true;
+            }
         }
-        if(e.getActionMasked()==MotionEvent.ACTION_POINTER_UP)return true;
-        float x=e.getX(),y=e.getY();
-        if(topTouch!=0||(e.getAction()==MotionEvent.ACTION_DOWN&&y<dp(topHeightDp())))
-            return onTopTouch(e);
-        if(leftTouch)return onLeftTouch(e);
-        if(symTouch)return onSymTouch(e);
-        if(catTouch)return onCatTouch(e);
-        if(e.getAction()==MotionEvent.ACTION_DOWN&&mode==1&&catColRect!=null&&catColRect.contains(x,y))
-            return onCatTouch(e);
-        if(e.getAction()==MotionEvent.ACTION_DOWN&&mode==1&&symGridRect!=null&&symGridRect.contains(x,y))
-            return onSymTouch(e);
-        if(e.getAction()==MotionEvent.ACTION_DOWN&&effectiveNine()&&mode==0
-           &&leftColRect!=null&&leftColRect.contains(x,y))
-            return onLeftTouch(e);
-        int idx=idxAt(x,y);
-        switch(e.getAction()){
-            case MotionEvent.ACTION_DOWN:{
-                pressed=idx; downIdx=idx; downX=lastX=x; downY=y; downTime=System.currentTimeMillis();
-                swiping=false; cursorSliding=false; batchDeleted=false; longFired=false;
-                popupItems=null; popupSel=-1; popupAnchor=null;
-                swipePath.setLength(0); trail.clear(); trail.add(new PointF(x,y));
-                if(idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0)))
-                    swipePath.append(codes.get(idx));
-                if(listener!=null)listener.onKeyDownFeedback();
-                if(idx>=0){
-                    String code=codes.get(idx), sub=subs.get(idx);
-                    if(code.equals("DEL")){
-                        // long-press repeats are DEL_LONG, not DEL: the
-                        // service limits them to the current sentence
-                        // only (composing, or last committed sentence),
-                        // never earlier text. Single tap stays DEL.
-                        repeatDelFired=false;
-                        repeatDel=new Runnable(){
-                            int n=0;
-                            public void run(){
-                                repeatDelFired=true;
-                                if(listener!=null)listener.onKey("DEL_LONG");
-                                // hold-to-delete accelerates: 90ms -> 25ms
-                                // per step, until the finger lifts or the
-                                // input box is empty (service side)
-                                n++;
-                                handler.postDelayed(this,Math.max(25,90-n*3));
-                            }
-                        };
-                        handler.postDelayed(repeatDel,400);
-                    }else if(code.equals("SPACE")){
-                        // tap = space; long-press = voice input
-                        // (SenseVoice offline): hold to talk, release
-                        // to finish and commit; tap again also ends
-                        longPress=()->{longFired=true;voiceHold=true;
-                            if(listener!=null)listener.onKey("VOICE_START");};
-                        handler.postDelayed(longPress,450);
-                    }else{
-                        // v2.2: long-press = Baidu-style popup (digit+symbols /
-                        // toned pinyin), slide to select, release to commit
-                        final String[] items=popupFor(code);
-                        final RectF anchor=new RectF(rects.get(idx));
-                        if(items!=null){
-                            longPress=()->{
-                                longFired=true;popupItems=items;popupSel=0;popupAnchor=anchor;
-                                if(listener!=null)listener.onKeyDownFeedback();
-                                invalidate();
-                            };
-                            handler.postDelayed(longPress,550);
-                        }
-                    }
+        if(act==MotionEvent.ACTION_MOVE){
+            for(int i=0;i<e.getPointerCount();i++){
+                int region=tracker.regionOf(e.getPointerId(i));
+                float x=e.getX(i),y=e.getY(i);
+                switch(region){
+                    case TouchLogic.R_TOP:onTopTouch(act,x,y);break;
+                    case TouchLogic.R_LEFT:onLeftTouch(act,x,y);break;
+                    case TouchLogic.R_SYM:onSymTouch(act,x,y);break;
+                    case TouchLogic.R_CAT:onCatTouch(act,x,y);break;
+                    case TouchLogic.R_KEY:keyMove(x,y);break;
+                    default:break; // dead finger: ignore
                 }
-                invalidate(); return true;
             }
-            case MotionEvent.ACTION_MOVE:{
-                if(popupActive()){
-                    // slide left through symbols, right back to the digit;
-                    // slide well down to cancel (release commits nothing)
-                    int sel;
-                    if(y-downY>dp(64))sel=-1;
-                    else{
-                        sel=Math.round((downX-x)/Math.max(popupCell(),dp(24)));
-                        sel=Math.max(0,Math.min(popupItems.length-1,sel));
-                    }
-                    if(sel!=popupSel){
-                        popupSel=sel;
-                        if(listener!=null)listener.onKeyDownFeedback();
-                    }
-                    invalidate(); return true;
-                }
-                trail.add(new PointF(x,y));
-                String downCode=pressed>=0?codes.get(pressed):"";
-                if(Math.hypot(x-downX,y-downY)>dp(downCode.equals("SPACE")?42:18))stopLong();
-                if(downCode.equals("SPACE")&&Math.abs(x-downX)>dp(14)){
-                    cursorSliding=true;
-                    if(Math.abs(x-lastX)>=dp(16)){
-                        if(listener!=null)listener.onCursorMove(x>lastX?1:-1);
-                        lastX=x;
-                    }
-                    return true;
-                }
-                if(downCode.equals("DEL")&&!repeatDelFired&&downX-x>dp(56)&&!batchDeleted){
-                    batchDeleted=true; stopRepeat();
-                    if(listener!=null)listener.onBatchDelete();
-                    return true;
-                }
-                if(mode==0&&!effectiveNine()&&idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0))){
-                    char ch=codes.get(idx).charAt(0);
-                    if(swipePath.length()==0||swipePath.charAt(swipePath.length()-1)!=ch){
-                        swipePath.append(ch);
-                        if(swipePath.length()>=3&&Math.hypot(x-downX,y-downY)>dp(46))swiping=true;
-                    }
-                }
-                // finger drift must not retarget/drop the key (v2.3 fix:
-                // wrong-key commits like da->re'a and lost input)
-                invalidate(); return true;
+            return true;
+        }
+        if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_POINTER_UP){
+            int pi=e.getActionIndex(),pid=e.getPointerId(pi);
+            float x=e.getX(pi),y=e.getY(pi);
+            int region=tracker.onUp(pid);
+            switch(region){
+                case TouchLogic.R_TOP:return onTopTouch(MotionEvent.ACTION_UP,x,y);
+                case TouchLogic.R_LEFT:return onLeftTouch(MotionEvent.ACTION_UP,x,y);
+                case TouchLogic.R_SYM:return onSymTouch(MotionEvent.ACTION_UP,x,y);
+                case TouchLogic.R_CAT:return onCatTouch(MotionEvent.ACTION_UP,x,y);
+                case TouchLogic.R_KEY:finishKey(true);return true;
+                default:return true; // dead finger lifts: nothing
             }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                stopRepeat(); stopLong();
-                if(voiceHold){voiceHold=false;
-                    if(listener!=null)listener.onKey("VOICE_END");}
-                boolean wasRepeatDel=repeatDelFired;
-                if(repeatDelFired&&listener!=null)listener.onKey("DEL_LONG_END");
-                repeatDelFired=false;
-                if(popupActive()){
-                    // release commits the highlighted digit/symbol; cancelled
-                    // (slid down) or ACTION_CANCEL commits nothing
-                    if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null&&popupSel>=0)
-                        listener.onKey("POPUP:"+popupItems[popupSel]);
-                    popupItems=null; popupSel=-1; popupAnchor=null;
-                    pressed=-1; swiping=false; trail.clear(); invalidate(); return true;
-                }
-                if(e.getAction()==MotionEvent.ACTION_UP&&listener!=null&&!longFired){
-                    if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
-                    else if(cursorSliding||batchDeleted){/* gesture consumed */}
-                    else if(downIdx>=0&&downIdx<codes.size()){
-                        String dc=codes.get(downIdx);
-                        if(dc.startsWith("SYMCAT:")){symCat=Integer.parseInt(dc.substring(7));symScroll=0;invalidate();}
-                        else if(dc.equals("SYMLOCK")){symLock=!symLock;
-                            getContext().getSharedPreferences("ime",0).edit().putBoolean("symLock",symLock).apply();
-                            invalidate();}
-                        else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;invalidate();
-                            if(listener!=null)listener.onTool("ABCASSOC");}
-                        else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
-                            listener.onKey(dc);
-                    }
-                }
-                pressed=-1; downIdx=-1; swiping=false; trail.clear(); invalidate(); return true;
+        }
+        if(act==MotionEvent.ACTION_CANCEL){
+            tracker.clear();
+            if(topTouch!=0)onTopTouch(act,0,0);
+            if(leftTouch)onLeftTouch(act,0,0);
+            if(symTouch)onSymTouch(act,0,0);
+            if(catTouch)onCatTouch(act,0,0);
+            finishKey(false);
+            return true;
         }
         return super.onTouchEvent(e);
+    }
+    private int regionAt(float x,float y){
+        if(y<dp(topHeightDp()))return TouchLogic.R_TOP;
+        if(mode==1&&catColRect!=null&&catColRect.contains(x,y))return TouchLogic.R_CAT;
+        if(mode==1&&symGridRect!=null&&symGridRect.contains(x,y))return TouchLogic.R_SYM;
+        if(effectiveNine()&&mode==0&&leftColRect!=null&&leftColRect.contains(x,y))
+            return TouchLogic.R_LEFT;
+        return TouchLogic.R_KEY;
+    }
+    private void keyDown(float x,float y){
+        int idx=idxAt(x,y);
+        pressed=idx; downIdx=idx; downX=lastX=x; downY=y; downTime=System.currentTimeMillis();
+        swiping=false; cursorSliding=false; batchDeleted=false; longFired=false;
+        popupItems=null; popupSel=-1; popupAnchor=null;
+        swipePath.setLength(0); trail.clear(); trail.add(new PointF(x,y));
+        if(idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0)))
+            swipePath.append(codes.get(idx));
+        if(listener!=null)listener.onKeyDownFeedback();
+        if(idx>=0){
+            String code=codes.get(idx);
+            if(code.equals("DEL")){
+                // long-press repeats are DEL_LONG, not DEL: the
+                // service limits them to the current sentence
+                // only (composing, or last committed sentence),
+                // never earlier text. Single tap stays DEL.
+                repeatDelFired=false;
+                repeatDel=new Runnable(){
+                    int n=0;
+                    public void run(){
+                        repeatDelFired=true;
+                        if(listener!=null)listener.onKey("DEL_LONG");
+                        // hold-to-delete accelerates: 90ms -> 25ms
+                        // per step, until the finger lifts or the
+                        // input box is empty (service side)
+                        n++;
+                        handler.postDelayed(this,Math.max(25,90-n*3));
+                    }
+                };
+                handler.postDelayed(repeatDel,400);
+            }else if(code.equals("SPACE")){
+                // tap = space; long-press = voice input
+                // (SenseVoice offline): hold to talk, release
+                // to finish and commit; tap again also ends
+                longPress=()->{longFired=true;voiceHold=true;
+                    if(listener!=null)listener.onKey("VOICE_START");};
+                handler.postDelayed(longPress,450);
+            }else{
+                // long-press = Baidu-style popup (digit+symbols /
+                // toned pinyin), slide to select, release to commit
+                final String[] items=popupFor(code);
+                final RectF anchor=new RectF(rects.get(idx));
+                if(items!=null){
+                    longPress=()->{
+                        longFired=true;popupItems=items;popupSel=0;popupAnchor=anchor;
+                        if(listener!=null)listener.onKeyDownFeedback();
+                        invalidate();
+                    };
+                    handler.postDelayed(longPress,550);
+                }
+            }
+        }
+        invalidate();
+    }
+    private void keyMove(float x,float y){
+        int idx=idxAt(x,y);
+        if(popupActive()){
+            // slide left through symbols, right back to the digit;
+            // slide well down to cancel (release commits nothing)
+            int sel;
+            if(y-downY>dp(64))sel=-1;
+            else{
+                sel=Math.round((downX-x)/Math.max(popupCell(),dp(24)));
+                sel=Math.max(0,Math.min(popupItems.length-1,sel));
+            }
+            if(sel!=popupSel){
+                popupSel=sel;
+                if(listener!=null)listener.onKeyDownFeedback();
+            }
+            invalidate(); return;
+        }
+        trail.add(new PointF(x,y));
+        String downCode=pressed>=0&&pressed<codes.size()?codes.get(pressed):"";
+        if(Math.hypot(x-downX,y-downY)>dp(downCode.equals("SPACE")?42:18))stopLong();
+        if(downCode.equals("SPACE")&&Math.abs(x-downX)>dp(TouchLogic.SPACE_SLIDE_DP)){
+            cursorSliding=true;
+            if(Math.abs(x-lastX)>=dp(16)){
+                if(listener!=null)listener.onCursorMove(x>lastX?1:-1);
+                lastX=x;
+            }
+            return;
+        }
+        if(downCode.equals("DEL")&&!repeatDelFired&&downX-x>dp(56)&&!batchDeleted){
+            batchDeleted=true; stopRepeat();
+            if(listener!=null)listener.onBatchDelete();
+            return;
+        }
+        if(mode==0&&!effectiveNine()&&idx>=0&&codes.get(idx).length()==1&&Character.isLetter(codes.get(idx).charAt(0))){
+            char ch=codes.get(idx).charAt(0);
+            if(swipePath.length()==0||swipePath.charAt(swipePath.length()-1)!=ch){
+                swipePath.append(ch);
+                if(swipePath.length()>=3&&Math.hypot(x-downX,y-downY)>dp(TouchLogic.SWIPE_DP))swiping=true;
+            }
+        }
+        // finger drift must not retarget/drop the key (v2.3 fix:
+        // wrong-key commits like da->re'a and lost input)
+        invalidate();
+    }
+    /** Commit (or cancel) the current key touch. Shared by finger
+     *  UP, rollover second-finger DOWN, and ACTION_CANCEL. */
+    private void finishKey(boolean commit){
+        stopRepeat(); stopLong();
+        if(voiceHold){voiceHold=false;
+            if(listener!=null)listener.onKey("VOICE_END");}
+        boolean wasRepeatDel=repeatDelFired;
+        if(repeatDelFired&&listener!=null)listener.onKey("DEL_LONG_END");
+        repeatDelFired=false;
+        if(popupActive()){
+            // release commits the highlighted digit/symbol; cancelled
+            // (slid down) or ACTION_CANCEL commits nothing
+            if(commit&&listener!=null&&popupSel>=0)
+                listener.onKey("POPUP:"+popupItems[popupSel]);
+            popupItems=null; popupSel=-1; popupAnchor=null;
+            pressed=-1; downIdx=-1; swiping=false; trail.clear(); invalidate(); return;
+        }
+        if(commit&&listener!=null&&!longFired){
+            if(swiping&&swipePath.length()>=3) listener.onSwipe(swipePath.toString());
+            else if(cursorSliding||batchDeleted){/* gesture consumed */}
+            else if(downIdx>=0&&downIdx<codes.size()){
+                String dc=codes.get(downIdx);
+                if(dc.startsWith("SYMCAT:")){symCat=Integer.parseInt(dc.substring(7));symScroll=0;invalidate();}
+                else if(dc.equals("SYMLOCK")){symLock=!symLock;
+                    getContext().getSharedPreferences("ime",0).edit().putBoolean("symLock",symLock).apply();
+                    invalidate();}
+                else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;invalidate();
+                    if(listener!=null)listener.onTool("ABCASSOC");}
+                else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
+                    listener.onKey(dc);
+            }
+        }
+        pressed=-1; downIdx=-1; swiping=false; trail.clear(); invalidate();
     }
     private void stopRepeat(){if(repeatDel!=null){handler.removeCallbacks(repeatDel);repeatDel=null;}}
     private void stopLong(){if(longPress!=null){handler.removeCallbacks(longPress);longPress=null;}}
