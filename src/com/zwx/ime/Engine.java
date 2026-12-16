@@ -1200,7 +1200,7 @@ public class Engine {
     /** Symbols matching the typed key: exact name/initials first
      *  (front=true), then prefix matches. Ordered by personal
      *  symbol use count, then table order. */
-    private List<String> symbolMatches(String key,boolean nine,boolean exact){
+    private List<String[]> symbolMatches(String key,boolean nine,boolean exact){
         List<String[]> hits=new ArrayList<>();
         if(key==null||key.length()<2)return Collections.emptyList();
         // prefix matches need enough key to mean it: a 2-digit
@@ -1228,12 +1228,54 @@ public class Engine {
             if(hit)hits.add(x);
         }
         hits.sort((a,b)->Integer.compare(symbolCount(b[2]),symbolCount(a[2])));
-        List<String> out=new ArrayList<>();
+        List<String[]> out=new ArrayList<>();Set<String> seen=new HashSet<>();
         for(String[] x:hits){
-            if(!out.contains(x[2]))out.add(x[2]);
+            if(seen.add(x[2]))out.add(x);
             if(!exact&&out.size()>=3)break; // prefix symbols: cap flood
         }
         return out;
+    }
+    /** Exact symbol-name candidates (v2.7.15, user rule: first
+     *  place stays with a Han word, symbol second/third). Full
+     *  pinyin / full 9-key code and 3+ letter initials promote
+     *  the symbol's Han name to first （美元->$ second, 感叹号->！
+     *  second); 2-letter initials keep the natural Han word
+     *  first (my -> 没有， $ second). Long initials with no Han
+     *  decode at all (tyhb) get the name word first too, so a
+     *  symbol never leads the list. */
+    private boolean insertExactSymbols(LinkedHashMap<String,Cand> cand,
+                                       List<String[]> pairs,int consumed,
+                                       String key,boolean nine){
+        if(pairs.isEmpty())return true;
+        List<String> names=new ArrayList<>(),syms=new ArrayList<>();
+        boolean promote=false;
+        for(String[] x:pairs){
+            boolean full=nine?key.equals(digitCode(x[1])):key.equals(x[1]);
+            if(full||x[3].length()>=3)promote=true;
+            if(!names.contains(x[0]))names.add(x[0]);
+            if(!syms.contains(x[2]))syms.add(x[2]);
+        }
+        List<Map.Entry<String,Cand>> rest=new ArrayList<>(cand.entrySet());
+        cand.clear();
+        if(promote||rest.isEmpty()){
+            for(String n:names)cand.putIfAbsent(n,new Cand(n,consumed));
+            for(String sym:syms)cand.putIfAbsent(sym,new Cand(sym,consumed));
+        }else{
+            Map.Entry<String,Cand> first=rest.remove(0);
+            cand.put(first.getKey(),first.getValue());
+            for(String sym:syms)cand.putIfAbsent(sym,new Cand(sym,consumed));
+        }
+        for(Map.Entry<String,Cand> e:rest)cand.putIfAbsent(e.getKey(),e.getValue());
+        return true;
+    }
+    /** Append prefix-symbol candidates; false if no Han candidate
+     *  yet (a symbol must never lead the list). */
+    private boolean appendSymbols(LinkedHashMap<String,Cand> cand,
+                                  List<String[]> pairs,int consumed){
+        if(pairs.isEmpty())return true;
+        if(cand.isEmpty())return false;
+        for(String[] x:pairs)cand.putIfAbsent(x[2],new Cand(x[2],consumed));
+        return true;
     }
     /** Punctuation for the association row after committed text:
      *  mood of the sentence first （？ for questions, ！ for
@@ -1861,9 +1903,9 @@ public class Engine {
             }
         }
         // symbol by name, exact jianpin/full pinyin (gth/wenhao):
-        // the symbol itself leads, the name word follows in decode
-        for(String sym:symbolMatches(py,false,true))
-            cand.putIfAbsent(sym,new Cand(sym,py.length()));
+        // Han word first, symbol second (v2.7.15)
+        List<String[]> exactSyms=symbolMatches(py,false,true);
+        List<String[]> prefixSyms=symbolMatches(py,false,false);
         // unified front block: phrases + personal words + decode,
         // one sequence by personal use count; sentence-like items
         // lead with their punctuated variant, plain right after
@@ -1877,8 +1919,8 @@ public class Engine {
             if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,cons));
         }
         addExactFullWords(cand,py,prev,false,null);
-        for(String sym:symbolMatches(py,false,false))
-            cand.putIfAbsent(sym,new Cand(sym,py.length()));
+        boolean exactSymPlaced=insertExactSymbols(cand,exactSyms,py.length(),py,false);
+        boolean prefixSymPlaced=appendSymbols(cand,prefixSyms,py.length());
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
             bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
@@ -1981,6 +2023,11 @@ public class Engine {
                 if(seen.size()>=60)break;
             }
         }
+        // symbols deferred because no Han candidate existed early:
+        // place them second now that tiers/scored produced one
+        if(!exactSymPlaced)insertExactSymbols(cand,exactSyms,py.length(),py,false);
+        if(!prefixSymPlaced&&!appendSymbols(cand,prefixSyms,py.length()))
+            for(String[] x:prefixSyms)cand.putIfAbsent(x[2],new Cand(x[2],py.length()));
         List<Cand> out=new ArrayList<>(cand.values());
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
@@ -2254,9 +2301,11 @@ public class Engine {
         }
         // unified front block (forced syllable = explicit choice,
         // personal prediction must not fight it)
+        List<String[]> exactSyms=(forced==null||forced.isEmpty())
+            ?symbolMatches(code,true,true):Collections.emptyList();
+        List<String[]> prefixSyms=(forced==null||forced.isEmpty())
+            ?symbolMatches(code,true,false):Collections.emptyList();
         if(forced==null||forced.isEmpty()){
-            for(String sym:symbolMatches(code,true,true))
-                cand.putIfAbsent(sym,new Cand(sym,code.length()));
             for(String t:frontBlock(code,true,decodeText)){
                 cand.putIfAbsent(t,new Cand(t,code.length()));
                 String pv=punctVariant(t);
@@ -2273,11 +2322,11 @@ public class Engine {
                 if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
             }
         }
+        // exact symbol second, Han word first (v2.7.15);
         // symbol-name prefix/2-digit initials after jianpin reserve:
         // reachable, never pushes 你好/中国 out of the front
-        if(forced==null||forced.isEmpty())
-            for(String sym:symbolMatches(code,true,false))
-                cand.putIfAbsent(sym,new Cand(sym,code.length()));
+        boolean exactSymPlaced=insertExactSymbols(cand,exactSyms,code.length(),code,true);
+        boolean prefixSymPlaced=appendSymbols(cand,prefixSyms,code.length());
         if(best.isEmpty()&&code.length()>2){
             // incomplete tail: decode longest prefix + association for the tail
             for(int cut=code.length()-1;cut>=1;cut--){
@@ -2349,6 +2398,9 @@ public class Engine {
         if(LEGAL.contains(firstSyl))
             for(String ch:charsForSyllable(firstSyl,300))
                 cand.putIfAbsent(ch,new Cand(ch,firstSyl.length()));
+        if(!exactSymPlaced)insertExactSymbols(cand,exactSyms,code.length(),code,true);
+        if(!prefixSymPlaced&&!appendSymbols(cand,prefixSyms,code.length()))
+            for(String[] x:prefixSyms)cand.putIfAbsent(x[2],new Cand(x[2],code.length()));
         List<Cand> out=new ArrayList<>(cand.values());
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
@@ -2953,8 +3005,8 @@ public class Engine {
         List<String> out=new ArrayList<>();
         for(Object[] o:scored){out.add((String)o[0]);if(out.size()>=limit)break;}
         // punctuation candidates in the association row (v2.7.12):
-        // after a sentence-like commit the mood punctuation leads
-        // (right behind a phrase completion, which stays first);
+        // after a sentence-like commit the mood punctuation sits
+        // second, behind the first Han association/completion;
         // after a short word it sits a few places back so word
         // associations （打->电话） keep the front.
         if(autoPunct&&limit>=4){
@@ -2964,7 +3016,9 @@ public class Engine {
                    &&prev.length()>=3;
             boolean completionFirst=!scored.isEmpty()
                 &&(Double)scored.get(0)[1]>=12.0;
-            int at=completionFirst?1:(sentenceLike?0:Math.min(3,out.size()));
+            // v2.7.15: punctuation never leads; Han completion /
+            // association first, punctuation right after it
+            int at=completionFirst?1:(sentenceLike?Math.min(1,out.size()):Math.min(3,out.size()));
             int add=sentenceLike?3:2;
             for(int i=0;i<add&&i<puncts.size();i++){
                 String pu=puncts.get(i);
