@@ -989,10 +989,16 @@ public class ImeService extends InputMethodService{
     // as "long-press does not delete". longDelRemaining is now the
     // step counter of the current hold session (-1 = not holding).
     private int longDelRemaining=-1;
+    private final DeleteSession deleteSession=new DeleteSession();
     private void deleteLongStep(){
         if(longDelRemaining<0)longDelRemaining=0;
         longDelRemaining++;
         stampDelete(); // echoes during/after the hold never auto-select
+        // v2.7.14 boundary: a hold that starts while pinyin is
+        // composing deletes ONLY that pinyin; when it runs out
+        // mid-hold it stops instead of eating committed text
+        int act=deleteSession.longStep(composing.length());
+        if(act==DeleteSession.NONE){refreshCandidates();return;}
         if(reselectSeg!=null&&composing.length()==0){
             // first step deletes the re-opened wrong segment itself;
             // holding on keeps deleting the text before it
@@ -1012,9 +1018,10 @@ public class ImeService extends InputMethodService{
                 composing.deleteCharAt(editPos-1);
                 editPos--;leftTargetStart=Math.min(editPos,composing.length());
             }else if(editPos==0){
-                // cursor at composing start: fall through to editor text
-                deleteEditorChars(longDelChunk());
-                refreshCandidates();return;
+                // cursor at composing start: still composing-only,
+                // never the committed text before it (v2.7.14)
+                adjustForced(composing.length()-1,composing.length(),0);
+                composing.deleteCharAt(composing.length()-1);
             }else{
                 adjustForced(composing.length()-1,composing.length(),0);
                 composing.deleteCharAt(composing.length()-1);
@@ -2165,8 +2172,10 @@ public class ImeService extends InputMethodService{
     // ---------- keys ----------
     private void onKey(String code){
         emailSuffixMode=false; // any key ends suffix offering ("@" re-sets it in commit)
-        if(!code.equals("DEL_LONG")&&!code.equals("DEL_LONG_END"))
+        if(!code.equals("DEL_LONG")&&!code.equals("DEL_LONG_END")){
             longDelRemaining=-1; // stale session safety (missed finger-up)
+            deleteSession.end();
+        }
         if(code.startsWith("CALC:")){calcKey(code.substring(5));return;}
         switch(code){
             case "DEL":
@@ -2176,7 +2185,7 @@ public class ImeService extends InputMethodService{
                 if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
                 deleteLongStep();return;
             case "DEL_LONG_END":
-                longDelRemaining=-1;stampDelete();return;
+                longDelRemaining=-1;deleteSession.end();stampDelete();return;
             case "CLEAR": stampDelete(composing.length());composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "PERIOD": // tap = . ; long-press popup slide picks ,
@@ -2409,7 +2418,7 @@ public class ImeService extends InputMethodService{
         super.onStartInput(info,restarting);
         breakPhrase(); // switching app/field ends the sentence run
         cancelHwAuto();
-        composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;
+        composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;deleteSession.end();
         cancelReselect(false); // recentSegs kept: reselect must survive editor restarts
         hideLayoutDropdown();
         imeAction=(info.imeOptions&EditorInfo.IME_FLAG_NO_ENTER_ACTION)!=0

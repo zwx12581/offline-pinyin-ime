@@ -1,6 +1,6 @@
 // Delete-echo guard state machine test (v2.7.11): delete -> editor
 // selection echo must never open pick-again; genuine tap must.
-//   javac -encoding UTF-8 -d /tmp/ptest src/com/zwx/ime/DeleteEchoGuard.java data/DeleteEchoTest.java
+//   javac -encoding UTF-8 -d /tmp/ptest src/com/zwx/ime/DeleteEchoGuard.java src/com/zwx/ime/DeleteSession.java data/DeleteEchoTest.java
 //   java -cp /tmp/ptest DeleteEchoTest
 import com.zwx.ime.*;
 public class DeleteEchoTest{
@@ -41,6 +41,18 @@ public class DeleteEchoTest{
     check(!DeleteEchoGuard.opensReselect(5,5,false),"tap landing: no reselect");
     check(DeleteEchoGuard.opensReselect(5,6,false),"long-press selection: reselect");
     check(!DeleteEchoGuard.opensReselect(5,6,true),"suppressed selection echo: no reselect");
+    // delete boundary (v2.7.14): composing present -> pinyin only
+    DeleteSession ds=new DeleteSession();
+    check(ds.longStep(5)==DeleteSession.COMPOSING,"hold w/ composing: composing");
+    check(ds.longStep(1)==DeleteSession.COMPOSING,"hold last letter: composing");
+    check(ds.longStep(0)==DeleteSession.NONE,"hold pinyin out: STOP, prior text safe");
+    check(ds.longStep(0)==DeleteSession.NONE,"hold continues: still stop");
+    ds.end();
+    check(ds.longStep(0)==DeleteSession.EDITOR,"fresh press no composing: editor");
+    check(ds.longStep(0)==DeleteSession.EDITOR,"hold no composing: crosses sentences");
+    ds.end();
+    check(DeleteSession.tap(1)==DeleteSession.COMPOSING,"tap 1 letter left: composing only");
+    check(DeleteSession.tap(0)==DeleteSession.EDITOR,"tap no composing: editor");
     System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
     if(fail>0)System.exit(1);
   }

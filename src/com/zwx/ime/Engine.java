@@ -973,40 +973,222 @@ public class Engine {
     // itself. Symbol use counts live in userCount under the symbol
     // text (persisted with personal words, local only), so a
     // symbol the user just used ranks earlier next time.
-    private static final String[][] SYMBOLS={
-        {"感叹号","gantanha"+"o","！"},{"问号","wenhao","？"},
-        {"句号","juhao","。"},{"逗号","douhao","，"},
-        {"冒号","maohao","："},{"分号","fenhao","；"},
-        {"顿号","dunhao","、"},{"省略号","shengluehao","……"},
-        {"破折号","pozhehao","——"},{"引号","yinhao","“”"},
-        {"单引号","danyinhao","‘’"},{"括号","kuohao","（）"},
-        {"书名号","shuminghao","《》"},{"斜杠","xiegang","/"},
-        {"星号","xinghao","*"},{"井号","jinghao","#"},
-        {"艾特","aite","@"},{"百分号","baifenhao","%"},
-        {"加号","jiahao","+"},{"减号","jianhao","-"},
-        {"乘号","chenghao","×"},{"等号","denghao","="},
-        {"小于号","xiaoyuhao","<"},{"大于号","dayuhao",">"},
-        {"下划线","xiahuaxian","_"},{"波浪号","bolanghao","~"},
-        {"方括号","fangkuohao","【】"},{"花括号","huakuohao","{}"},
-        {"竖线","shuxian","|"},{"人民币","renminbi","¥"}};
-    private static String initialsOfPy(String py){
-        // symbol names are fixed; syllable split via known table below
-        return SYM_INITIALS.get(py);
-    }
-    private static final Map<String,String> SYM_INITIALS=new HashMap<>();
-    static{
-        String[][] m={{"gantanha"+"o","gth"},{"wenhao","wh"},{"juhao","jh"},
-            {"douhao","dh"},{"maohao","mh"},{"fenhao","fh"},{"dunhao","dh"},
-            {"shengluehao","slh"},{"pozhehao","pzh"},{"yinhao","yh"},
-            {"danyinhao","dyh"},{"kuohao","kh"},{"shuminghao","smh"},
-            {"xiegang","xg"},{"xinghao","xh"},{"jinghao","jh"},{"aite","at"},
-            {"baifenhao","bfh"},{"jiahao","jh"},{"jianhao","jh"},
-            {"chenghao","ch"},{"denghao","dh"},{"xiaoyuhao","xyh"},
-            {"dayuhao","dyh"},{"xiahuaxian","xhx"},{"bolanghao","blh"},
-            {"fangkuohao","fkh"},{"huakuohao","hkh"},{"shuxian","sx"},
-            {"renminbi","rmb"}};
-        for(String[] x:m)SYM_INITIALS.put(x[0],x[1]);
-    }
+    // name, full pinyin, symbol, jianpin initials. Exhaustive
+    // common-name table (v2.7.14): currency / punctuation / math /
+    // units / greek / everyday marks -- typing the Chinese name
+    // (jianpin, full pinyin, or 9-key code) offers the symbol.
+    static final String[][] SYMBOLS={
+        {"美元","meiyuan","$","my"},
+        {"美金","meijin","$","mj"},
+        {"欧元","ouyuan","€","oy"},
+        {"英镑","yingbang","£","yb"},
+        {"日元","riyuan","¥","ry"},
+        {"人民币","renminbi","¥","rmb"},
+        {"人民币","renminbi","￥","rmb"},
+        {"韩元","hanyuan","₩","hy"},
+        {"卢布","lubu","₽","lb"},
+        {"卢比","lubi","₹","lb"},
+        {"泰铢","taizhu","฿","tz"},
+        {"越南盾","yuenandun","₫","ynd"},
+        {"比特币","bitebi","₿","btb"},
+        {"美分","meifen","¢","mf"},
+                {"通用货币","tongyonghuobi","¤","tyhb"},
+        {"货币符号","huobifuhao","¤","hbfh"},
+        {"新台币","xintaibi","NT$","xtb"},
+        {"港币","gangbi","HK$","gb"},
+        {"港元","gangyuan","HK$","gy"},
+        {"澳元","aoyuan","A$","ay"},
+        {"加元","jiayuan","C$","jy"},
+        {"瑞郎","ruilang","CHF","rl"},
+        {"里拉","lila","₺","ll"},
+        {"谢克尔","xiekeer","₪","xke"},
+        {"格里夫纳","gelifuna","₴","glfn"},
+        {"坚戈","jiange","₸","jg"},
+        {"基普","jipu","₭","jp"},
+        {"图格里克","tugelike","₮","tglk"},
+        {"比索","bisuo","₱","bs"},
+        {"瓜拉尼","gualani","₲","gln"},
+        {"塞地","saidi","₵","sd"},
+        {"澳币","aobi","₳","ab"},
+        {"克鲁赛罗","kelusailuo","₢","klsl"},
+        {"法郎","falang","₣","fl"},
+        {"里弗尔","lifuer","₤","lfe"},
+        {"米尔","mier","₥","me"},
+        {"奈拉","naila","₦","nl"},
+        {"比塞塔","bisaita","₧","bst"},
+        {"卢比符号","lubifuhao","₨","lbfh"},
+        {"韩元符号","hanyuanfuhao","₩","hyfh"},
+        {"德拉克马","delakema","₯","dlkm"},
+        {"芬尼","fenni","₰","fn"},
+        {"埃斯库多","aisikuduo","₶","aiskd"},
+        {"感叹号","gantanhao","！","gth"},
+        {"问号","wenhao","？","wh"},
+        {"句号","juhao","。","jh"},
+        {"逗号","douhao","，","dh"},
+        {"冒号","maohao","：","mh"},
+        {"分号","fenhao","；","fh"},
+        {"顿号","dunhao","、","dh"},
+        {"省略号","shengluehao","……","slh"},
+        {"破折号","pozhehao","——","pzh"},
+        {"引号","yinhao","“”","yh"},
+        {"双引号","shuangyinhao","“”","syh"},
+        {"单引号","danyinhao","‘’","dyh"},
+        {"括号","kuohao","（）","kh"},
+        {"圆括号","yuankuohao","（）","ykh"},
+        {"左括号","zuokuohao","（","zkh"},
+        {"右括号","youkuohao","）","ykh"},
+        {"书名号","shuminghao","《》","smh"},
+        {"方括号","fangkuohao","【】","fkh"},
+        {"中括号","zhongkuohao","[]","zkh"},
+        {"大括号","dakuohao","{}","dkh"},
+        {"花括号","huakuohao","{}","hkh"},
+        {"尖括号","jiankuohao","<>","jkh"},
+        {"斜杠","xiegang","/","xg"},
+        {"反斜杠","fanxiegang","\\","fxg"},
+        {"竖线","shuxian","|","sx"},
+        {"波浪号","bolanghao","~","blh"},
+        {"波浪线","bolangxian","～","blx"},
+        {"间隔号","jiangehao","·","jgh"},
+        {"连接号","lianjiehao","-","ljh"},
+        {"下划线","xiahuaxian","_","xhx"},
+        {"着重号","zhuozhonghao","·","zzh"},
+        {"专名号","zhuanminghao","＿","zmh"},
+        {"加号","jiahao","+","jh"},
+        {"减号","jianhao","-","jh"},
+        {"乘号","chenghao","×","ch"},
+        {"除号","chuhao","÷","ch"},
+        {"等号","denghao","=","dh"},
+        {"约等于","yuedengyu","≈","ydy"},
+        {"不等于","budengyu","≠","bdy"},
+        {"大于","dayu",">","dy"},
+        {"小于","xiaoyu","<","xy"},
+        {"大于号","dayuhao",">","dyh"},
+        {"小于号","xiaoyuhao","<","xyh"},
+        {"大于等于","dayudengyu","≥","dydy"},
+        {"小于等于","xiaoyudengyu","≤","xydy"},
+        {"百分号","baifenhao","%","bfh"},
+        {"千分号","qianfenhao","‰","qfh"},
+        {"万分号","wanfenhao","‱","wfh"},
+        {"平方","pingfang","²","pf"},
+        {"立方","lifang","³","lf"},
+        {"根号","genhao","√","gh"},
+        {"立方根","lifanggen","∛","lfg"},
+        {"无穷","wuqiong","∞","wq"},
+        {"无穷大","wuqiongda","∞","wqd"},
+        {"正负","zhengfu","±","zf"},
+        {"正负号","zhengfuhao","±","zfh"},
+                {"摄氏度","sheshidu","℃","ssd"},
+        {"华氏度","huashidu","℉","hsd"},
+        {"求和","qiuhe","∑","qh"},
+        {"积分","jifen","∫","jf"},
+        {"乘积","chengji","∏","cj"},
+        {"属于","shuyu","∈","sy"},
+        {"不属于","bushuyu","∉","bsy"},
+        {"垂直","chuizhi","⊥","cz"},{"角度","jiaodu","∠","jd"},
+        {"平行","pingxing","∥","px"},
+                {"三角形","sanjiaoxing","△","sjx"},
+        {"倒三角形","daosanjiaoxing","▽","dsjx"},
+        {"圆圈","yuanquan","○","yq"},
+        {"方块","fangkuai","□","fk"},
+        {"菱形","lingxing","◇","lx"},
+        {"实心菱形","shixinlingxing","◆","sxlx"},
+        {"子集","ziji","⊂","zj"},
+        {"并集","bingji","∪","bj"},
+        {"交集","jiaoji","∩","jj"},
+        {"空集","kongji","∅","kj"},
+        {"因为","yinwei","∵","yw"},
+        {"所以","suoyi","∴","sy"},
+        {"比例","bili","∝","bl"},
+        {"相似","xiangsi","∽","xs"},
+        {"全等","quandeng","≌","qd"},
+        {"偏导","piandao","∂","pd"},
+        {"梯度","tidu","∇","td"},
+        {"任意","renyi","∀","ry"},
+        {"存在","cunzai","∃","cz"},
+        {"逻辑与","luojiyu","∧","ljy"},
+        {"逻辑或","luojihuo","∨","ljh"},
+                {"推出","tuichu","⇒","tc"},
+        {"等价","dengjia","⇔","dj"},
+        {"星号","xinghao","*","xh"},
+        {"五角星","wujiaoxing","★","wjx"},
+        {"星星","xingxing","☆","xx"},
+        {"井号","jinghao","#","jh"},
+        {"艾特","aite","@","at"},
+        {"与号","yuhao","&","yh"},
+        {"和号","hehao","&","hh"},
+        {"箭头","jiantou","→","jt"},
+        {"右箭头","youjiantou","→","yjt"},
+        {"左箭头","zuojiantou","←","zjt"},
+        {"上箭头","shangjiantou","↑","sjt"},
+        {"下箭头","xiajiantou","↓","xjt"},
+        {"双向箭头","shuangxiangjiantou","↔","sxjt"},
+        {"爱心","aixin","♥","ax"},
+        {"红心","hongxin","❤","hx"},
+        {"黑桃","heitao","♠","ht"},
+        {"红桃","hongtao","♥","ht"},
+        {"梅花","meihua","♣","mh"},
+        {"方片","fangpian","♦","fp"},
+        {"对号","duihao","✓","dh"},
+        {"错号","cuohao","✗","ch"},
+        {"叉号","chahao","✕","ch"},
+        {"版权","banquan","©","bq"},
+        {"注册商标","zhuceshangbiao","®","zcsb"},
+        {"商标","shangbiao","™","sb"},
+        {"段落","duanluo","§","dl"},
+        {"段落符号","duanluofuhao","§","dlfh"},
+        {"圆圈一","yuanquanyi","①","yqy"},
+        {"圆圈二","yuanquaner","②","yqe"},
+        {"圆圈三","yuanquansan","③","yqs"},
+        {"音符","yinfu","♪","yf"},
+        {"太阳","taiyang","☀","ty"},
+        {"云朵","yunduo","☁","yd"},
+        {"雨伞","yusan","☂","ys"},
+        {"雪人","xueren","☃","xr"},
+        {"雪花","xuehua","❄","xh"},
+        {"电话","dianhua","☎","dh"},
+        {"邮件","youjian","✉","yj"},
+        {"剪刀","jiandao","✂","jd"},
+        {"铅笔","qianbi","✎","qb"},
+        {"警告","jinggao","⚠","jg"},
+        {"回收","huishou","♻","hs"},
+        {"男性","nanxing","♂","nx"},
+        {"女性","nvxing","♀","nvx"},
+        {"太极","taiji","☯","tj"},
+        {"和平","heping","☮","hp"},
+        {"飞机","feiji","✈","fj"},
+        {"闪电","shandian","⚡","sd"},
+        {"火焰","huoyan","🔥","hy"},
+        {"礼物","liwu","🎁","lw"},
+        {"毫米","haomi","㎜","hm"},
+        {"厘米","limi","㎝","lm"},
+        {"千米","qianmi","㎞","qm"},
+        {"平方米","pingfangmi","㎡","pfm"},
+        {"立方米","lifangmi","㎥","lfm"},
+        {"千克","qianke","㎏","qk"},
+        {"毫升","haosheng","㎖","hs"},
+                {"分钟","fenzhong","′","fz"},
+                {"公斤","gongjin","㎏","gj"},
+        {"公里","gongli","㎞","gl"},
+        {"阿尔法","aerfa","α","aef"},
+        {"贝塔","beita","β","bt"},
+        {"伽马","jiama","γ","jm"},
+        {"德尔塔","deerta","δ","det"},
+                {"圆周率","yuanzhoulv","π","yzl"},
+        {"西格玛","xigema","σ","xgm"},
+        {"欧米伽","oumijia","ω","omj"},
+        {"兰姆达","lanmuda","λ","lmd"},
+                        {"塞塔","saita","θ","st"},
+        {"艾普西龙","aipuxilong","ε","apxl"},
+        {"泽塔","zeta","ζ","zt"},
+        {"伊塔","yita","η","yt"},
+        {"约塔","yueta","ι","yt"},
+        {"卡帕","kapa","κ","kp"},
+                {"克西","kexi","ξ","kx"},
+        {"奥密克戎","aomikerong","ο","amkr"},
+                        {"宇普西龙","yupuxilong","υ","ypxl"},
+                {"普赛","pusai","ψ","ps"}};
+    /** Symbol name table (audit/tests): name,py,symbol,initials. */
+    public static String[][] symbolTable(){return SYMBOLS;}
     public void learnSymbol(String sym){
         if(sym==null||sym.isEmpty())return;
         for(String[] x:SYMBOLS)if(x[2].equals(sym)){
@@ -1024,9 +1206,12 @@ public class Engine {
         // prefix matches need enough key to mean it: a 2-digit
         // 9-key code prefixes dozens of symbol names and pushed
         // 中国/谢谢/今天 out of the jianpin front (v2.7.12 test)
-        if(!exact&&key.length()<(nine?4:3))return Collections.emptyList();
+        // 9-key 2-digit initials exact (69=my 美元） is allowed in
+        // prefix position (after the front block, so 没有 keeps
+        // the front at 69 while $ is still reachable)
+        if(!exact&&key.length()<(nine?2:3))return Collections.emptyList();
         for(String[] x:SYMBOLS){
-            String ini=initialsOfPy(x[1]);
+            String ini=x[3];
             boolean hit;
             if(nine){
                 String ini9=digitCode(ini),full9=digitCode(x[1]);
@@ -1034,6 +1219,7 @@ public class Engine {
                 // jianpin (94=中国 and wh/yh/xg): exact initials
                 // need >=3 digits on 9-key, full code always ok
                 hit=exact?((key.length()>=3&&key.equals(ini9))||key.equals(full9))
+                         :key.length()<4?key.equals(ini9)
                          :(ini9.startsWith(key)||full9.startsWith(key));
             }else{
                 hit=exact?(key.equals(ini)||key.equals(x[1]))
@@ -1043,7 +1229,10 @@ public class Engine {
         }
         hits.sort((a,b)->Integer.compare(symbolCount(b[2]),symbolCount(a[2])));
         List<String> out=new ArrayList<>();
-        for(String[] x:hits)if(!out.contains(x[2]))out.add(x[2]);
+        for(String[] x:hits){
+            if(!out.contains(x[2]))out.add(x[2]);
+            if(!exact&&out.size()>=3)break; // prefix symbols: cap flood
+        }
         return out;
     }
     /** Punctuation for the association row after committed text:
@@ -1680,13 +1869,16 @@ public class Engine {
         // lead with their punctuated variant, plain right after
         for(String t:frontBlock(py,false,decodeText)){
             int cons=t.equals(decodeText)?decodeConsumed:py.length();
+            // bare sentence first, punctuated variant second
+            // (v2.7.14: punctuated first got in the way of
+            // continuing to type / space-committing plain text)
+            cand.putIfAbsent(t,new Cand(t,cons));
             String pv=punctVariant(t);
             if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,cons));
-            cand.putIfAbsent(t,new Cand(t,cons));
         }
+        addExactFullWords(cand,py,prev,false,null);
         for(String sym:symbolMatches(py,false,false))
             cand.putIfAbsent(sym,new Cand(sym,py.length()));
-        addExactFullWords(cand,py,prev,false,null);
         // tiers: front half, then first 3/2/1 syllables (screenshot order)
         addPrefixTiers(cand,py,prev,false,null,
             bestE.isEmpty()?segmentDisplay(py).split("'"):sylsOf(bestE),bestE);
@@ -2066,12 +2258,10 @@ public class Engine {
             for(String sym:symbolMatches(code,true,true))
                 cand.putIfAbsent(sym,new Cand(sym,code.length()));
             for(String t:frontBlock(code,true,decodeText)){
+                cand.putIfAbsent(t,new Cand(t,code.length()));
                 String pv=punctVariant(t);
                 if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,code.length()));
-                cand.putIfAbsent(t,new Cand(t,code.length()));
             }
-            for(String sym:symbolMatches(code,true,false))
-                cand.putIfAbsent(sym,new Cand(sym,code.length()));
         }else if(decodeText!=null)
             cand.put(decodeText,new Cand(decodeText,code.length()));
         addExactFullWords(cand,code,prev,true,forced);
@@ -2083,6 +2273,11 @@ public class Engine {
                 if(cand.putIfAbsent(e.word,new Cand(e.word,code.length()))==null)reserved++;
             }
         }
+        // symbol-name prefix/2-digit initials after jianpin reserve:
+        // reachable, never pushes 你好/中国 out of the front
+        if(forced==null||forced.isEmpty())
+            for(String sym:symbolMatches(code,true,false))
+                cand.putIfAbsent(sym,new Cand(sym,code.length()));
         if(best.isEmpty()&&code.length()>2){
             // incomplete tail: decode longest prefix + association for the tail
             for(int cut=code.length()-1;cut>=1;cut--){
