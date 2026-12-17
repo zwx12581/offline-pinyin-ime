@@ -1,6 +1,8 @@
 package com.zwx.ime;
 import android.content.Context;
 import android.media.*;
+import android.media.audiofx.*;
+import java.util.*;
 import com.k2fsa.sherpa.onnx.*;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,12 +44,24 @@ public class Voice{
         int sr=16000;
         int min=AudioRecord.getMinBufferSize(sr,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         try{
-            ar=new AudioRecord(MediaRecorder.AudioSource.MIC,sr,AudioFormat.CHANNEL_IN_MONO,
+            // VOICE_RECOGNITION: platform applies its speech tuning
+            // (vs raw MIC); attach NS/AGC/AEC when the device offers
+            // them — all on-device, no audio leaves the phone.
+            ar=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,sr,AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,Math.max(min,sr*2));
         }catch(SecurityException e){cb.onError("没有录音权限，请在设置里开启");return;}
         if(ar.getState()!=AudioRecord.STATE_INITIALIZED){cb.onError("麦克风初始化失败");return;}
         recording.set(true);
+        try{
+            int sid=ar.getAudioSessionId();
+            if(NoiseSuppressor.isAvailable())NoiseSuppressor.create(sid).setEnabled(true);
+            if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(sid).setEnabled(true);
+            if(AcousticEchoCanceler.isAvailable())AcousticEchoCanceler.create(sid).setEnabled(true);
+        }catch(Exception ignored){}
         ar.startRecording();
+        // warm the recognizer while the user speaks (first use
+        // extracts the 229MB model) so decode starts immediately
+        new Thread(()->{try{recognizer();}catch(Exception ignored){}}).start();
         thread=new Thread(()->{
             ByteArrayOutputStream bos=new ByteArrayOutputStream();
             byte[] buf=new byte[3200];
@@ -64,13 +78,20 @@ public class Voice{
                 samples[i]=v/32768f;
             }
             try{
+                // trim silence + normalize quiet speech, then decode
+                // in <=25s segments cut at pauses (long single decode
+                // degrades); language zh + ITN set in recognizer()
+                float[] audio=VoiceAudio.normalizeGain(VoiceAudio.trimSilence(samples,sr));
                 OfflineRecognizer r=recognizer();
-                OfflineStream s=r.createStream();
-                s.acceptWaveform(samples,sr);
-                r.decode(s);
-                String text=r.getResult(s).getText();
-                s.release();
-                cb.onText(text==null?"":text.trim());
+                List<String> parts=new ArrayList<>();
+                for(int[] seg:VoiceAudio.segments(audio,sr)){
+                    OfflineStream st=r.createStream();
+                    st.acceptWaveform(Arrays.copyOfRange(audio,seg[0],seg[1]),sr);
+                    r.decode(st);
+                    parts.add(r.getResult(st).getText());
+                    st.release();
+                }
+                cb.onText(VoiceAudio.joinSegments(parts));
             }catch(Exception e){cb.onError("识别失败："+e.getMessage());}
         });
         thread.start();
