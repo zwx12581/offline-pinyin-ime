@@ -709,6 +709,7 @@ public class ImeService extends InputMethodService{
         }
     }
     private TextView sans(TextView tv){tv.setTypeface(Fonts.peek(this));return tv;}
+    private Skin pal(){return Prefs.palette(this);}
     // ---------- view ----------
     public View onCreateInputView(){
         long t0=System.currentTimeMillis();
@@ -718,16 +719,16 @@ public class ImeService extends InputMethodService{
             // cost on HyperOS. Refresh mutable state only.
             applyFuzzy();
             boolean dark=Prefs.dark(this);
-            if(root!=null)root.setBackgroundColor(dark?0xFF17181C:0xFFECEEF3);
+            if(root!=null)root.setBackgroundColor(pal().bg);
             if(kb!=null){
-                kb.dark=dark;kb.nine=nine;kb.english=english;
+                kb.skin=pal();kb.dark=kb.skin.dark;kb.nine=nine;kb.english=english;
                 kb.inputKind=inputKind;kb.imeAction=imeAction;
                 kb.assocOn=assocOn;kb.englishAssoc=Prefs.englishAssoc(this);
                 kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
                 kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
                 kb.resetTouchState();kb.invalidate();
             }
-            if(hw!=null)hw.dark=dark;
+            if(hw!=null)hw.skin=pal();hw.dark=hw.skin.dark;
             ViewGroup parent=(ViewGroup)inputFrame.getParent();
             if(parent!=null)parent.removeView(inputFrame);
             long dt=System.currentTimeMillis()-t0;
@@ -746,7 +747,7 @@ public class ImeService extends InputMethodService{
         // let the keyboard's long-press popup draw above the top key row,
         // over the candidate-bar area, without being clipped
         root.setClipChildren(false);root.setClipToPadding(false);
-        root.setBackgroundColor(dark?0xFF17181C:0xFFECEEF3);
+        root.setBackgroundColor(pal().bg);
         // Candidate row + always-visible toolbar are drawn inside
         // KeyboardView's canvas (top strip), not as separate TextViews:
         // on HyperOS those views rendered blank, hiding pinyin/candidates
@@ -755,7 +756,7 @@ public class ImeService extends InputMethodService{
         panelBox.setVisibility(View.GONE);
         root.addView(panelBox);
         inputKind=Prefs.sp(this).getInt("inputKind",0);
-        kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;kb.inputKind=inputKind;kb.imeAction=imeAction;
+        kb=new KeyboardView(this);kb.skin=pal();kb.dark=kb.skin.dark;kb.nine=nine;kb.english=english;kb.inputKind=inputKind;kb.imeAction=imeAction;
         assocOn=Prefs.sp(this).getBoolean("assoc",true);kb.assocOn=assocOn;
         kb.englishAssoc=Prefs.englishAssoc(this);
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
@@ -894,7 +895,7 @@ public class ImeService extends InputMethodService{
         hwCandBar.setOrientation(LinearLayout.HORIZONTAL);hwCandBar.setTag("hwCandBar");
         hwScroll.addView(hwCandBar);
         root.addView(hwScroll,new LinearLayout.LayoutParams(-1,dp(48)));
-        hw=new HandwritingView(this);hw.dark=dark;hw.setVisibility(View.GONE);
+        hw=new HandwritingView(this);hw.skin=pal();hw.dark=hw.skin.dark;hw.setVisibility(View.GONE);
         hw.listener=new HandwritingView.Listener(){
             public void onCandidates(List<String> cands){
                 handCands=new ArrayList<>(cands);
@@ -951,7 +952,7 @@ public class ImeService extends InputMethodService{
             tv.setIncludeFontPadding(false);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(dp(14),0,dp(14),0);
-            tv.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+            tv.setTextColor(pal().fg);
             tv.setOnClickListener(v->{
                 cancelHwAuto();handCands=new ArrayList<>();
                 commit(cand);hw.clear();feedback();
@@ -1535,8 +1536,8 @@ public class ImeService extends InputMethodService{
         LinearLayout card=new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
+        bg.setColor(pal().panel);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),pal().panelStroke);
         card.setBackground(bg);card.setElevation(dp(8));
         card.setPadding(0,dp(2),0,dp(2));
         card.setOnClickListener(v->{}); // consume taps inside the card
@@ -1555,7 +1556,7 @@ public class ImeService extends InputMethodService{
             tv.setSingleLine(true);tv.setIncludeFontPadding(false);
             tv.setGravity(Gravity.CENTER_VERTICAL);
             tv.setPadding(dp(14),0,dp(14),0);
-            tv.setTextColor(cur?0xFF3B82F6:(dark?0xFFF2F3F5:0xFF22242A));
+            tv.setTextColor(cur?pal().accent:pal().fg);
             tv.setOnClickListener(v->{
                 hideLayoutDropdown();hidePanel();
                 switch(it[1]){
@@ -1571,7 +1572,7 @@ public class ImeService extends InputMethodService{
             card.addView(tv,new LinearLayout.LayoutParams(-1,dp(32))); // tighter row spacing
             if(i<items.length-1){
                 View div=new View(this);
-                div.setBackgroundColor(dark?0xFF33343E:0xFFE6E8EE);
+                div.setBackgroundColor(pal().divider);
                 LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,1);
                 dlp.leftMargin=dp(14);card.addView(div,dlp);
             }
@@ -1592,9 +1593,9 @@ public class ImeService extends InputMethodService{
         TextView tv=sans(new TextView(this));
         tv.setText(text);tv.setTextSize(13);tv.setSingleLine(true);
         tv.setIncludeFontPadding(false);tv.setGravity(Gravity.CENTER);
-        tv.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+        tv.setTextColor(pal().fg);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(dark?0xFF2E2F38:0xFFF0F1F6);bg.setCornerRadius(dp(8));
+        bg.setColor(pal().chip);bg.setCornerRadius(dp(8));
         tv.setBackground(bg);
         return tv;
     }
@@ -1618,8 +1619,8 @@ public class ImeService extends InputMethodService{
         LinearLayout card=new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
+        bg.setColor(pal().panel);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),pal().panelStroke);
         card.setBackground(bg);card.setElevation(dp(8));
         card.setPadding(dp(10),dp(6),dp(10),dp(6));
         card.setOnClickListener(v->{});
@@ -1627,7 +1628,7 @@ public class ImeService extends InputMethodService{
         title.setText("改错字：点选错的字/词，再点正确的替换");
         title.setTextSize(14);title.setSingleLine(true);title.setIncludeFontPadding(false);
         title.setGravity(Gravity.CENTER_VERTICAL);
-        title.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+        title.setTextColor(pal().fg);
         card.addView(title,new LinearLayout.LayoutParams(-1,dp(24)));
         // recent segments, newest first, de-duplicated, flowing chips
         List<Seg> segs=new ArrayList<>();Set<String> seen=new HashSet<>();
@@ -1695,8 +1696,8 @@ public class ImeService extends InputMethodService{
         LinearLayout card=new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(dark?0xFF23242B:0xFFFFFFFF);bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1),dark?0xFF3A3B44:0xFFD8DBE3);
+        bg.setColor(pal().panel);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),pal().panelStroke);
         card.setBackground(bg);card.setElevation(dp(8));
         card.setPadding(dp(10),dp(6),dp(10),dp(6));
         card.setOnClickListener(v->{}); // consume taps inside
@@ -1705,7 +1706,7 @@ public class ImeService extends InputMethodService{
         label.setText("键盘高度："+cur+"%（拖动即时生效）");label.setTextSize(14);
         label.setSingleLine(true);label.setIncludeFontPadding(false);
         label.setGravity(Gravity.CENTER_VERTICAL);
-        label.setTextColor(dark?0xFFF2F3F5:0xFF22242A);
+        label.setTextColor(pal().fg);
         card.addView(label,new LinearLayout.LayoutParams(-1,dp(20)));
         final SeekBar bar=new SeekBar(this);bar.setMax(70);bar.setProgress(cur-70);
         bar.setPadding(dp(4),0,dp(4),0);
@@ -1759,7 +1760,7 @@ public class ImeService extends InputMethodService{
     private TextView panelTitle(String t){
         TextView tv=sans(new TextView(this));tv.setText(t);tv.setTextSize(14);
         tv.setPadding(dp(12),dp(8),dp(12),dp(4));
-        tv.setTextColor(Prefs.dark(this)?0xFF9AA0AE:0xFF666C7A);
+        tv.setTextColor(pal().muted);
         return tv;
     }
     private ScrollView panelScroll(LinearLayout content){
@@ -1803,7 +1804,7 @@ public class ImeService extends InputMethodService{
         TextView tv=chip(text,Prefs.dark(this));
         if(active){
             android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-            bg.setColor(0xFF3B82F6);bg.setCornerRadius(dp(8));tv.setBackground(bg);
+            bg.setColor(pal().accent);bg.setCornerRadius(dp(8));tv.setBackground(bg);
             tv.setTextColor(0xFFFFFFFF);
         }
         return tv;
@@ -1814,8 +1815,8 @@ public class ImeService extends InputMethodService{
         String comp=composing.toString();
         String[] syls=compText.isEmpty()?new String[0]:compText.split("'");
         if(expandSylIdx>=syls.length)expandSylIdx=0;
-        int divider=dark?0xFF3A3D46:0xFFC6CBD8; // brighter row divider (screenshot)
-        int fgCol=dark?0xFFF2F3F5:0xFF22242A;
+        int divider=pal().divider; // brighter row divider (screenshot)
+        int fgCol=pal().fg;
         // ---- header: pinyin small at upper-left, then tab pill ----
         LinearLayout pyRow=new LinearLayout(this);
         pyRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1834,7 +1835,7 @@ public class ImeService extends InputMethodService{
                 tv.setText(syls[i]+(i<syls.length-1?"'":""));
                 tv.setTextSize(13);tv.setIncludeFontPadding(false);
                 tv.setPadding(dp(1),dp(3),dp(1),dp(3));
-                tv.setTextColor(idx==expandSylIdx&&expandTab==0?0xFF3B82F6:fgCol);
+                tv.setTextColor(idx==expandSylIdx&&expandTab==0?pal().accent:fgCol);
                 tv.setOnClickListener(v->{
                     expandTab=0;expandSylIdx=idx;expandFilter=syls[idx];
                     rebuildExpand();
@@ -1857,7 +1858,7 @@ public class ImeService extends InputMethodService{
         pill.setOrientation(LinearLayout.HORIZONTAL);
         android.graphics.drawable.GradientDrawable pillBg=
             new android.graphics.drawable.GradientDrawable();
-        pillBg.setColor(dark?0xFF2E2F38:0xFFE2E5EE);pillBg.setCornerRadius(dp(21));
+        pillBg.setColor(pal().chip);pillBg.setCornerRadius(dp(21));
         pill.setBackground(pillBg);pill.setPadding(dp(3),dp(3),dp(3),dp(3));
         String[] tabs={"拼音","笔画","英文"};
         for(int i=0;i<tabs.length;i++){
@@ -1868,9 +1869,9 @@ public class ImeService extends InputMethodService{
             if(expandTab==tab){
                 android.graphics.drawable.GradientDrawable ab=
                     new android.graphics.drawable.GradientDrawable();
-                ab.setColor(dark?0xFF4A4E5A:0xFFFFFFFF);ab.setCornerRadius(dp(18));
+                ab.setColor(pal().key);ab.setCornerRadius(dp(18));
                 tv.setBackground(ab);tv.setTextColor(fgCol);
-            }else tv.setTextColor(dark?0xFF9AA0AE:0xFF666C7A);
+            }else tv.setTextColor(pal().muted);
             tv.setOnClickListener(v->{expandTab=tab;expandFilter=null;rebuildExpand();});
             pill.addView(tv,new LinearLayout.LayoutParams(dp(58),dp(36)));
         }
@@ -1903,7 +1904,7 @@ public class ImeService extends InputMethodService{
         }
         LinearLayout leftBox=new LinearLayout(this);
         leftBox.setOrientation(LinearLayout.VERTICAL);
-        leftBox.setBackgroundColor(dark?0xFF1E1F26:0xFFE4E7EF);
+        leftBox.setBackgroundColor(pal().leftBg);
         {
             LinearLayout col=new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -1915,8 +1916,8 @@ public class ImeService extends InputMethodService{
                 tv.setText(leftLabels.get(i));tv.setTextSize(15);
                 tv.setSingleLine(true);tv.setIncludeFontPadding(false);
                 tv.setGravity(Gravity.CENTER);
-                tv.setTextColor(active?0xFF3B82F6:fgCol);
-                if(active)tv.setBackgroundColor(dark?0xFF2E3A55:0xFFDCE8FF);
+                tv.setTextColor(active?pal().accent:fgCol);
+                if(active)tv.setBackgroundColor(pal().accentSoft);
                 tv.setOnClickListener(v->{expandFilter=val;rebuildExpand();});
                 col.addView(tv,new LinearLayout.LayoutParams(-1,rowH-dp(1)));
                 View div=new View(this);div.setBackgroundColor(divider);
@@ -1932,14 +1933,14 @@ public class ImeService extends InputMethodService{
             singleAll.setGravity(Gravity.CENTER);
             TextView single=sans(new TextView(this));
             single.setText("单字");single.setTextSize(13);single.setIncludeFontPadding(false);
-            single.setTextColor(expandSingle?fgCol:(dark?0xFF7C8089:0xFF9AA0AE));
+            single.setTextColor(expandSingle?fgCol:pal().muted);
             single.setOnClickListener(v->{expandSingle=true;rebuildExpand();});
             TextView slash=sans(new TextView(this));
             slash.setText("/");slash.setTextSize(13);slash.setIncludeFontPadding(false);
-            slash.setTextColor(dark?0xFF7C8089:0xFF9AA0AE);
+            slash.setTextColor(pal().muted);
             TextView allBtn=sans(new TextView(this));
             allBtn.setText("全部");allBtn.setTextSize(15);allBtn.setIncludeFontPadding(false);
-            allBtn.setTextColor(!expandSingle?fgCol:(dark?0xFF7C8089:0xFF9AA0AE));
+            allBtn.setTextColor(!expandSingle?fgCol:pal().muted);
             allBtn.setOnClickListener(v->{expandSingle=false;expandFilter=null;rebuildExpand();});
             singleAll.addView(single);singleAll.addView(slash);singleAll.addView(allBtn);
             leftBox.addView(singleAll,new LinearLayout.LayoutParams(-1,rowH));
@@ -1996,7 +1997,7 @@ public class ImeService extends InputMethodService{
             tv.setText("没有符合的候选，点左侧拼音或切到全部看看");
             tv.setTextSize(14);tv.setGravity(Gravity.CENTER_VERTICAL);
             tv.setPadding(dp(12),0,dp(12),0);
-            tv.setTextColor(dark?0xFF9AA0AE:0xFF666C7A);
+            tv.setTextColor(pal().muted);
             rows.addView(tv,new LinearLayout.LayoutParams(-1,rowH));
         }
         for(Object[] o:items){
@@ -2063,7 +2064,7 @@ public class ImeService extends InputMethodService{
         TextView del=sans(new TextView(this));
         del.setText("⌫");del.setTextSize(20);del.setGravity(Gravity.CENTER);
         del.setIncludeFontPadding(false);del.setTextColor(fgCol);
-        del.setBackgroundColor(dark?0xFF26282F:0xFFD9DDE6);
+        del.setBackgroundColor(pal().func);
         del.setOnClickListener(v->{
             deleteOne();
             if(composing.length()==0&&reselectSeg==null){hidePanel();refreshCandidates();}
@@ -2166,7 +2167,7 @@ public class ImeService extends InputMethodService{
         for(String t:hist){
             TextView tv=sans(new TextView(this));tv.setText(t.replace("\n"," "));tv.setTextSize(15);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));tv.setMaxLines(2);
-            tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
+            tv.setTextColor(pal().fg);
             tv.setOnClickListener(v->{hidePanel();commit(t);});
             tv.setOnLongClickListener(v->{List<String> l=clipHistory();l.remove(t);saveClipHistory(l);openPanel="";showPanel("CLIP");return true;});
             list.addView(tv);
@@ -2197,7 +2198,7 @@ public class ImeService extends InputMethodService{
         for(String t:phrases()){
             TextView tv=sans(new TextView(this));tv.setText(t);tv.setTextSize(16);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));
-            tv.setTextColor(Prefs.dark(this)?0xFFF2F3F5:0xFF22242A);
+            tv.setTextColor(pal().fg);
             tv.setOnClickListener(v->{hidePanel();commit(t);});
             tv.setOnLongClickListener(v->{List<String> l=phrases();l.remove(t);savePhrases(l);openPanel="";showPanel("PHRASE");return true;});
             list.addView(tv);

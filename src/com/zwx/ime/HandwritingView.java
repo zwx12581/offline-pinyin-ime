@@ -15,6 +15,7 @@ public class HandwritingView extends View{
         default void onStrokeStart(){} }
     public Listener listener;
     public boolean dark=false;
+    public Skin skin=Skin.LIGHT;
     private final List<List<PointF>> strokes=new ArrayList<>();
     private List<PointF> cur;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -53,12 +54,12 @@ public class HandwritingView extends View{
         setMeasuredDimension(width,(int)(width*0.52f));
     }
     protected void onDraw(Canvas cv){
-        cv.drawColor(dark?0xFF17181C:0xFFF7F8FA);
-        p.setColor(dark?0xFF2C2E36:0xFFE3E6EE); p.setStrokeWidth(2); p.setStyle(Paint.Style.STROKE);
+        cv.drawColor(skin.bg);
+        p.setColor(skin.divider); p.setStrokeWidth(2); p.setStyle(Paint.Style.STROKE);
         float W=getWidth(),H=getHeight();
         cv.drawLine(W/2,0,W/2,H,p); cv.drawLine(0,H/2,W,H/2,p);
         cv.drawRect(dp(6),dp(6),W-dp(6),H-dp(6),p);
-        p.setColor(dark?0xFFF2F3F5:0xFF22242A); p.setStrokeWidth(dp(4));
+        p.setColor(skin.fg); p.setStrokeWidth(dp(4));
         p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
         for(List<PointF> s:strokes) drawStroke(cv,s);
         if(cur!=null) drawStroke(cv,cur);

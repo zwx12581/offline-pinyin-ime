@@ -32,6 +32,18 @@ public class Prefs{
     public static void setEnglishAssoc(Context c,boolean on){
         sp(c).edit().putBoolean("englishAssoc",on).commit();
     }
+    /** Keyboard skin: 0=跟随系统深/浅色 (default, unchanged look),
+     *  1..6 fixed skins (Skin.SKINS). commit() so reboot keeps it. */
+    public static int skinId(Context c){
+        int id=sp(c).getInt("skin",0);
+        return (id>=0&&id<=Skin.SKINS.length)?id:0;
+    }
+    public static void setSkinId(Context c,int id){
+        sp(c).edit().putInt("skin",id).commit();
+    }
+    public static Skin palette(Context c){
+        return Skin.resolve(skinId(c),dark(c));
+    }
     public static boolean netEnabled(Context c){
         SharedPreferences s=sp(c);
         return s.contains("net")?s.getBoolean("net",true):true;
