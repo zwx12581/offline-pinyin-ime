@@ -1549,7 +1549,7 @@ public class ImeService extends InputMethodService{
         card.setOnClickListener(v->{}); // consume taps inside the card
         String[][] items={
             {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
-            {"笔画","STROKE"},{"手写","HAND"},{"改错字","FIX"},{"高度调节","HEIGHT"},{"皮肤与设置","SETTINGS"}};
+            {"笔画","STROKE"},{"手写","HAND"},{"语音","VOICE"},{"剪贴板","CLIP"},{"常用语","PHRASE"},{"表情","EMOJI"},{"计算器","CALC"},{"游戏","GAME"},{"改错字","FIX"},{"高度调节","HEIGHT"},{"皮肤与设置","SETTINGS"}};
         for(int i=0;i<items.length;i++){
             String[] it=items[i];
             boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english&&!handMode)
@@ -1574,6 +1574,7 @@ public class ImeService extends InputMethodService{
                     case "FIX": showFixOverlay();break;
                     case "HEIGHT": showHeightOverlay();break;
                     case "SETTINGS": showPanel("SETTINGS");break;
+                    default: onTool(it[1]);break;
                 }
             });
             card.addView(tv,new LinearLayout.LayoutParams(-1,dp(32))); // tighter row spacing
@@ -2714,5 +2715,10 @@ public class ImeService extends InputMethodService{
                 ui.postDelayed(()->{try{onTool(pending);}catch(Throwable t){logError("pendingTool",t);}},350);
             }
         }
+        // acceptance timing: tap input -> keyboard show path cost
+        android.util.Log.i("OfflineIME","onStartInput "+(System.currentTimeMillis()-t0)
+            +"ms restarting="+restarting+" sameField="+sameField);
+        if(kb!=null)kb.post(()->android.util.Log.i("OfflineIME",
+            "firstFrame after onStartInput "+(System.currentTimeMillis()-t0)+"ms h="+kb.getHeight()));
     }
 }

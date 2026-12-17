@@ -259,6 +259,14 @@ public class KeyboardView extends View{
     private boolean compHighlightAll=false;
     public void setCompHighlightAll(boolean on){compHighlightAll=on;invalidate();}
         private RectF expandRect=null, layoutRect=null, gearRect=null;
+    // v2.7.22 idle toolbar: the reserved 26dp pinyin row (fixed
+    // height, anti-relayout) shows tool shortcuts when not composing
+    // instead of blank space; composing swaps it back to pinyin.
+    private static final String[][] IDLE_TOOLS={
+        {"手写","HAND"},{"语音","VOICE"},{"剪贴板","CLIP"},{"常用语","PHRASE"},
+        {"表情","EMOJI"},{"计算","CALC"},{"游戏","GAME"}};
+    private final List<RectF> toolRects=new ArrayList<>();
+    private final List<Integer> sylRectIdx=new ArrayList<>();
     private float candContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
     private float topDownX, topDownY, topDownScroll; private boolean topDragged;
@@ -270,7 +278,7 @@ public class KeyboardView extends View{
     // (hide/layout/height etc. must stay reachable).
     private boolean bubbleVisible(){return !compText.isEmpty();}
     private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
-    public float topHeightDp(){return 74f;} // FIXED (26 bubble + 48 candidates) even when idle:
+    public float topHeightDp(){return 48f;} // FIXED candidate bar only (v2.7.22): pinyin lives INSIDE it, no reserved blank row, no resize ever:
     // toggling height on composing start/end resized the IME window,
     // forcing host-app relayout (WebView/RN hosts like Muse stalled
     // 1-2s and could restartInput mid-typing, 2026-12-17 v2.7.18)
@@ -678,101 +686,104 @@ public class KeyboardView extends View{
         return new RectF(left,top,left+w,top+h);
     }
 
-    /** Top strip, Baidu style:
-     *  row 1 (32dp): floating pinyin bubble at upper-left, syllables
-     *    individually tappable (tap = select, left column then shows
-     *    that syllable's options, backspace deletes just it);
-     *  row 2 (48dp): candidates + expand;
-     *  row 3 (38dp): always-visible toolbar. */
+    /** Top strip (v2.7.22): ONE fixed 48dp candidate bar. Composing
+     *  pinyin sits in a left segment of the same bar (syllables
+     *  tappable, long sentences truncate head / show tail), idle
+     *  shows association candidates or tool shortcuts. Total height
+     *  never changes between idle/typing -> zero host relayout,
+     *  no blank reserved row, keyboard one row shorter. */
     private void drawTop(Canvas cv){
-        float W=getWidth();
-        float bubbleH=bubbleVisible()?dp(26):0f, rowH=candVisible()?dp(48):0f;
-        candRects.clear(); sylRects.clear();
+        float W=getWidth(), rowH=dp(48), cy=0;
+        candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
-        // --- pinyin small at upper-left of the candidates
-        // (screenshot: plain small text, no pill, syllables still
-        // individually tappable; selected one gets a small pill) ---
-        if(!compText.isEmpty()){
-            String[] syls=compText.split("'");
-            p.setTextSize(fs(13));p.setTextAlign(Paint.Align.CENTER);
-            float sx=dp(10);
-            Paint.FontMetrics fm=p.getFontMetrics();
-            for(int i=0;i<syls.length;i++){
-                float w=p.measureText(syls[i])+dp(9);
-                RectF r=new RectF(sx-dp(4),dp(2),sx+w-dp(4),bubbleH-dp(2));
-                sylRects.add(r);
-                if(compHighlightAll){
-                    p.setColor(0xFFF59E0B);
-                    cv.drawRoundRect(r,dp(8),dp(8),p);
-                    p.setColor(0xFF1A1205);
-                }else if(i==selectedSyl){
-                    p.setColor(accent());
-                    cv.drawRoundRect(r,dp(8),dp(8),p);
-                    p.setColor(0xFFFFFFFF);
-                }else p.setColor(skin.subFg);
-                cv.drawText(syls[i],r.centerX(),bubbleH/2-(fm.ascent+fm.descent)/2,p);
-                if(i<syls.length-1){
-                    p.setColor(muted());
-                    cv.drawText("'",sx+w-dp(4),bubbleH/2-(fm.ascent+fm.descent)/2,p);
-                }
-                sx+=w;
-                if(sx>W-dp(12))break;
-            }
-        }
-        // --- candidate row (only while composing / candidates exist) ---
-        float cy=bubbleH;
-        if(rowH>0){
-        // Right end of candidate row (v2.5.4 layout): 9/26 switch +
-        // one icon: composing -> ∨ expand all candidates; idle with
-        // association words -> ✕ clear association; idle empty
-        // (input done) -> ⌄ hide keyboard (tap any input box to
-        // bring it back). The old toolbar row is gone: its tools
-        // live in Settings now, keyboard is one row shorter.
         float iconW=dp(44), layoutW=dp(62), gearW=dp(40);
         expandRect=new RectF(W-iconW,cy,W,cy+rowH);
         layoutRect=new RectF(W-iconW-layoutW,cy,W-iconW,cy+rowH);
         gearRect=new RectF(W-iconW-layoutW-gearW,cy,W-iconW-layoutW,cy+rowH);
+        float areaR=W-iconW-layoutW-gearW;
+        // --- pinyin segment (composing) ---
+        float segW=0;
+        if(!compText.isEmpty()){
+            String[] syls=compText.split("'");
+            p.setTextSize(fs(13));p.setTextAlign(Paint.Align.CENTER);
+            float[] ws=new float[syls.length]; float need=dp(14);
+            for(int i=0;i<syls.length;i++){ws[i]=p.measureText(syls[i])+dp(9);need+=ws[i];}
+            segW=Math.max(dp(56),Math.min(need,Math.min(W*0.38f,areaR-dp(120))));
+            // show tail syllables that fit; head truncated with …
+            float avail=segW-dp(12); int start=syls.length; float acc=0;
+            while(start>0&&acc+ws[start-1]<=avail){acc+=ws[start-1];start--;}
+            if(start==syls.length)start=syls.length-1; // always show last
+            Paint.FontMetrics fm=p.getFontMetrics();
+            float sx=dp(6);
+            if(start>0){p.setColor(muted());cv.drawText("…",sx+dp(4),rowH/2-(fm.ascent+fm.descent)/2,p);sx+=dp(10);}
+            for(int i=start;i<syls.length;i++){
+                RectF r=new RectF(sx,dp(9),sx+ws[i],rowH-dp(9));
+                sylRects.add(r); sylRectIdx.add(i);
+                if(compHighlightAll){p.setColor(0xFFF59E0B);cv.drawRoundRect(r,dp(8),dp(8),p);p.setColor(0xFF1A1205);}
+                else if(i==selectedSyl){p.setColor(accent());cv.drawRoundRect(r,dp(8),dp(8),p);p.setColor(0xFFFFFFFF);}
+                else p.setColor(skin.subFg);
+                cv.drawText(syls[i],r.centerX(),rowH/2-(fm.ascent+fm.descent)/2,p);
+                if(i<syls.length-1){p.setColor(muted());cv.drawText("'",r.right,rowH/2-(fm.ascent+fm.descent)/2,p);}
+                sx+=ws[i];
+            }
+            p.setColor(skin.divider);cv.drawRect(segW-dp(1),dp(8),segW,rowH-dp(8),p);
+        }
+        // --- right controls ---
         String icon=!compText.isEmpty()?"∨":(!topCands.isEmpty()?"✕":"⌄");
-        p.setColor(skin.subFg);
-        p.setTextSize(fs(20));p.setTextAlign(Paint.Align.CENTER);
+        p.setColor(skin.subFg);p.setTextSize(fs(20));p.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics fm2=p.getFontMetrics();
-        cv.drawText(icon,expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
+        cv.drawText(icon,expandRect.centerX(),rowH/2-(fm2.ascent+fm2.descent)/2,p);
         p.setColor(skin.accentSoft);
-        cv.drawRoundRect(new RectF(layoutRect.left+dp(3),cy+dp(7),layoutRect.right-dp(3),cy+rowH-dp(7)),dp(8),dp(8),p);
+        cv.drawRoundRect(new RectF(layoutRect.left+dp(3),dp(7),layoutRect.right-dp(3),rowH-dp(7)),dp(8),dp(8),p);
         p.setColor(accent());p.setTextSize(fs(13));
         String layoutLabel=inputKind==1?"五笔▾":inputKind==2?"笔画▾":english?(nine?"中文9键":"中文26键"):(nine?"九宫格▾":"26键▾");
-        cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
-        // ⚙ settings hub entry (skins/height/toggles), always visible
+        cv.drawText(layoutLabel,layoutRect.centerX(),rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
         p.setColor(skin.subFg);p.setTextSize(fs(19));
-        cv.drawText("⚙",gearRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
-        float areaL=0, areaR=W-iconW-layoutW-gearW;
-        cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
-        float x=areaL-candScrollX;
-        for(int i=0;i<topCands.size();i++){
-            String c=topCands.get(i);
-            float w=(candWidths!=null&&i<candWidths.length)?candWidths[i]:dp(60);
-            RectF r=new RectF(x,cy,x+w,cy+rowH);
-            candRects.add(r);
-            if(r.right<areaL||r.left>areaR){x+=w;continue;} // offscreen: no measure/draw (lists reach 320)
-            p.setTextSize(fs(19));
-            p.setTypeface(i==0?Fonts.boldPeek(getContext()):Fonts.peek(getContext()));
-            if(i==0&&!compText.isEmpty()){
-                // first candidate = whole sentence, highlighted pill
-                // (screenshot), others plain
-                p.setColor(skin.firstCandBg);
-                cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(5),r.right-dp(4),cy+rowH-dp(5)),dp(10),dp(10),p);
+        cv.drawText("⚙",gearRect.centerX(),rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
+        // --- candidates, or idle tool shortcuts when row empty ---
+        if(compText.isEmpty()&&topCands.isEmpty()){
+            float tw=areaR/IDLE_TOOLS.length;
+            p.setTextSize(fs(13));p.setTypeface(Fonts.peek(getContext()));
+            Paint.FontMetrics tfm=p.getFontMetrics();
+            for(int i=0;i<IDLE_TOOLS.length;i++){
+                RectF r=new RectF(i*tw,0,(i+1)*tw,rowH);
+                toolRects.add(r);
+                p.setColor(skin.subFg);
+                cv.drawText(IDLE_TOOLS[i][0],r.centerX(),rowH/2-(tfm.ascent+tfm.descent)/2,p);
             }
-            p.setColor(i==0&&!compText.isEmpty()?skin.firstCandFg:fg());
-            p.setTextAlign(Paint.Align.CENTER);
-            Paint.FontMetrics fm=p.getFontMetrics();
-            cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);
-            x+=w;
+        }else{
+            float areaL=segW;
+            cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
+            float x=areaL-candScrollX;
+            for(int i=0;i<topCands.size();i++){
+                String c=topCands.get(i);
+                float w=(candWidths!=null&&i<candWidths.length)?candWidths[i]:dp(60);
+                RectF r=new RectF(x,cy,x+w,cy+rowH);
+                candRects.add(r);
+                if(r.right<areaL||r.left>areaR){x+=w;continue;}
+                p.setTextSize(fs(19));
+                p.setTypeface(i==0?Fonts.boldPeek(getContext()):Fonts.peek(getContext()));
+                if(i==0&&!compText.isEmpty()){
+                    p.setColor(skin.firstCandBg);
+                    cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(5),r.right-dp(4),cy+rowH-dp(5)),dp(10),dp(10),p);
+                }
+                p.setColor(i==0&&!compText.isEmpty()?skin.firstCandFg:fg());
+                p.setTextAlign(Paint.Align.CENTER);
+                Paint.FontMetrics fm=p.getFontMetrics();
+                cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);
+                x+=w;
+            }
+            p.setTypeface(Fonts.peek(getContext()));
+            cv.restore();
         }
-        p.setTypeface(Fonts.peek(getContext()));
-        cv.restore();
         p.setColor(skin.divider);
-        cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);
-        }
+        cv.drawRect(0,rowH-dp(1),W,rowH,p);
+    }
+    private boolean toolHit(float x,float y){
+        if(!compText.isEmpty()||listener==null)return false;
+        for(int i=0;i<toolRects.size()&&i<IDLE_TOOLS.length;i++)
+            if(toolRects.get(i).contains(x,y)){listener.onTool(IDLE_TOOLS[i][1]);return true;}
+        return false;
     }
     private boolean onTopTouch(int act,float x,float y){
         switch(act){
@@ -796,8 +807,9 @@ public class KeyboardView extends View{
                 if(!topDragged&&listener!=null){
                     boolean sylHit=false;
                     for(int i=0;i<sylRects.size();i++)
-                        if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(i);sylHit=true;break;}
+                        if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(sylRectIdx.get(i));sylHit=true;break;}
                     if(sylHit){}
+                    else if(toolHit(topDownX,topDownY)){}
                     else if(gearRect!=null&&gearRect.contains(topDownX,topDownY))listener.onTool("SETTINGS");
                     else if(layoutRect!=null&&layoutRect.contains(topDownX,topDownY))listener.onTool("LAYOUT");
                     else if(expandRect!=null&&expandRect.contains(topDownX,topDownY)){
