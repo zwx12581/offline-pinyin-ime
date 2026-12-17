@@ -4,7 +4,7 @@
 - **键盘内设置中心**：候选栏右侧新增 ⚙ 入口（布局菜单里也有「皮肤与设置」），点开可换皮肤、调键盘高度（85%–140% 固定高度，调好后窗口不再跳变）、开关深/浅色、震动、按键音、abc 英文联想、智能联想、自动标点、模糊音，全部立即生效、重启不丢。
 - **词库更新/模型升级开关**：设置中心与 App 设置页都有，默认开；只控制手动点「检查更新」时是否下载词库文件，绝不上传输入内容。语音模型随 App 版本升级。
 
-验证：桌面 SkinTest（默认跟随系统不变、6 款皮肤解析、文字/按键/候选对比度）及 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/ColdStart 回归全过；构建 versionCode 61，同签名覆盖安装保留词库/设置。未真机测试。
+验证：桌面 SkinTest（默认跟随系统不变、6 款皮肤解析、文字/按键/候选对比度）及 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/ColdStart 回归全过；构建 versionCode 62，同签名覆盖安装保留词库/设置。未真机测试。
 
 # v2.7.19 更新日志
 
