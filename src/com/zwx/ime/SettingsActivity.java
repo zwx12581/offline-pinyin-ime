@@ -40,6 +40,28 @@ public class SettingsActivity extends Activity{
         rg.check(sp.getInt("theme",0));
         rg.setOnCheckedChangeListener((g,id)->sp.edit().putInt("theme",id).apply());
         root.addView(rg);
+        // skins (v2.7.20): fixed color schemes; 0 = follow theme above
+        root.addView(label("键盘皮肤（选完重新打开键盘即生效，重启不丢）"));
+        RadioGroup skg=new RadioGroup(this); skg.setOrientation(RadioGroup.VERTICAL);
+        for(int i=0;i<Skin.NAMES.length;i++){
+            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            RadioButton rb=new RadioButton(this);rb.setText(Skin.NAMES[i]);rb.setId(300+i);
+            row.addView(rb);
+            Skin pal=i==0?Skin.LIGHT:Skin.SKINS[i-1];
+            for(int col:new int[]{pal.bg,pal.key,pal.func,pal.accent}){
+                android.view.View sw=new android.view.View(this);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(56,56);
+                lp.setMargins(10,6,0,6);sw.setLayoutParams(lp);
+                android.graphics.drawable.GradientDrawable gd=new android.graphics.drawable.GradientDrawable();
+                gd.setColor(col);gd.setCornerRadius(12);gd.setStroke(2,0xFFB8BDC9);
+                sw.setBackground(gd);row.addView(sw);
+            }
+            skg.addView(row);
+        }
+        skg.check(300+Prefs.skinId(this));
+        skg.setOnCheckedChangeListener((g,id)->Prefs.setSkinId(this,id-300));
+        root.addView(skg);
         // layout
         Switch nineSw=new Switch(this); nineSw.setText("默认9键九宫格（关=26键）");
         nineSw.setChecked(sp.getBoolean("nine",false));

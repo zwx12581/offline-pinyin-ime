@@ -33,6 +33,7 @@ public class KeyboardView extends View{
         default void onSyllableOption(String opt){}
     }
     public Listener listener;
+    public Skin skin=Skin.LIGHT;
     public boolean dark=false, nine=false, english=false, shift=false;
     // English caps: 0=lower, 1=temporary upper (one letter, then
     // auto back to lower), 2=caps lock (stays upper until tapped
@@ -308,11 +309,11 @@ public class KeyboardView extends View{
         swipePath.setLength(0);trail.clear();tracker.clear();
         stopRepeat();stopLong();
     }
-    private int bg(){return dark?0xFF17181C:0xFFECEEF3;}
-    private int keyBg(boolean func){return dark?(func?0xFF26282F:0xFF34373F):(func?0xFFD9DDE6:0xFFFFFFFF);}
-    private int fg(){return dark?0xFFF2F3F5:0xFF22242A;}
-    private int muted(){return dark?0xFF7C8089:0xFF9AA0AE;}
-    private int accent(){return 0xFF3B7DFF;}
+    private int bg(){return skin.bg;}
+    private int keyBg(boolean func){return func?skin.func:skin.key;}
+    private int fg(){return skin.fg;}
+    private int muted(){return skin.muted;}
+    private int accent(){return skin.accent;}
     protected void onMeasure(int w,int h){
         int width=MeasureSpec.getSize(w);
         float kh=width*0.122f;
@@ -583,13 +584,13 @@ public class KeyboardView extends View{
             if(clipLeft){cv.save();cv.clipRect(leftColRect);}
             if(clipSym){cv.save();cv.clipRect(symGridRect);}
             if(clipCat){cv.save();cv.clipRect(catColRect);}
-            p.setColor(send?accent():((i==pressed||leftPressed)?(dark?0xFF4A4E5A:0xFFC9D6F5)
-                :leftCur?(dark?0xFF2E3A55:0xFFDCE8FF):keyBg(func)));
+            p.setColor(send?accent():((i==pressed||leftPressed)?skin.pressed
+                :leftCur?skin.accentSoft:keyBg(func)));
             if(code.startsWith("SYLOPT")||code.startsWith("LEFTSYM:")){
                 // left pinyin column (screenshot): flat cells, one
                 // column, brighter divider line between rows
                 cv.drawRect(r,p);
-                p.setColor(dark?0xFF3A3D46:0xFFC6CBD8);
+                p.setColor(skin.divider);
                 cv.drawRect(r.left,r.bottom-dp(1),r.right,r.bottom,p);
             }else cv.drawRoundRect(r,dp(8),dp(8),p);
             p.setColor(send?0xFFFFFFFF:leftCur?accent():fg());
@@ -687,10 +688,10 @@ public class KeyboardView extends View{
                     cv.drawRoundRect(r,dp(8),dp(8),p);
                     p.setColor(0xFF1A1205);
                 }else if(i==selectedSyl){
-                    p.setColor(0xFF3B7DFF);
+                    p.setColor(accent());
                     cv.drawRoundRect(r,dp(8),dp(8),p);
                     p.setColor(0xFFFFFFFF);
-                }else p.setColor(dark?0xFFC9CDD6:0xFF444854);
+                }else p.setColor(skin.subFg);
                 cv.drawText(syls[i],r.centerX(),bubbleH/2-(fm.ascent+fm.descent)/2,p);
                 if(i<syls.length-1){
                     p.setColor(muted());
@@ -713,13 +714,13 @@ public class KeyboardView extends View{
         expandRect=new RectF(W-iconW,cy,W,cy+rowH);
         layoutRect=new RectF(W-iconW-layoutW,cy,W-iconW,cy+rowH);
         String icon=!compText.isEmpty()?"∨":(!topCands.isEmpty()?"✕":"⌄");
-        p.setColor(dark?0xFFC9CDD6:0xFF444854);
+        p.setColor(skin.subFg);
         p.setTextSize(fs(20));p.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics fm2=p.getFontMetrics();
         cv.drawText(icon,expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
-        p.setColor(dark?0xFF2E3A55:0xFFDCE8FF);
+        p.setColor(skin.accentSoft);
         cv.drawRoundRect(new RectF(layoutRect.left+dp(3),cy+dp(7),layoutRect.right-dp(3),cy+rowH-dp(7)),dp(8),dp(8),p);
-        p.setColor(0xFF3B7DFF);p.setTextSize(fs(13));
+        p.setColor(accent());p.setTextSize(fs(13));
         String layoutLabel=inputKind==1?"五笔▾":inputKind==2?"笔画▾":english?(nine?"中文9键":"中文26键"):(nine?"九宫格▾":"26键▾");
         cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
         float areaL=0, areaR=W-iconW-layoutW;
@@ -736,10 +737,10 @@ public class KeyboardView extends View{
             if(i==0&&!compText.isEmpty()){
                 // first candidate = whole sentence, highlighted pill
                 // (screenshot), others plain
-                p.setColor(dark?0xFF34373F:0xFFDCE8FF);
+                p.setColor(skin.firstCandBg);
                 cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(5),r.right-dp(4),cy+rowH-dp(5)),dp(10),dp(10),p);
             }
-            p.setColor(i==0&&!compText.isEmpty()?(dark?0xFFF2F3F5:0xFF1D4ED8):fg());
+            p.setColor(i==0&&!compText.isEmpty()?skin.firstCandFg:fg());
             p.setTextAlign(Paint.Align.CENTER);
             Paint.FontMetrics fm=p.getFontMetrics();
             cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);
@@ -747,7 +748,7 @@ public class KeyboardView extends View{
         }
         p.setTypeface(Fonts.peek(getContext()));
         cv.restore();
-        p.setColor(dark?0xFF26282F:0xFFD9DDE6);
+        p.setColor(skin.divider);
         cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);
         }
     }
@@ -912,17 +913,17 @@ public class KeyboardView extends View{
         p.setStyle(Paint.Style.FILL);
         p.setColor(dark?0x66000000:0x33000000);
         cv.drawRoundRect(new RectF(r.left,r.top+dp(3),r.right,r.bottom+dp(3)),dp(14),dp(14),p);
-        p.setColor(dark?0xFF2E313A:0xFFFFFFFF);
+        p.setColor(skin.panel);
         cv.drawRoundRect(r,dp(14),dp(14),p);
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));
-        p.setColor(dark?0xFF454A56:0xFFD5D9E2);
+        p.setColor(skin.panelStroke);
         cv.drawRoundRect(r,dp(14),dp(14),p);
         p.setStyle(Paint.Style.FILL);
         // pointer triangle under the digit cell (rightmost) toward the key
         float px=r.right-cell/2f;
         Path tri=new Path();
         tri.moveTo(px-dp(7),r.bottom-dp(1));tri.lineTo(px+dp(7),r.bottom-dp(1));tri.lineTo(px,r.bottom+dp(7));tri.close();
-        p.setColor(dark?0xFF2E313A:0xFFFFFFFF);
+        p.setColor(skin.panel);
         cv.drawPath(tri,p);
         // items: index 0 (digit) at the right end, symbols to its left
         p.setTextAlign(Paint.Align.CENTER);

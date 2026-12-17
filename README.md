@@ -27,6 +27,10 @@
 |---|---|---|---|
 | ![九宫格](docs/screenshots/nine-key.png) | ![26键](docs/screenshots/twenty-six-key.png) | ![漏字母纠错](docs/screenshots/typo-correction.png) | ![隐私本地存储](docs/screenshots/privacy-local.png) |
 
+![键盘皮肤](docs/screenshots/skins.png)
+
+*键盘皮肤（界面示意）：经典白 / 深空黑 / 护眼米 / 清新蓝 / 少女粉 / 石墨灰，设置里换，重启不丢；默认跟随系统深/浅色。*
+
 ## ✨ 功能 Features
 
 ### 核心联想
@@ -39,6 +43,7 @@
 - 滑行输入（26 键）、候选展开页、个人短语学习与前缀预测（纯本地）
 
 ### 键盘与输入方式
+- **6 款键盘皮肤**：经典白、深空黑（OLED 省电）、护眼米、清新蓝、少女粉、石墨灰，设置里带色块预览切换，永久保存；也可跟随系统深/浅色
 - **9 键九宫格 / 26 键**一键切换，经典布局配色（自绘素材）；符号 / 数字 / **计算器键盘**
 - **手写**：离线笔画模板匹配（3,996 常用字）；停笔自动上屏首选（可关、可调时）
 - **离线语音**：sherpa-onnx + SenseVoiceSmall int8 模型内置，完全离线，带标点
