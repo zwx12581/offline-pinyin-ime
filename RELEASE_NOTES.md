@@ -1,6 +1,7 @@
 # v2.7.17-rimeice 更新日志（雾凇词库版）
 
 - **漏字母整句纠错**：打一句话时某个音节不小心少打一个字母（26 键 xiang→xang、九宫格少按一键 94264→9264），后台按整句意思预测更正，意思正确的整句排候选第一（如 woxangni/woxianni→我想你、nihama→你好吗、九宫格 96926464→我想你），原样解读保留在后面，点选上屏、不强制替换。纠错带惩罚分，只有整句上下文明显更合理才置顶，打对的句子和简拼（996 谢谢你、947 中国人）不误改；整句通顺时不触发纠错计算，不拖慢快打。密码框不生成候选、不记录。
+- **abc 英文联想开关永久保存**：26 键底行 abc 打开英文联想后，重启手机/输入法仍保持，直到手动关掉（同步写入，关机不丢）。
 
 验证：桌面自测 data/CorrectionTest.java（漏字母/漏键纠错、误纠防护、简拼与拆音回归、快打性能）双版全过；Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit 回归全过。构建 versionCode 56，同签名覆盖安装保留词库/设置。未真机测试。
 APK 约 189MB（arm64-v8a，Android 8+），大头为离线语音模型 SenseVoiceSmall by FunAudioLLM/Alibaba Group。词库数据 GPL-3.0（rime-ice），见 NOTICE-rimeice.md。

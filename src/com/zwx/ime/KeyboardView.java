@@ -57,7 +57,7 @@ public class KeyboardView extends View{
     public boolean effectiveNine(){return nine&&!english&&inputKind==0;}
     public int inputKind=0; //0 pinyin 1 wubi 2 stroke
     public boolean assocOn=true; // 智能联想 toggle, state shown on the key
-    public boolean englishAssoc=false; // abc toggle: English word association (default off = letter by letter)
+    public boolean englishAssoc=false; // abc toggle: English word association, persisted via Prefs (default off = letter by letter)
     // Editor action of the current input field (EditorInfo.imeOptions
     // & IME_MASK_ACTION; 0 when IME_FLAG_NO_ENTER_ACTION / multiline).
     // Bottom-right key follows it: search field -> blue 搜索，
@@ -284,7 +284,8 @@ public class KeyboardView extends View{
         relayoutIfTopChanged(before);
     }
     public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));
-        symLock=c.getSharedPreferences("ime",0).getBoolean("symLock",false);}
+        symLock=c.getSharedPreferences("ime",0).getBoolean("symLock",false);
+        englishAssoc=Prefs.englishAssoc(c);}
     /** Clear transient touch/popup state (used on 9/26 layout switch so a
      *  stale pressed index/popup from the old layout can never be drawn
      *  or committed against the new key list). */
@@ -1124,7 +1125,8 @@ public class KeyboardView extends View{
                 else if(dc.equals("SYMLOCK")){symLock=!symLock;
                     getContext().getSharedPreferences("ime",0).edit().putBoolean("symLock",symLock).apply();
                     invalidate();}
-                else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;invalidate();
+                else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;
+                    Prefs.setEnglishAssoc(getContext(),englishAssoc);invalidate();
                     if(listener!=null)listener.onTool("ABCASSOC");}
                 else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
                     listener.onKey(dc);

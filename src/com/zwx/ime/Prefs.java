@@ -17,6 +17,16 @@ public class Prefs{
         int ms=sp(c).getInt("hwAutoDelayMs",2000);
         return Math.max(500,Math.min(4000,ms));
     }
+    /** abc key English-prediction toggle: permanent until the user
+     *  toggles it back. Written with commit() (synchronous) so a
+     *  reboot right after toggling cannot lose it; read on every
+     *  KeyboardView creation / IME init. Default off. */
+    public static boolean englishAssoc(Context c){
+        return sp(c).getBoolean("englishAssoc",false);
+    }
+    public static void setEnglishAssoc(Context c,boolean on){
+        sp(c).edit().putBoolean("englishAssoc",on).commit();
+    }
     public static boolean netEnabled(Context c){
         SharedPreferences s=sp(c);
         return s.contains("net")?s.getBoolean("net",true):true;
