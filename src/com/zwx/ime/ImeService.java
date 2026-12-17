@@ -2644,7 +2644,7 @@ public class ImeService extends InputMethodService{
         }
         setComp("正在听…松开空格或再点一下结束");
         voice.start(new Voice.Callback(){
-            public void onText(String t){ui.post(()->{setComp("");if(!t.isEmpty())commit(t);refreshCandidates();});}
+            public void onText(String t){ui.post(()->{setComp("");String c=VoiceAudio.personalCorrect(t,engine.userWordPinyin(),engine::pinyinOf);if(!c.isEmpty())commit(c);refreshCandidates();});}
             public void onError(String e){ui.post(()->setComp(e));}
         });
     }

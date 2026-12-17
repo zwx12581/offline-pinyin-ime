@@ -1,8 +1,9 @@
 # v2.7.21 更新日志
 
 - **修英文切回九宫格多一个空格**：打英文后点中/英返回九宫格，英文自动上屏时后面多一个没打的空格。根因：切换时走「提交首选候选」结算路径，而英文候选提交无条件补空格（为点选英文词续打下一词设计）。现只有用户主动按空格键、或点选英文候选时才补空格；切布局/中英/输入方式（布局菜单、手写、五笔/笔画）、回车、标点等结算上屏一律按打出的原样提交，不多加空格（顺带修英文后按句号变成「hello .」）。
+- **离线语音识别优化**：录音改走系统语音识别通道并开启设备降噪/自动增益/回声消除（有则开、全本地）；识别前裁剪首尾静音、安静语音自动增益归一；长语音（>25 秒）按停顿分段识别再拼接，不再整段一次解码；结果清理模型标记/多余空格/重复标点；你自己创建的词（如人名）会做同音纠正。语言锁定中文、数字 ITN 原已开启。模型仍为 SenseVoice-Small int8 全离线，不上传音频。未真机实测麦克风，效果以真机为准。
 
-验证：桌面 EnglishSwitchTest（打英文→切九宫格无尾空格、空格键/点选候选保留空格、各切换路径接线）及 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/Skin/ColdStart 回归全过；构建 versionCode 64，同签名覆盖安装保留词库/设置。未真机测试。
+验证：桌面 EnglishSwitchTest/VoiceAudioTest（打英文→切九宫格无尾空格、空格键/点选候选保留空格、各切换路径接线）及 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/Skin/ColdStart 回归全过；构建 versionCode 64，同签名覆盖安装保留词库/设置。未真机测试。
 
 # v2.7.20 更新日志
 
@@ -10,44 +11,45 @@
 - **键盘内设置中心**：候选栏右侧新增 ⚙ 入口（布局菜单里也有「皮肤与设置」），点开可换皮肤、调键盘高度（85%–140% 固定高度，调好后窗口不再跳变）、开关深/浅色、震动、按键音、abc 英文联想、智能联想、自动标点、模糊音，全部立即生效、重启不丢。
 - **词库更新/模型升级开关**：设置中心与 App 设置页都有，默认开；只控制手动点「检查更新」时是否下载词库文件，绝不上传输入内容。语音模型随 App 版本升级。
 
-验证：桌面 SkinTest（默认跟随系统不变、6 款皮肤解析、文字/按键/候选对比度）及 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/ColdStart 回归全过；构建 versionCode 62，同签名覆盖安装保留词库/设置。未真机测试。
+验证：桌面 SkinTest（默认跟随系统不变、6 款皮肤解析、文字/按键/候选对比度）及 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/ColdStart 回归全过；构建 versionCode 61，同签名覆盖安装保留词库/设置。未真机测试。
 
 # v2.7.19 更新日志
 
 - **修长按删除卡最后一个字母**：打一句话拼音后按住删除，删到最后一个字母时字母一直留在气泡里、松手才消失。根因：最后一个字母其实已删，但气泡清除走异步候选结果，长按重复每 25ms 刷新一次、不断把排队的清除结果作废，松手停止刷新后才清掉。现拼音删空时气泡与输入框 composing 立即同步清除；拼音删空后长按不再无谓刷新（边界保留：本次长按只删拼音、不吃已上屏文字，松手后再按才删已上屏）；松手时统一刷新一次联想行。点按删一个不变，九宫格/26 键一致。
 - **顺带修 composing 同步**：v2.7.18 的 composing 发送函数非空分支误写成递归调用，拼音实际上没有同步到宿主输入框；现恢复真正的 setComposingText（去重保留）。
 
-验证：桌面 DeleteEcho（含长按删空全序列新用例）/Touch/Correction/Jianpin/Phrase/Punct/SplitAudit/ColdStart 回归全过；构建 versionCode 60（雾凇版），同签名覆盖安装保留词库/设置。未真机测试。
+验证：桌面 DeleteEcho（含长按删空全序列新用例）/Touch/Correction/Jianpin/Phrase/Punct/SplitAudit/ColdStart 回归全过；构建 versionCode 59，同签名覆盖安装保留词库/设置。未真机测试。
 
 # v2.7.18 更新日志
 
 - **深挖键盘弹出/打字延迟（真机反馈 v2.7.17 仍卡，含 Muse App 输入框）**：①键盘高度固定，不再因拼音气泡出现/消失而改变 IME 窗口高度——此前每次开始/结束输入都触发宿主 App 重新布局，WebView 类宿主（Muse）会卡 1-2 秒甚至重启输入吃掉拼音；②输入视图缓存复用并在服务创建时预建，弹出只做挂载，不再整棵重建；③内置字体改为后台并行预解析，UI 线程永不解析字体，冷进程首开不卡；④宿主同字段 restartInput 时保留正在输入的拼音，不再清空；⑤拼音 composing 立即同步到输入框、相同内容不重复发送（减少与宿主的 IPC/重排）；⑥取光标前文本改为首帧后异步，慢宿主不堵键盘弹出；⑦绘制几何与候选宽度缓存，候选行只画可见部分（此前每帧重建全部按键几何、measure 全部最多 320 个候选）；⑧解码多条目缓存，同一编码不再重复跑整句 Viterbi；⑨冷启动词库解析提速、bigram 并行加载。代价：键盘闲置时也保留拼音行高度（约 26dp 空白），换取零窗口尺寸变化。日志（logcat OfflineIME）记录冷加载/视图构建耗时便于下次定位。
 
-验证：桌面 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/ColdStart 回归全过；构建 versionCode 58，同签名覆盖安装保留词库/设置。未真机测试。
+验证：桌面 Correction/Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit/ColdStart 回归全过；构建 versionCode 57，同签名覆盖安装保留词库/设置。未真机测试。
 
 # v2.7.17 更新日志
-# v2.7.17-rimeice 更新日志（雾凇词库版）
 
 - **漏字母整句纠错**：打一句话时某个音节不小心少打一个字母（26 键 xiang→xang、九宫格少按一键 94264→9264），后台按整句意思预测更正，意思正确的整句排候选第一（如 woxangni/woxianni→我想你、nihama→你好吗、九宫格 96926464→我想你），原样解读保留在后面，点选上屏、不强制替换。纠错带惩罚分，只有整句上下文明显更合理才置顶，打对的句子和简拼（996 谢谢你、947 中国人）不误改；整句通顺时不触发纠错计算，不拖慢快打。密码框不生成候选、不记录。
 - **修键盘弹出慢、拼音行迟迟不显示**：此前每次打开键盘都在主线程重解析内置字体（1-2 秒无响应），且九宫格拼音行要等整句解码完成才显示、冷启动时打完一句还空白。现字体只在设置里改了才重载；词库/索引优先加载预热；九宫格每按一键拼音行立即显示，候选随后跟上。
 - **abc 英文联想开关永久保存**：26 键底行 abc 打开英文联想后，重启手机/输入法仍保持，直到手动关掉（同步写入，关机不丢）。
 
-验证：桌面自测 data/CorrectionTest.java（漏字母/漏键纠错、误纠防护、简拼与拆音回归、快打性能）双版全过；Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit 回归全过。构建 versionCode 56，同签名覆盖安装保留词库/设置。未真机测试。
-APK 约 189MB（arm64-v8a，Android 8+），大头为离线语音模型 SenseVoiceSmall by FunAudioLLM/Alibaba Group。词库数据 GPL-3.0（rime-ice），见 NOTICE-rimeice.md。
+验证：桌面自测 data/CorrectionTest.java（漏字母/漏键纠错、误纠防护、简拼与拆音回归、快打性能）双版全过；Jianpin/Phrase/Punct/Touch/DeleteEcho/SplitAudit 回归全过。构建 versionCode 55，同签名覆盖安装保留词库/设置。未真机测试。
+APK 约 186MB（arm64-v8a，Android 8+），大头为离线语音模型 SenseVoiceSmall by FunAudioLLM/Alibaba Group。
+
+# v2.7.10 更新日志
 
 - **九宫格简拼（首字母）**：不用把拼音打全，每字只按首字母所在键即可。996 出「谢谢你」（第一）、64 你好、96 我们、947 中国人、75 时间/手机、99 现在/学习/谢谢。词库里所有多字词都能这样打（全词库首字母索引），不只是几个短语；3 字以上词简拼进前 30 候选约 99%，2 字词因九宫格只有 64 种两键组合、每组挤着几千个词，按词频排序、滚动查找。26 键简拼同步加强：xxn 谢谢你、nh 你好、zgr 中国人均靠前。
 - 全拼不受影响：64426 你好、94264 想/向、826 谈/弹排序不变（完整音节码不让简拼抢位）；个人词库、选错重选不变，简拼选词后不留残余拼音。气泡显示首字母串（如 x'x'n）。
 - 补常用词：中国人（此前词库缺失）等，代码内常用词表，两版一致、模型更新覆盖词库也不丢。
 
-验证：桌面自测 data/JianpinTest.java 双版全过（常用词 20 个双键盘全进前三、整句样本、个人词简拼、jieba 前 5000 词简拼覆盖率）；LexiconAudit 单字读音零遗漏与上版一致。构建 versionCode 49，同签名覆盖安装保留词库/设置。未真机测试。
-APK 约 180MB（arm64-v8a，Android 8+），大头为离线语音模型 SenseVoiceSmall by FunAudioLLM/Alibaba Group。词库数据 GPL-3.0（rime-ice），见 NOTICE-rimeice.md。
+验证：桌面自测 data/JianpinTest.java 双版全过（常用词 20 个双键盘全进前三、整句样本、个人词简拼、jieba 前 5000 词简拼覆盖率）；LexiconAudit 单字读音零遗漏与上版一致。构建 versionCode 48，同签名覆盖安装保留词库/设置。未真机测试。
+APK 约 178MB（arm64-v8a，Android 8+），大头为离线语音模型 SenseVoiceSmall by FunAudioLLM/Alibaba Group。
 
-# v2.7.9-rimeice 更新日志（雾凇词库版）
+# v2.7.9 更新日志
 
 - **长按删除一直删到删完**：点一次删一个不变；按住删除键连续删除，先删拼音、再删已上屏文字，跨句一直删到输入框删完为止，越按越快（间隔 90ms→25ms，步长 1→2→4 字）。此前长按只删当前句/拼音就停，看起来像长按没用。
 - **删除后不再自动选中前一个字**：此前点错字修改、删掉一个字后会自动选中前面的字，每删一个都要多点一次。现在删除后光标/选区回声一律不触发重选，只有自己主动点某个字才进入修改、高亮才出现。
 
-验证：构建 versionCode 48，同签名覆盖安装保留词库/设置。未真机测试。
+验证：构建 versionCode 47，同签名覆盖安装保留词库/设置。未真机测试。
 APK 约 178MB（arm64-v8a，Android 8+），大头为离线语音模型 SenseVoiceSmall by FunAudioLLM/Alibaba Group。
 
 # v2.7.7 更新日志
