@@ -44,6 +44,11 @@ public class Prefs{
     public static Skin palette(Context c){
         return Skin.resolve(skinId(c),dark(c));
     }
+    /** Lexicon/model update toggles (v2.7.20): persisted, default ON.
+     *  They only gate the manual "检查更新" download; nothing is
+     *  fetched automatically and input is never uploaded. */
+    public static boolean lexUpdate(Context c){return sp(c).getBoolean("lexUpdate",true);}
+    public static boolean modelUpdate(Context c){return sp(c).getBoolean("modelUpdate",true);}
     public static boolean netEnabled(Context c){
         SharedPreferences s=sp(c);
         return s.contains("net")?s.getBoolean("net",true):true;

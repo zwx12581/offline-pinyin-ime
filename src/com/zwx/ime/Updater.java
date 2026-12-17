@@ -52,6 +52,7 @@ public class Updater{
                     JSONObject f=files.getJSONObject(i);
                     String name=f.getString("name");
                     if(!ALLOWED.contains(name))throw new IOException("不允许的文件："+name);
+                    if(!Prefs.lexUpdate(ctx))continue; // 词库更新开关关：跳过词库类文件
                     downloadVerify(ctx,name,f.getString("url"),f.getString("sha256"));
                 }
                 sp.edit().putString("modelVersion",ver).apply();
