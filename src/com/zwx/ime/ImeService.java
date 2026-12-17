@@ -1543,7 +1543,7 @@ public class ImeService extends InputMethodService{
         card.setOnClickListener(v->{}); // consume taps inside the card
         String[][] items={
             {"九宫格拼音","9"},{"26键拼音","26"},{"五笔","WUBI"},
-            {"笔画","STROKE"},{"手写","HAND"},{"改错字","FIX"},{"高度调节","HEIGHT"}};
+            {"笔画","STROKE"},{"手写","HAND"},{"改错字","FIX"},{"高度调节","HEIGHT"},{"皮肤与设置","SETTINGS"}};
         for(int i=0;i<items.length;i++){
             String[] it=items[i];
             boolean cur=(it[1].equals("9")&&inputKind==0&&nine&&!english&&!handMode)
@@ -1567,6 +1567,7 @@ public class ImeService extends InputMethodService{
                     case "HAND": setHandMode(true);break;
                     case "FIX": showFixOverlay();break;
                     case "HEIGHT": showHeightOverlay();break;
+                    case "SETTINGS": showPanel("SETTINGS");break;
                 }
             });
             card.addView(tv,new LinearLayout.LayoutParams(-1,dp(32))); // tighter row spacing
@@ -1713,7 +1714,7 @@ public class ImeService extends InputMethodService{
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
                 int pct=70+prog;
-                Prefs.sp(ImeService.this).edit().putInt("kbHeight",pct).apply();
+                Prefs.sp(ImeService.this).edit().putInt("kbHeight",pct).commit();
                 label.setText("键盘高度："+pct+"%（拖动即时生效）");
                 if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
             }
@@ -1725,7 +1726,7 @@ public class ImeService extends InputMethodService{
         for(final int pct:new int[]{80,90,100,110,120,130}){
             TextView btn=chip(pct+"%",dark);
             btn.setOnClickListener(v->{
-                Prefs.sp(this).edit().putInt("kbHeight",pct).apply();
+                Prefs.sp(this).edit().putInt("kbHeight",pct).commit();
                 label.setText("键盘高度："+pct+"%（拖动即时生效）");bar.setProgress(pct-70);
                 if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
             });
@@ -1752,6 +1753,7 @@ public class ImeService extends InputMethodService{
         switch(name){
             case "EXPAND": panelExpand();break;
             case "HEIGHT": panelHeight();break;
+            case "SETTINGS": panelSettings();break;
             case "CLIP": panelClip();break;
             case "PHRASE": panelPhrase();break;
             case "EMOJI": panelEmoji();break;
@@ -2104,6 +2106,126 @@ public class ImeService extends InputMethodService{
         }else setComp("");
         refreshCandidates();
     }
+
+    /** In-IME settings hub (v2.7.20), reached via ⚙ on the candidate
+     *  bar or 皮肤与设置 in the layout dropdown. Skins, fixed keyboard
+     *  height, and the common toggles in one place; everything
+     *  persists with commit() and applies immediately. */
+    private void panelSettings(){
+        final SharedPreferences sp=Prefs.sp(this);
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(panelTitle("键盘皮肤（点选立即生效，重启不丢）"));
+        // skin chips, 4 per row, chip bg = skin key color
+        LinearLayout row=null;
+        for(int i=0;i<Skin.NAMES.length;i++){
+            if(i%4==0){row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);content.addView(row);}
+            final int id=i;
+            Skin pal=i==0?Skin.LIGHT:Skin.SKINS[i-1];
+            TextView tv=sans(new TextView(this));
+            tv.setText((Prefs.skinId(this)==i?"✓ ":"")+Skin.NAMES[i].replace("（深/浅色）",""));
+            tv.setTextSize(13);tv.setSingleLine(true);tv.setGravity(Gravity.CENTER);
+            tv.setTextColor(pal.fg);
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+            bg.setColor(Prefs.skinId(this)==i?pal.accentSoft:pal.key);
+            bg.setCornerRadius(dp(8));bg.setStroke(dp(Prefs.skinId(this)==i?2:1),
+                Prefs.skinId(this)==i?pal.accent:pal.divider);
+            tv.setBackground(bg);
+            tv.setOnClickListener(v->{
+                Prefs.setSkinId(this,id);
+                if(kb!=null){kb.skin=pal();kb.dark=kb.skin.dark;kb.invalidate();}
+                if(hw!=null){hw.skin=pal();hw.dark=hw.skin.dark;}
+                if(root!=null)root.setBackgroundColor(pal().bg);
+                openPanel="";showPanel("SETTINGS");
+            });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(38),1);
+            lp.setMargins(dp(3),dp(3),dp(3),dp(3));row.addView(tv,lp);
+        }
+        // height: fixed height, slider + presets (stable after change)
+        content.addView(panelTitle("键盘高度（固定高度，调好后不再跳变）"));
+        final TextView hLabel=panelTitle("当前高度："+sp.getInt("kbHeight",100)+"%");
+        content.addView(hLabel);
+        SeekBar bar=new SeekBar(this);bar.setMax(55);
+        bar.setProgress(Math.max(0,Math.min(55,sp.getInt("kbHeight",100)-85)));
+        bar.setPadding(dp(8),0,dp(8),0);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                int pct=85+prog;
+                sp.edit().putInt("kbHeight",pct).commit();
+                hLabel.setText("当前高度："+pct+"%");
+                if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        content.addView(bar,new LinearLayout.LayoutParams(-1,dp(28)));
+        // toggles
+        content.addView(panelTitle("常用开关（点按切换，立即生效）"));
+        addToggle(content,"深/浅色（跟随系统皮肤时）",
+            new String[]{"跟随系统","浅色","深色"}[sp.getInt("theme",0)],v->{
+                sp.edit().putInt("theme",(sp.getInt("theme",0)+1)%3).commit();
+                if(kb!=null){kb.skin=pal();kb.dark=kb.skin.dark;kb.invalidate();}
+                if(root!=null)root.setBackgroundColor(pal().bg);
+                openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"按键震动",sp.getInt("vib",40)>0?"开":"关",v->{
+            sp.edit().putInt("vib",sp.getInt("vib",40)>0?0:40).commit();
+            openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"按键音效",sp.getBoolean("sound",false)?"开":"关",v->{
+            sp.edit().putBoolean("sound",!sp.getBoolean("sound",false)).commit();
+            openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"abc 英文联想",Prefs.englishAssoc(this)?"开":"关",v->{
+            Prefs.setEnglishAssoc(this,!Prefs.englishAssoc(this));
+            if(kb!=null){kb.englishAssoc=Prefs.englishAssoc(this);kb.invalidate();}
+            openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"智能联想",assocOn?"开":"关",v->{onTool("ASSOC");
+            openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"整句自动标点",sp.getBoolean("autoPunct",true)?"开":"关",v->{
+            sp.edit().putBoolean("autoPunct",!sp.getBoolean("autoPunct",true)).commit();
+            openPanel="";showPanel("SETTINGS");});
+        String[][] fuzzies={{"fuzzyZCS","模糊音 平翘舌"},{"fuzzyNL","模糊音 n/l"},
+            {"fuzzyNasal","模糊音 前后鼻音"},{"fuzzyFH","模糊音 f/h"}};
+        boolean[] fdef={true,false,true,false};
+        for(int i=0;i<fuzzies.length;i++){
+            final String k=fuzzies[i][0];final boolean d=fdef[i];
+            addToggle(content,fuzzies[i][1],sp.getBoolean(k,d)?"开":"关",v->{
+                sp.edit().putBoolean(k,!sp.getBoolean(k,d)).commit();applyFuzzy();
+                openPanel="";showPanel("SETTINGS");});
+        }
+        // lexicon / model update toggles + manual check (download only)
+        content.addView(panelTitle("词库与模型更新（只下载，绝不上传输入内容）"));
+        addToggle(content,"词库更新（检查时下载词库文件）",Prefs.lexUpdate(this)?"开":"关",v->{
+            sp.edit().putBoolean("lexUpdate",!Prefs.lexUpdate(this)).commit();
+            openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"模型升级（语音模型随版本更新）",Prefs.modelUpdate(this)?"开":"关",v->{
+            sp.edit().putBoolean("modelUpdate",!Prefs.modelUpdate(this)).commit();
+            openPanel="";showPanel("SETTINGS");});
+        addToggle(content,"联网更新总开关",Prefs.netEnabled(this)?"开":"关",v->{
+            sp.edit().putBoolean("net",!Prefs.netEnabled(this)).commit();
+            openPanel="";showPanel("SETTINGS");});
+        final TextView updStatus=panelTitle("当前版本："+sp.getString("modelVersion",Updater.MODEL_VERSION));
+        content.addView(updStatus);
+        TextView check=chip("检查词库/模型更新",Prefs.dark(this));
+        check.setOnClickListener(v->{
+            updStatus.setText("检查中…");
+            Updater.check(this,st->ui.post(()->updStatus.setText(
+                st+(Prefs.modelUpdate(this)?"":"（模型升级开关关）"))));
+        });
+        LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-1,dp(38));
+        clp.setMargins(dp(6),dp(4),dp(6),dp(8));content.addView(check,clp);
+        panelBox.addView(panelScroll(content));
+        addCloseBtn();
+    }
+    private void addToggle(LinearLayout parent,String name,String state,View.OnClickListener fn){
+        LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView tv=sans(new TextView(this));tv.setText(name);tv.setTextSize(15);
+        tv.setTextColor(pal().fg);tv.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(tv,new LinearLayout.LayoutParams(0,dp(40),1));
+        TextView st=chip(state,Prefs.dark(this));
+        st.setOnClickListener(fn);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(96),dp(34));
+        lp.setMargins(dp(4),dp(3),dp(8),dp(3));row.addView(st,lp);
+        parent.addView(row);
+    }
     /** Keyboard height, adjustable right from the toolbar (live). */
     private void panelHeight(){
         panelBox.addView(panelTitle("键盘高度（拖动即时生效，9键/26键都适用）"));
@@ -2116,7 +2238,7 @@ public class ImeService extends InputMethodService{
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
                 int pct=70+prog;
-                Prefs.sp(ImeService.this).edit().putInt("kbHeight",pct).apply();
+                Prefs.sp(ImeService.this).edit().putInt("kbHeight",pct).commit();
                 label.setText("当前高度："+pct+"%");
                 if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
             }
@@ -2128,7 +2250,7 @@ public class ImeService extends InputMethodService{
         for(final int pct:new int[]{80,90,100,110,120,130}){
             TextView btn=chip(pct+"%",Prefs.dark(this));
             btn.setOnClickListener(v->{
-                Prefs.sp(this).edit().putInt("kbHeight",pct).apply();
+                Prefs.sp(this).edit().putInt("kbHeight",pct).commit();
                 label.setText("当前高度："+pct+"%");bar.setProgress(pct-70);
                 if(kb!=null){kb.heightScale=pct/100f;kb.requestLayout();kb.invalidate();}
             });
@@ -2260,7 +2382,7 @@ public class ImeService extends InputMethodService{
             case "EXPAND":
                 if(!openPanel.equals("EXPAND")){expandTab=0;expandSylIdx=0;expandFilter=null;expandSingle=false;}
                 showPanel(act);return;
-            case "CLIP": case "PHRASE": case "EMOJI": showPanel(act);return;
+            case "CLIP": case "PHRASE": case "EMOJI": case "SETTINGS": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
             case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
             case "GAME":

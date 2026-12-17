@@ -41,7 +41,7 @@ public class SettingsActivity extends Activity{
         rg.setOnCheckedChangeListener((g,id)->sp.edit().putInt("theme",id).apply());
         root.addView(rg);
         // skins (v2.7.20): fixed color schemes; 0 = follow theme above
-        root.addView(label("键盘皮肤（选完重新打开键盘即生效，重启不丢）"));
+        root.addView(label("键盘皮肤（选完重新打开键盘即生效，重启不丢；键盘候选栏右侧 ⚙ 也可换）"));
         RadioGroup skg=new RadioGroup(this); skg.setOrientation(RadioGroup.VERTICAL);
         for(int i=0;i<Skin.NAMES.length;i++){
             LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
@@ -127,6 +127,14 @@ public class SettingsActivity extends Activity{
         url.setHint("更新源清单URL（留空用 GitHub 官方源）");
         url.setText(sp.getString("updateUrl",""));
         root.addView(url);
+        Switch lexUp=new Switch(this); lexUp.setText("词库更新（检查更新时下载词库文件，只下载不上传）");
+        lexUp.setChecked(Prefs.lexUpdate(this));
+        lexUp.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("lexUpdate",c).commit());
+        root.addView(lexUp);
+        Switch modelUp=new Switch(this); modelUp.setText("模型升级（语音模型随 App 版本更新）");
+        modelUp.setChecked(Prefs.modelUpdate(this));
+        modelUp.setOnCheckedChangeListener((v,c)->sp.edit().putBoolean("modelUpdate",c).commit());
+        root.addView(modelUp);
         Button upd=new Button(this); upd.setText("检查模型更新");
         upd.setOnClickListener(v->{
             sp.edit().putString("updateUrl",url.getText().toString().trim()).apply();

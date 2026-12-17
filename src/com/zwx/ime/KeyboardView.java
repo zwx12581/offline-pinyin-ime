@@ -256,7 +256,7 @@ public class KeyboardView extends View{
     // selected-syllable pill and from normal composing pinyin
     private boolean compHighlightAll=false;
     public void setCompHighlightAll(boolean on){compHighlightAll=on;invalidate();}
-        private RectF expandRect=null, layoutRect=null;
+        private RectF expandRect=null, layoutRect=null, gearRect=null;
     private float candContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
     private float topDownX, topDownY, topDownScroll; private boolean topDragged;
@@ -710,9 +710,10 @@ public class KeyboardView extends View{
         // (input done) -> ⌄ hide keyboard (tap any input box to
         // bring it back). The old toolbar row is gone: its tools
         // live in Settings now, keyboard is one row shorter.
-        float iconW=dp(44), layoutW=dp(62);
+        float iconW=dp(44), layoutW=dp(62), gearW=dp(40);
         expandRect=new RectF(W-iconW,cy,W,cy+rowH);
         layoutRect=new RectF(W-iconW-layoutW,cy,W-iconW,cy+rowH);
+        gearRect=new RectF(W-iconW-layoutW-gearW,cy,W-iconW-layoutW,cy+rowH);
         String icon=!compText.isEmpty()?"∨":(!topCands.isEmpty()?"✕":"⌄");
         p.setColor(skin.subFg);
         p.setTextSize(fs(20));p.setTextAlign(Paint.Align.CENTER);
@@ -723,7 +724,10 @@ public class KeyboardView extends View{
         p.setColor(accent());p.setTextSize(fs(13));
         String layoutLabel=inputKind==1?"五笔▾":inputKind==2?"笔画▾":english?(nine?"中文9键":"中文26键"):(nine?"九宫格▾":"26键▾");
         cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
-        float areaL=0, areaR=W-iconW-layoutW;
+        // ⚙ settings hub entry (skins/height/toggles), always visible
+        p.setColor(skin.subFg);p.setTextSize(fs(19));
+        cv.drawText("⚙",gearRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
+        float areaL=0, areaR=W-iconW-layoutW-gearW;
         cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
         float x=areaL-candScrollX;
         for(int i=0;i<topCands.size();i++){
@@ -763,7 +767,7 @@ public class KeyboardView extends View{
                 float dx=topDownX-x;
                 if(Math.abs(dx)>dp(TouchLogic.CAND_DRAG_DP))topDragged=true;
                 if(topDragged){
-                    float areaW=getWidth()-dp(106);
+                    float areaW=getWidth()-dp(146);
                     float max=Math.max(0,candContentW-areaW+dp(20));
                     candScrollX=Math.max(0,Math.min(max,topDownScroll+dx));
                     invalidate();
@@ -776,6 +780,7 @@ public class KeyboardView extends View{
                     for(int i=0;i<sylRects.size();i++)
                         if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(i);sylHit=true;break;}
                     if(sylHit){}
+                    else if(gearRect!=null&&gearRect.contains(topDownX,topDownY))listener.onTool("SETTINGS");
                     else if(layoutRect!=null&&layoutRect.contains(topDownX,topDownY))listener.onTool("LAYOUT");
                     else if(expandRect!=null&&expandRect.contains(topDownX,topDownY)){
                         // ∨ expand while composing; ✕ clear association
