@@ -38,6 +38,15 @@ public class RankEvalTest{
       {"woxangni","我想你"}, // typo correction gate unchanged
     };
     for(String[] c:freq)eval(c[0],e.candidates(c[0],"",30),c[1]);
+    // exact typed match first, associations after (v2.7.23)
+    String[][] exact={
+      {"shezhi","设置"},{"shezhijiemian","设置界面"},{"shouji","手机"},
+      {"diannao","电脑"},{"xuexiao","学校"},{"gongsi","公司"},
+      {"pengyou","朋友"},{"jintian","今天"},{"mingtian","明天"},
+      {"wo","我"},{"ni","你"},{"hao","好"},
+    };
+    for(String[] c:exact)eval("exact-"+c[0],e.candidates(c[0],"",30),c[1]);
+    eval("exact9-shezhi",e.candidates9("743944","",30),"设置");
     // 9-key jianpin
     eval("996",e.candidates9("996","",30),"谢谢你");
     eval("947",e.candidates9("947","",30),"中国人");

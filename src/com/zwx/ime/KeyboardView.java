@@ -277,8 +277,12 @@ public class KeyboardView extends View{
     // the candidate row; idle with nothing shows only the toolbar
     // (hide/layout/height etc. must stay reachable).
     private boolean bubbleVisible(){return !compText.isEmpty();}
+    /** Keys start: typing two rows (22+44), idle one row (44) with
+     *  taller keys filling the same fixed total height. */
+    private float keysTopDp(){return compText.isEmpty()?44f:66f;}
+    private float toolScrollX=0;
     private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
-    public float topHeightDp(){return 48f;} // FIXED candidate bar only (v2.7.22): pinyin lives INSIDE it, no reserved blank row, no resize ever:
+    public float topHeightDp(){return 66f;} // FIXED total top reserve (v2.7.23): typing = pinyin row 22 + candidate row 44; idle = toolbar 44 + keys expand 22. Total never changes, no blank row, no resize ever:
     // toggling height on composing start/end resized the IME window,
     // forcing host-app relayout (WebView/RN hosts like Muse stalled
     // 1-2s and could restartInput mid-typing, 2026-12-17 v2.7.18)
@@ -334,9 +338,9 @@ public class KeyboardView extends View{
     private void build(){
         rects.clear();codes.clear();labels.clear();subs.clear();
         float W=getWidth(),pad=dp(6),gap=dp(6);
-        float kh=(getHeight()-dp(topHeightDp())-dp(12))/4f;
+        float kh=(getHeight()-dp(keysTopDp())-dp(12))/4f;
         if(mode==1){
-            float top=dp(topHeightDp())+dp(6);
+            float top=dp(keysTopDp())+dp(6);
             float catW=(W-pad*2)*0.18f;
             float gridX=pad+catW+gap, gridW=W-pad-gridX;
             float gridH=kh*3-gap;
@@ -386,13 +390,13 @@ public class KeyboardView extends View{
             String[] ops={"+","-","×","/"};
             float colH=kh*3-gap, opH=(colH-gap*3)/4f;
             for(int i=0;i<4;i++)
-                add(pad,dp(topHeightDp())+dp(6)+i*(opH+gap),kw,opH,ops[i],ops[i],"");
+                add(pad,dp(keysTopDp())+dp(6)+i*(opH+gap),kw,opH,ops[i],ops[i],"");
             for(int r=0;r<3;r++)for(int c=0;c<4;c++){
                 String t=grid[r][c];
-                add(pad+(c+1)*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,
+                add(pad+(c+1)*(kw+gap),dp(keysTopDp())+dp(6)+r*kh,kw,kh-gap,
                     t.equals("DEL")?"DEL":t,t.equals("DEL")?"⌫":t,"");
             }
-            float by=dp(topHeightDp())+dp(6)+3*kh, bh=kh-gap;
+            float by=dp(keysTopDp())+dp(6)+3*kh, bh=kh-gap;
             float u=(W-pad*2-gap*4)/10f, x=pad;
             String[][] bot={{"SYM","符号","1.6"},{"ABC","返回","1.6"},
                             {"0","0","1.8"},{"SPACE","空格","2.6"},{"ENTER",enterLabel(),"2.4"}};
@@ -407,7 +411,7 @@ public class KeyboardView extends View{
                 String t=grid[r][c];
                 String code=t.equals("DEL")?"DEL":t.equals("ABC")?"ABC":"CALC:"+t;
                 String label=t.equals("DEL")?"⌫":t.equals("ABC")?"返回":t.equals("C")?"清空":t;
-                add(pad+c*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,code,label,"");
+                add(pad+c*(kw+gap),dp(keysTopDp())+dp(6)+r*kh,kw,kh-gap,code,label,"");
             }
             return;
         }
@@ -424,7 +428,7 @@ public class KeyboardView extends View{
                 // One column, two modes, identical geometry: syllable
                 // options while composing, scrollable symbols when idle
                 // (first four = ，。？！). Always exactly 4 cells tall.
-                float colTop=dp(topHeightDp())+dp(6), colH=kh*3-gap;
+                float colTop=dp(keysTopDp())+dp(6), colH=kh*3-gap;
                 float ph=(colH-pgap*3)/4f;
                 leftColRect=new RectF(pad,colTop,pad+sideW,colTop+colH);
                 leftItemH=ph; leftStride=ph+pgap;
@@ -446,7 +450,7 @@ public class KeyboardView extends View{
             String[][] letters={{"@#","ABC","DEF"},{"GHI","JKL","MNO"},{"PQRS","TUV","WXYZ"}};
             for(int r=0;r<3;r++)for(int c=0;c<3;c++){
                 int digit=r*3+c+1;
-                float x=pad+sideW+gap+c*(midW+gap), y=dp(topHeightDp())+dp(6)+r*kh;
+                float x=pad+sideW+gap+c*(midW+gap), y=dp(keysTopDp())+dp(6)+r*kh;
                 if(r==0&&c==0) add(x,y,midW,kh-gap,"SYM","@#","1");
                 else add(x,y,midW,kh-gap,"9:"+digit,letters[r][c],""+digit);
             }
@@ -455,9 +459,9 @@ public class KeyboardView extends View{
             // 换行·搜索 spanning row 3 + bottom row, same width as
             // the column above it; bottom row stops left of it, so
             // 中/英 sits bottom-row right of 空格， left of 搜索.
-            add(rx,dp(topHeightDp())+dp(6),sideW,kh-gap,"DEL","⌫","");
-            add(rx,dp(topHeightDp())+dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
-            add(rx,dp(topHeightDp())+dp(6)+2*kh,sideW,2*kh-gap,"ENTER",enterLabel(),"");
+            add(rx,dp(keysTopDp())+dp(6),sideW,kh-gap,"DEL","⌫","");
+            add(rx,dp(keysTopDp())+dp(6)+kh,sideW,kh-gap,"CLEAR","清空","");
+            add(rx,dp(keysTopDp())+dp(6)+2*kh,sideW,2*kh-gap,"ENTER",enterLabel(),"");
             bottomRow(W,kh,pad,gap,sideW);
             return;
         }
@@ -466,9 +470,9 @@ public class KeyboardView extends View{
             String[][] sk={{"1","一 横"},{"2","丨 竖"},{"3","丿 撇"},{"4","丶 捺"},{"5","乙 折"}};
             float kw=(W-pad*2-gap*4)/5f;
             for(int r=0;r<2;r++)for(int c=0;c<5;c++){
-                if(r==0){add(pad+c*(kw+gap),dp(topHeightDp())+dp(6),kw,kh*1.6f-gap,"STROKE:"+sk[c][0],sk[c][1],"");}
+                if(r==0){add(pad+c*(kw+gap),dp(keysTopDp())+dp(6),kw,kh*1.6f-gap,"STROKE:"+sk[c][0],sk[c][1],"");}
             }
-            float y2=dp(topHeightDp())+dp(6)+kh*1.6f;
+            float y2=dp(keysTopDp())+dp(6)+kh*1.6f;
             add(pad,y2,kw*2+gap,kh*1.4f-gap,"DEL","⌫ 删除","");
             add(pad+2*(kw+gap),y2,kw*2+gap,kh*1.4f-gap,"CLEAR","清空","");
             add(pad+4*(kw+gap),y2,kw,kh*1.4f-gap,"ENTER",enterLabel(),"");
@@ -484,17 +488,17 @@ public class KeyboardView extends View{
             float x=pad+(10-row.length())*(kw+gap)/2f;
             if(r==2){
                 float sw=(W-pad*2-gap*8-kw*7)/2f;
-                add(pad,dp(topHeightDp())+dp(6)+2*kh,sw,kh-gap,"SHIFT",shiftState==2?"⇪":"⇧",shiftState==2?"锁":shiftState==1?"大写":"");
+                add(pad,dp(keysTopDp())+dp(6)+2*kh,sw,kh-gap,"SHIFT",shiftState==2?"⇪":"⇧",shiftState==2?"锁":shiftState==1?"大写":"");
                 x=pad+sw+gap;
                 for(int i=0;i<row.length();i++){
                     String ch=""+row.charAt(i);
-                    add(x+i*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,"");
+                    add(x+i*(kw+gap),dp(keysTopDp())+dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,"");
                 }
-                add(W-pad-sw,dp(topHeightDp())+dp(6)+2*kh,sw,kh-gap,"DEL","⌫","");
+                add(W-pad-sw,dp(keysTopDp())+dp(6)+2*kh,sw,kh-gap,"DEL","⌫","");
             }else{
                 for(int i=0;i<row.length();i++){
                     String ch=""+row.charAt(i);
-                    add(x+i*(kw+gap),dp(topHeightDp())+dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,
+                    add(x+i*(kw+gap),dp(keysTopDp())+dp(6)+r*kh,kw,kh-gap,ch,shift?ch.toUpperCase():ch,
                         r==0?""+digits.charAt(i):"");
                 }
             }
@@ -504,7 +508,7 @@ public class KeyboardView extends View{
     /** Baidu bottom row: 符号 | 123 | 空格(English) | 中/英 | 换行.
      *  In 9-key the enter key already occupies the right column (sideW>0). */
     private void bottomRow(float W,float kh,float pad,float gap,float sideW){
-        float y=dp(topHeightDp())+dp(6)+3*kh, h=kh-gap;
+        float y=dp(keysTopDp())+dp(6)+3*kh, h=kh-gap;
         if(mode==4){
             float u=(W-pad*2-gap*4)/10f, x=pad;
             String[][] keys={{"GAME_EXIT","退出游戏","1.8"},{"SPACE","空格","3.6"},{"VOICE","语音","1.1"},{"LANG",english?"EN":"中/英","1.4"},{"ENTER","发送","2.1"}};
@@ -537,7 +541,7 @@ public class KeyboardView extends View{
         for(String[] k:keys){
             if(sideW>0&&k[0].equals("ENTER"))continue; // tall enter already placed
             float w=u*Float.parseFloat(k[2]);
-            add(x,y,w,h,k[0],k[1],k[0].equals("ASSOC")?(assocOn?"开":"关"):k[0].equals("SPACE")?"🎤":"");
+            add(x,y,w,h,k[0],k[1],k[0].equals("ASSOC")?(assocOn?"开":"关"):k[0].equals("SPACE")?"语音":"");
             x+=w+gap;
         }
     }
@@ -550,7 +554,7 @@ public class KeyboardView extends View{
     private long buildKey=Long.MIN_VALUE;
     private long computeBuildKey(){
         long k=getWidth()*1000003L+getHeight();
-        k=k*31+mode; k=k*31+(nine?1:0); k=k*31+(english?1:0);
+        k=k*31+mode; k=k*31+(nine?1:0); k=k*31+(compText.isEmpty()?0:1); k=k*31+(english?1:0);
         k=k*31+inputKind; k=k*31+imeAction; k=k*31+(shift?1:0);
         k=k*31+(assocOn?1:0); k=k*31+(englishAssoc?1:0);
         k=k*31+Float.floatToIntBits(heightScale);
@@ -602,6 +606,9 @@ public class KeyboardView extends View{
                 cv.drawRect(r,p);
                 p.setColor(skin.divider);
                 cv.drawRect(r.left,r.bottom-dp(1),r.right,r.bottom,p);
+            }else if(i==pressed){
+                float ix=r.width()*0.02f, iy=r.height()*0.02f;
+                cv.drawRoundRect(new RectF(r.left+ix,r.top+iy,r.right-ix,r.bottom-iy),dp(7),dp(7),p);
             }else cv.drawRoundRect(r,dp(8),dp(8),p);
             if(code.equals("ENTER")&&i==pressed){
                 float pr=enterHold.progress(System.currentTimeMillis());
@@ -686,88 +693,95 @@ public class KeyboardView extends View{
         return new RectF(left,top,left+w,top+h);
     }
 
-    /** Top strip (v2.7.22): ONE fixed 48dp candidate bar. Composing
-     *  pinyin sits in a left segment of the same bar (syllables
-     *  tappable, long sentences truncate head / show tail), idle
-     *  shows association candidates or tool shortcuts. Total height
-     *  never changes between idle/typing -> zero host relayout,
-     *  no blank reserved row, keyboard one row shorter. */
+    /** Top strip (v2.7.23, user preference restored): typing shows
+     *  TWO rows -- small pinyin on top (22dp, syllables tappable),
+     *  candidates below (44dp). Idle shows ONE 44dp toolbar/
+     *  association row and the keys expand to fill the same fixed
+     *  total height: no blank row, window never resizes, host
+     *  never relayouts (Muse lag fix preserved). Right cluster
+     *  (gear / layout / collapse) tightened per user screenshot. */
     private void drawTop(Canvas cv){
-        float W=getWidth(), rowH=dp(48), cy=0;
+        float W=getWidth();
+        boolean typing=!compText.isEmpty();
+        float rowH=dp(44), cy=typing?dp(22):0; // candidate/toolbar row
         candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
-        float iconW=dp(44), layoutW=dp(62), gearW=dp(40);
+        float iconW=dp(34), layoutW=dp(56), gearW=dp(34);
         expandRect=new RectF(W-iconW,cy,W,cy+rowH);
         layoutRect=new RectF(W-iconW-layoutW,cy,W-iconW,cy+rowH);
         gearRect=new RectF(W-iconW-layoutW-gearW,cy,W-iconW-layoutW,cy+rowH);
         float areaR=W-iconW-layoutW-gearW;
-        // --- pinyin segment (composing) ---
-        float segW=0;
-        if(!compText.isEmpty()){
+        // --- pinyin row (typing only, small text above candidates) ---
+        if(typing){
             String[] syls=compText.split("'");
             p.setTextSize(fs(13));p.setTextAlign(Paint.Align.CENTER);
             float[] ws=new float[syls.length]; float need=dp(14);
             for(int i=0;i<syls.length;i++){ws[i]=p.measureText(syls[i])+dp(9);need+=ws[i];}
-            segW=Math.max(dp(56),Math.min(need,Math.min(W*0.38f,areaR-dp(120))));
-            // show tail syllables that fit; head truncated with …
-            float avail=segW-dp(12); int start=syls.length; float acc=0;
+            float avail=W-dp(16); int start=syls.length; float acc=0;
             while(start>0&&acc+ws[start-1]<=avail){acc+=ws[start-1];start--;}
-            if(start==syls.length)start=syls.length-1; // always show last
+            if(start==syls.length)start=syls.length-1;
             Paint.FontMetrics fm=p.getFontMetrics();
-            float sx=dp(6);
-            if(start>0){p.setColor(muted());cv.drawText("…",sx+dp(4),rowH/2-(fm.ascent+fm.descent)/2,p);sx+=dp(10);}
+            float sx=dp(6), py=dp(11);
+            if(start>0){p.setColor(muted());cv.drawText("\u2026",sx+dp(4),py-(fm.ascent+fm.descent)/2,p);sx+=dp(10);}
             for(int i=start;i<syls.length;i++){
-                RectF r=new RectF(sx,dp(9),sx+ws[i],rowH-dp(9));
+                RectF r=new RectF(sx,dp(2),sx+ws[i],dp(20));
                 sylRects.add(r); sylRectIdx.add(i);
-                if(compHighlightAll){p.setColor(0xFFF59E0B);cv.drawRoundRect(r,dp(8),dp(8),p);p.setColor(0xFF1A1205);}
-                else if(i==selectedSyl){p.setColor(accent());cv.drawRoundRect(r,dp(8),dp(8),p);p.setColor(0xFFFFFFFF);}
+                if(compHighlightAll){p.setColor(0xFFF59E0B);cv.drawRoundRect(r,dp(7),dp(7),p);p.setColor(0xFF1A1205);}
+                else if(i==selectedSyl){p.setColor(accent());cv.drawRoundRect(r,dp(7),dp(7),p);p.setColor(0xFFFFFFFF);}
                 else p.setColor(skin.subFg);
-                cv.drawText(syls[i],r.centerX(),rowH/2-(fm.ascent+fm.descent)/2,p);
-                if(i<syls.length-1){p.setColor(muted());cv.drawText("'",r.right,rowH/2-(fm.ascent+fm.descent)/2,p);}
+                cv.drawText(syls[i],r.centerX(),py-(fm.ascent+fm.descent)/2,p);
+                if(i<syls.length-1){p.setColor(muted());cv.drawText("'",r.right,py-(fm.ascent+fm.descent)/2,p);}
                 sx+=ws[i];
             }
-            p.setColor(skin.divider);cv.drawRect(segW-dp(1),dp(8),segW,rowH-dp(8),p);
         }
-        // --- right controls ---
-        String icon=!compText.isEmpty()?"∨":(!topCands.isEmpty()?"✕":"⌄");
-        p.setColor(skin.subFg);p.setTextSize(fs(20));p.setTextAlign(Paint.Align.CENTER);
+        // --- right controls (tight cluster) ---
+        String icon=typing?"\u2228":(!topCands.isEmpty()?"\u2715":"\u2304");
+        p.setColor(skin.subFg);p.setTextSize(fs(19));p.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics fm2=p.getFontMetrics();
-        cv.drawText(icon,expandRect.centerX(),rowH/2-(fm2.ascent+fm2.descent)/2,p);
+        cv.drawText(icon,expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
         p.setColor(skin.accentSoft);
-        cv.drawRoundRect(new RectF(layoutRect.left+dp(3),dp(7),layoutRect.right-dp(3),rowH-dp(7)),dp(8),dp(8),p);
-        p.setColor(accent());p.setTextSize(fs(13));
-        String layoutLabel=inputKind==1?"五笔▾":inputKind==2?"笔画▾":english?(nine?"中文9键":"中文26键"):(nine?"九宫格▾":"26键▾");
-        cv.drawText(layoutLabel,layoutRect.centerX(),rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
-        p.setColor(skin.subFg);p.setTextSize(fs(19));
-        cv.drawText("⚙",gearRect.centerX(),rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
+        cv.drawRoundRect(new RectF(layoutRect.left+dp(2),cy+dp(6),layoutRect.right-dp(2),cy+rowH-dp(6)),dp(8),dp(8),p);
+        p.setColor(accent());p.setTextSize(fs(12.5f));
+        String layoutLabel=inputKind==1?"\u4e94\u7b14\u25be":inputKind==2?"\u7b14\u753b\u25be":english?(nine?"\u4e2d\u65879\u952e":"\u4e2d\u658726\u952e"):(nine?"\u4e5d\u5bab\u683c\u25be":"26\u952e\u25be");
+        cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
+        p.setColor(skin.subFg);p.setTextSize(fs(18));
+        cv.drawText("\u2699",gearRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
         // --- candidates, or idle tool shortcuts when row empty ---
-        if(compText.isEmpty()&&topCands.isEmpty()){
-            float tw=areaR/IDLE_TOOLS.length;
+        if(!typing&&topCands.isEmpty()){
+            // measured cells + horizontal scroll: labels never overlap
             p.setTextSize(fs(13));p.setTypeface(Fonts.peek(getContext()));
             Paint.FontMetrics tfm=p.getFontMetrics();
+            float[] tws=new float[IDLE_TOOLS.length]; float total=0;
+            for(int i=0;i<IDLE_TOOLS.length;i++){tws[i]=p.measureText(IDLE_TOOLS[i][0])+dp(22);total+=tws[i];}
+            toolScrollX=Math.max(0,Math.min(Math.max(0,total-areaR),toolScrollX));
+            cv.save();cv.clipRect(0,cy,areaR,cy+rowH);
+            float x=-toolScrollX;
             for(int i=0;i<IDLE_TOOLS.length;i++){
-                RectF r=new RectF(i*tw,0,(i+1)*tw,rowH);
+                RectF r=new RectF(x,cy,x+tws[i],cy+rowH);
                 toolRects.add(r);
-                p.setColor(skin.subFg);
-                cv.drawText(IDLE_TOOLS[i][0],r.centerX(),rowH/2-(tfm.ascent+tfm.descent)/2,p);
+                if(r.right>0&&r.left<areaR){
+                    p.setColor(skin.subFg);
+                    cv.drawText(IDLE_TOOLS[i][0],r.centerX(),cy+rowH/2-(tfm.ascent+tfm.descent)/2,p);
+                }
+                x+=tws[i];
             }
+            cv.restore();
         }else{
-            float areaL=segW;
-            cv.save();cv.clipRect(areaL,cy,areaR,cy+rowH);
-            float x=areaL-candScrollX;
+            cv.save();cv.clipRect(0,cy,areaR,cy+rowH);
+            float x=-candScrollX;
             for(int i=0;i<topCands.size();i++){
                 String c=topCands.get(i);
                 float w=(candWidths!=null&&i<candWidths.length)?candWidths[i]:dp(60);
                 RectF r=new RectF(x,cy,x+w,cy+rowH);
                 candRects.add(r);
-                if(r.right<areaL||r.left>areaR){x+=w;continue;}
+                if(r.right<0||r.left>areaR){x+=w;continue;}
                 p.setTextSize(fs(19));
                 p.setTypeface(i==0?Fonts.boldPeek(getContext()):Fonts.peek(getContext()));
-                if(i==0&&!compText.isEmpty()){
+                if(i==0&&typing){
                     p.setColor(skin.firstCandBg);
-                    cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(5),r.right-dp(4),cy+rowH-dp(5)),dp(10),dp(10),p);
+                    cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(4),r.right-dp(4),cy+rowH-dp(4)),dp(10),dp(10),p);
                 }
-                p.setColor(i==0&&!compText.isEmpty()?skin.firstCandFg:fg());
+                p.setColor(i==0&&typing?skin.firstCandFg:fg());
                 p.setTextAlign(Paint.Align.CENTER);
                 Paint.FontMetrics fm=p.getFontMetrics();
                 cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);
@@ -777,7 +791,7 @@ public class KeyboardView extends View{
             cv.restore();
         }
         p.setColor(skin.divider);
-        cv.drawRect(0,rowH-dp(1),W,rowH,p);
+        cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);
     }
     private boolean toolHit(float x,float y){
         if(!compText.isEmpty()||listener==null)return false;
@@ -790,15 +804,19 @@ public class KeyboardView extends View{
             case MotionEvent.ACTION_DOWN:
                 topTouch=1; topDownX=x; topDownY=y; topDragged=false;
                 if(listener!=null)listener.onKeyDownFeedback();
-                topDownScroll=candScrollX;
+                topDownScroll=(compText.isEmpty()&&topCands.isEmpty())?toolScrollX:candScrollX;
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dx=topDownX-x;
                 if(Math.abs(dx)>dp(TouchLogic.CAND_DRAG_DP))topDragged=true;
                 if(topDragged){
-                    float areaW=getWidth()-dp(146);
-                    float max=Math.max(0,candContentW-areaW+dp(20));
-                    candScrollX=Math.max(0,Math.min(max,topDownScroll+dx));
+                    float areaW=getWidth()-dp(124);
+                    if(compText.isEmpty()&&topCands.isEmpty()){
+                        toolScrollX=Math.max(0,topDownScroll+dx); // clamped in drawTop
+                    }else{
+                        float max=Math.max(0,candContentW-areaW+dp(20));
+                        candScrollX=Math.max(0,Math.min(max,topDownScroll+dx));
+                    }
                     invalidate();
                 }
                 return true;
@@ -1049,7 +1067,7 @@ public class KeyboardView extends View{
         return super.onTouchEvent(e);
     }
     private int regionAt(float x,float y){
-        if(y<dp(topHeightDp()))return TouchLogic.R_TOP;
+        if(y<dp(keysTopDp()))return TouchLogic.R_TOP;
         if(mode==1&&catColRect!=null&&catColRect.contains(x,y))return TouchLogic.R_CAT;
         if(mode==1&&symGridRect!=null&&symGridRect.contains(x,y))return TouchLogic.R_SYM;
         if(effectiveNine()&&mode==0&&leftColRect!=null&&leftColRect.contains(x,y))
