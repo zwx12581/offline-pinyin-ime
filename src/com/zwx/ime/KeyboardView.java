@@ -31,6 +31,8 @@ public class KeyboardView extends View{
         default void onExpand(){}
         default void onSyllable(int index){}
         default void onSyllableOption(String opt){}
+        /** Tap on the pinyin line: letter-level cursor position. */
+        default void onPinyinCursor(int letterPos){}
     }
     public Listener listener;
     public Skin skin=Skin.LIGHT;
@@ -202,6 +204,20 @@ public class KeyboardView extends View{
     // hiding pinyin, candidates and the 9/26-key switch. Canvas drawing
     // uses the exact path that renders the keys, so it cannot vanish.)
     private String compText="";
+    // Pinyin-line edit mode (v2.7.26): tap the small pinyin row ->
+    // it enlarges to normal candidate size with a letter cursor;
+    // tap anywhere in it to move the cursor; typing inserts there,
+    // delete removes the letter before it. pyCursor is a LETTER
+    // index (separators excluded). Bounds/row bottom are recorded
+    // during drawTop for tap hit-testing.
+    private boolean pyEdit=false;
+    private int pyCursor=-1;
+    private float[] pyBounds=null;
+    private float pyRowBottom=0;
+    public void setPinyinEdit(boolean on,int cursor){
+        pyEdit=on;pyCursor=cursor;invalidate();
+    }
+    public boolean pinyinEdit(){return pyEdit;}
     private List<String> topCands=new ArrayList<>();
     private boolean handTop=false;
     private float candScrollX=0;
@@ -294,11 +310,15 @@ public class KeyboardView extends View{
     }
     public void setCompText(String t){
         compText=t==null?"":t;
+        if(compText.isEmpty()){pyEdit=false;pyCursor=-1;}
+        else if(pyEdit)pyCursor=PinyinEdit.clampPos(pyCursor,PinyinEdit.letterCount(compText));
         invalidate();
     }
     private float[] candWidths=null; // measured once per candidate list, not per frame
     public void setCandidates(String comp,List<String> cands,boolean hand){
         compText=comp==null?"":comp; topCands=cands==null?new ArrayList<>():new ArrayList<>(cands); handTop=hand;
+        if(compText.isEmpty()){pyEdit=false;pyCursor=-1;}
+        else if(pyEdit)pyCursor=PinyinEdit.clampPos(pyCursor,PinyinEdit.letterCount(compText));
         candScrollX=0;
         candWidths=new float[topCands.size()];
         float total=0;
@@ -695,6 +715,60 @@ public class KeyboardView extends View{
         return new RectF(left,top,left+w,top+h);
     }
 
+    /** Enlarged pinyin edit row (v2.7.26): normal-size letters
+     *  (17sp, not enlarged), syllable separators muted,
+     *  accent cursor at pyCursor, horizontally scrolled so the
+     *  cursor stays visible on long sentences. Records letter
+     *  boundaries in pyBounds for tap-to-move-cursor. */
+    private void drawPinyinEdit(Canvas cv,float W,float S,float rowBottom){
+        String[] syls=compText.split("'");
+        int letters=PinyinEdit.letterCount(compText);
+        int cursor=PinyinEdit.clampPos(pyCursor<0?letters:pyCursor,letters);
+        pyCursor=cursor;
+        p.setTextSize(fs(17));p.setTextAlign(Paint.Align.LEFT);
+        p.setTypeface(Fonts.peek(getContext()));
+        float sepW=p.measureText("'");
+        float[] sylW=new float[syls.length];
+        float total=dp(16);
+        for(int i=0;i<syls.length;i++){sylW[i]=p.measureText(syls[i]);total+=sylW[i]+(i<syls.length-1?sepW:0);}
+        // raw (unscrolled) boundary x per letter, then shift so
+        // the cursor is comfortably inside the row
+        float[] raw=new float[letters+1];
+        float x=dp(8);int li=0;
+        for(int i=0;i<syls.length;i++){
+            for(int j=0;j<syls[i].length();j++){
+                raw[li]=x+p.measureText(syls[i].substring(0,j));li++;
+            }
+            raw[li]=x+sylW[i];
+            x+=sylW[i]+(i<syls.length-1?sepW:0);
+        }
+        float avail=W-dp(8);
+        float shift=0;
+        if(total>avail){
+            shift=Math.max(0,Math.min(total-avail,raw[cursor]-avail*0.65f));
+        }
+        pyBounds=new float[letters+1];
+        for(int i=0;i<=letters;i++)pyBounds[i]=raw[i]-shift;
+        // editing pill background
+        p.setColor(skin.accentSoft);
+        cv.drawRoundRect(new RectF(dp(4),dp(3*S),W-dp(4),rowBottom-dp(3*S)),dp(9),dp(9),p);
+        Paint.FontMetrics fm=p.getFontMetrics();
+        float base=rowBottom/2-(fm.ascent+fm.descent)/2;
+        cv.save();cv.clipRect(dp(4),0,W-dp(4),rowBottom);
+        float dx=dp(8)-shift;
+        for(int i=0;i<syls.length;i++){
+            p.setColor(fg());
+            cv.drawText(syls[i],dx,base,p);
+            dx+=sylW[i];
+            if(i<syls.length-1){p.setColor(muted());cv.drawText("'",dx,base,p);dx+=sepW;}
+        }
+        // cursor
+        float cx=pyBounds[cursor];
+        p.setColor(accent());
+        cv.drawRoundRect(new RectF(cx-dp(1.2f),dp(6*S),cx+dp(1.2f),rowBottom-dp(6*S)),dp(1.2f),dp(1.2f),p);
+        cv.restore();
+        p.setTextAlign(Paint.Align.CENTER);
+    }
     /** Top strip (v2.7.23, user preference restored): typing shows
      *  TWO rows -- small pinyin on top (22dp, syllables tappable),
      *  candidates below (44dp). Idle shows ONE 44dp toolbar/
@@ -706,6 +780,12 @@ public class KeyboardView extends View{
         float W=getWidth();
         boolean typing=!compText.isEmpty();
         float S=layoutScale(); float rowH=dp(KeyboardGeometry.candRowHeightDp(S)), cy=dp(KeyboardGeometry.candRowTopDp(S,typing)); // idle centred in fixed strip
+        // pinyin edit mode: pinyin row 22->28dp (NORMAL font size,
+        // letters + cursor), candidate row shrinks inside the SAME
+        // fixed 66dp strip -- keys never move, window never resizes
+        boolean pyEd=typing&&pyEdit;
+        if(pyEd){cy=dp(28*S);rowH=dp(38*S);}
+        pyRowBottom=typing?cy:0;
         candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
         float iconW=dp(34), layoutW=dp(56), gearW=dp(34);
@@ -713,8 +793,11 @@ public class KeyboardView extends View{
         layoutRect=new RectF(W-iconW-layoutW,cy,W-iconW,cy+rowH);
         gearRect=new RectF(W-iconW-layoutW-gearW,cy,W-iconW-layoutW,cy+rowH);
         float areaR=W-iconW-layoutW-gearW;
-        // --- pinyin row (typing only, small text above candidates) ---
-        if(typing){
+        // --- pinyin row (typing only, small text above candidates;
+        // tap it -> enlarged edit row with letter cursor, v2.7.26) ---
+        if(pyEd){
+            drawPinyinEdit(cv,W,S,cy);
+        }else if(typing){
             String[] syls=compText.split("'");
             p.setTextSize(fs(13));p.setTextAlign(Paint.Align.CENTER);
             float[] ws=new float[syls.length]; float need=dp(14);
@@ -724,9 +807,23 @@ public class KeyboardView extends View{
             if(start==syls.length)start=syls.length-1;
             Paint.FontMetrics fm=p.getFontMetrics();
             float sx=dp(6), py=dp(11*S);
+            // letter boundaries for tap-to-edit cursor placement;
+            // hidden head syllables collapse to the left edge
+            int totalLetters=PinyinEdit.letterCount(compText);
+            pyBounds=new float[totalLetters+1];
+            int hidden=0;for(int i=0;i<start;i++)hidden+=syls[i].length();
             if(start>0){p.setColor(muted());cv.drawText("\u2026",sx+dp(4),py-(fm.ascent+fm.descent)/2,p);sx+=dp(10);}
+            for(int i=0;i<=hidden;i++)pyBounds[i]=sx;
+            int letterIdx=hidden;
             for(int i=start;i<syls.length;i++){
                 RectF r=new RectF(sx,dp(2*S),sx+ws[i],dp(20*S));
+                float textW=p.measureText(syls[i]);
+                float tx=r.centerX()-textW/2;
+                for(int j=0;j<syls[i].length();j++){
+                    pyBounds[letterIdx]=tx+p.measureText(syls[i].substring(0,j));
+                    letterIdx++;
+                }
+                pyBounds[letterIdx]=tx+textW;
                 sylRects.add(r); sylRectIdx.add(i);
                 if(compHighlightAll){p.setColor(0xFFF59E0B);cv.drawRoundRect(r,dp(7),dp(7),p);p.setColor(0xFF1A1205);}
                 else if(i==selectedSyl){p.setColor(accent());cv.drawRoundRect(r,dp(7),dp(7),p);p.setColor(0xFFFFFFFF);}
@@ -810,6 +907,13 @@ public class KeyboardView extends View{
                 return true;
             case MotionEvent.ACTION_MOVE:{
                 float dx=topDownX-x;
+                if(pyEdit&&!compText.isEmpty()&&topDownY<pyRowBottom&&pyBounds!=null){
+                    // drag along the pinyin line slides the cursor
+                    int pos=PinyinEdit.posForX(pyBounds,x);
+                    if(pos!=pyCursor){pyCursor=pos;invalidate();
+                        if(listener!=null)listener.onPinyinCursor(pos);}
+                    return true;
+                }
                 if(Math.abs(dx)>dp(TouchLogic.CAND_DRAG_DP))topDragged=true;
                 if(topDragged){
                     float areaW=getWidth()-dp(124);
@@ -825,6 +929,14 @@ public class KeyboardView extends View{
             }
             case MotionEvent.ACTION_UP:
                 if(!topDragged&&listener!=null){
+                    // tap pinyin line: enter edit mode (normal font
+                    // size + letter cursor) / move cursor to tap
+                    if(!compText.isEmpty()&&topDownY<pyRowBottom&&pyBounds!=null){
+                        int pos=PinyinEdit.posForX(pyBounds,topDownX);
+                        pyEdit=true;pyCursor=pos;invalidate();
+                        listener.onPinyinCursor(pos);
+                        topTouch=0;return true;
+                    }
                     boolean sylHit=false;
                     for(int i=0;i<sylRects.size();i++)
                         if(sylRects.get(i).contains(topDownX,topDownY)){listener.onSyllable(sylRectIdx.get(i));sylHit=true;break;}
