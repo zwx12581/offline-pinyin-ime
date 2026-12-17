@@ -53,6 +53,30 @@ public class DeleteEchoTest{
     ds.end();
     check(DeleteSession.tap(1)==DeleteSession.COMPOSING,"tap 1 letter left: composing only");
     check(DeleteSession.tap(0)==DeleteSession.EDITOR,"tap no composing: editor");
+    // hold-to-delete full sequence (2026-12-17): sentence pinyin
+    // empties WITHOUT releasing; final letter deletes on a repeat
+    // step, not on finger-up; boundary then stops the hold.
+    DeleteSession hold=new DeleteSession();
+    StringBuilder comp=new StringBuilder("woxiangni");
+    int steps=0;
+    while(comp.length()>0&&steps<50){
+      int act=hold.longStep(comp.length());steps++;
+      check(act==DeleteSession.COMPOSING,"hold step composing len="+comp.length());
+      comp.deleteCharAt(comp.length()-1);
+    }
+    check(comp.length()==0&&steps==9,"hold empties pinyin incl. final letter, no release");
+    check(hold.isHolding(),"still holding after final letter");
+    check(hold.longStep(0)==DeleteSession.NONE,"hold past empty: boundary stop");
+    check(hold.longStep(0)==DeleteSession.NONE,"hold past empty: no runaway");
+    hold.end();
+    check(!hold.isHolding(),"release ends session");
+    check(hold.longStep(0)==DeleteSession.EDITOR,"fresh hold after release: editor");
+    hold.end();
+    // tap deletes exactly one
+    StringBuilder tapBuf=new StringBuilder("nihao");
+    if(DeleteSession.tap(tapBuf.length())==DeleteSession.COMPOSING)
+      tapBuf.deleteCharAt(tapBuf.length()-1);
+    check(tapBuf.toString().equals("niha"),"tap deletes one letter only");
     System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
     if(fail>0)System.exit(1);
   }

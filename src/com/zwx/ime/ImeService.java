@@ -28,7 +28,7 @@ public class ImeService extends InputMethodService{
         if(ic()==null)return;
         lastComposingSent=disp;
         if(disp.isEmpty()){if(composingShown){ic().commitText("",1);composingShown=false;}}
-        else{sendComposing(disp);}
+        else{ic().setComposingText(disp,1);composingShown=true;}
     }
     private FrameLayout layoutDrop; // layout dropdown overlay on the keyboard main page
     private boolean composingShown=false;
@@ -1070,7 +1070,11 @@ public class ImeService extends InputMethodService{
         // composing deletes ONLY that pinyin; when it runs out
         // mid-hold it stops instead of eating committed text
         int act=deleteSession.longStep(composing.length());
-        if(act==DeleteSession.NONE){refreshCandidates();return;}
+        // Pinyin exhausted mid-hold: stop (boundary kept), and do
+        // NOT refresh per repeat step -- each refresh bumps candGen
+        // and supersedes the async clear/association result, which
+        // froze the last letter on screen until release.
+        if(act==DeleteSession.NONE)return;
         if(reselectSeg!=null&&composing.length()==0){
             // first step deletes the re-opened wrong segment itself;
             // holding on keeps deleting the text before it
@@ -1427,6 +1431,16 @@ public class ImeService extends InputMethodService{
         // it with the exact display + candidates. Waiting for decode
         // left the composing line blank for a whole sentence when the
         // first decode was cold (2026-12-17).
+        if(comp.isEmpty()){
+            // Clear bubble + host composing NOW, synchronously.
+            // Deferring to the async result stuck the last pinyin
+            // letter on screen during a delete hold: every repeat
+            // step (25ms) bumped candGen, so the queued empty-result
+            // task always found itself superseded and dropped the
+            // clear; it only landed after finger release stopped
+            // the repeats (2026-12-17 field bug).
+            setComp("");sendComposing("");
+        }
         if(!comp.isEmpty()){
             String d;
             if(isEnglish||inputKind!=0)d=composingDisplay();
@@ -2275,7 +2289,8 @@ public class ImeService extends InputMethodService{
                 if(kb.mode==3&&calcExpr.length()>0){calcExpr.deleteCharAt(calcExpr.length()-1);setComp("计算："+calcExpr);return;}
                 deleteLongStep();return;
             case "DEL_LONG_END":
-                longDelRemaining=-1;deleteSession.end();stampDelete();return;
+                longDelRemaining=-1;deleteSession.end();stampDelete();
+                refreshCandidates();return; // settle association row once
             case "CLEAR": stampDelete(composing.length());composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "PERIOD": // tap = . ; long-press popup slide picks ,
