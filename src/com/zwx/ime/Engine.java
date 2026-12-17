@@ -388,10 +388,47 @@ public class Engine {
                 if(origScore/first.size()>-4.2)return null;}
         }
         String best=null; double bestScore=-1e18;
-        for(List<String> units:unitSets){
-            Object[] r=correctedSentenceOne(units,prev,nine,origText);
+        double[] setScore=new double[unitSets.size()];
+        Arrays.fill(setScore,-1e17);
+        for(int si=0;si<unitSets.size();si++){
+            Object[] r=correctedSentenceOne(unitSets.get(si),prev,nine,origText,false);
+            if(r!=null){setScore[si]=(Double)r[1];
+                if((Double)r[1]>bestScore){bestScore=(Double)r[1]; best=(String)r[0];}}
+        }
+        // 2 damaged syllables: pair-edit only on 3 best segmentations
+        Integer[] so=new Integer[unitSets.size()];
+        for(int i=0;i<so.length;i++)so[i]=i;
+        Arrays.sort(so,(a,b)->Double.compare(setScore[b],setScore[a]));
+        for(int t=0;t<Math.min(3,so.length);t++){
+            Object[] r=correctedSentenceOne(unitSets.get(so[t]),prev,nine,origText,true);
             if(r!=null&&(Double)r[1]>bestScore){
                 bestScore=(Double)r[1]; best=(String)r[0];
+            }
+        }
+        // Extreme fallback trigger (user spec): only when tier-1
+        // result is poor by measurable signals -- unsegmentable
+        // residue >=3 letters or >=20% input, low confidence
+        // (score/syllable < -6), or no tier-1 correction at all;
+        // length guard >=6 letters. Correct fluent typing already
+        // returned above, so it can never trigger.
+        if(!nine){
+            String raw=String.join("",first);
+            int residue=0;
+            for(String u:first)if(!LEGAL.contains(u))residue+=u.length();
+            double perSyl=first.isEmpty()?-99:origScore/first.size();
+            String reason=null;
+            if(raw.length()>=6&&raw.length()<=40){
+                if(residue>=3||(raw.length()>0&&residue*5>=raw.length()))reason="residue="+residue;
+                else if(origScore>-1e16&&perSyl<-6.0)reason="lowconf="+String.format("%.1f",perSyl);
+                else if(best==null)reason="tier1-none";
+            }
+            if(reason!=null){
+                lastExtremeTrigger=reason+" raw="+raw;
+                Object[] r=correctedByBeam(raw,prev,origText);
+                // replace tier-1 only on clear margin
+                if(r!=null&&(Double)r[1]>bestScore+2.0){
+                    bestScore=(Double)r[1]; best=(String)r[0];
+                }
             }
         }
         if(best!=null&&origScore>-1e16
@@ -420,7 +457,7 @@ public class Engine {
         cand.clear(); cand.putAll(out);
     }
     private Object[] correctedSentenceOne(List<String> units,String prev,
-                                     boolean nine,String origText){
+                                     boolean nine,String origText,boolean allowPair){
         if(units==null||units.isEmpty()||units.size()>16)return null;
         boolean hasIllegal=false;
         for(String u:units)if(!LEGAL.contains(u))hasIllegal=true;
@@ -439,6 +476,10 @@ public class Engine {
             if(origScore/units.size()>-4.2)return null;
         }
         String bestText=null; double bestScore=-1e17;
+        // per-position best single-edit score: beam for 2 damaged
+        // syllables (user scope: up to 2 syllables x 2 letters)
+        double[] posBest=new double[units.size()];
+        Arrays.fill(posBest,-1e17);
         for(int i=0;i<units.size();i++){
             for(String nb:insertionNeighbors(units.get(i),nine)){
                 List<String> seq=new ArrayList<>(units);
@@ -446,8 +487,32 @@ public class Engine {
                 Object[] r=scoreSyllableSeq(seq,prev);
                 if(r==null)continue;
                 String text=(String)r[0]; double sc=(Double)r[1];
+                if(sc>posBest[i])posBest[i]=sc;
                 if(text.equals(origText))continue;
                 if(sc>bestScore){bestScore=sc;bestText=text;}
+            }
+        }
+        // two damaged syllables: pair the 3 most promising positions,
+        // top-6 neighbors each (108 rescoring max, async + memo)
+        if(allowPair&&units.size()>=4){
+            Integer[] order=new Integer[units.size()];
+            for(int i=0;i<order.length;i++)order[i]=i;
+            Arrays.sort(order,(a,b)->Double.compare(posBest[b],posBest[a]));
+            int np=Math.min(4,order.length);
+            for(int a=0;a<np;a++)for(int b=a+1;b<np;b++){
+                int i=order[a],j=order[b];
+                List<String> ni=insertionNeighbors(units.get(i),nine);
+                List<String> nj=insertionNeighbors(units.get(j),nine);
+                for(int x=0;x<Math.min(8,ni.size());x++)
+                for(int y=0;y<Math.min(8,nj.size());y++){
+                    List<String> seq=new ArrayList<>(units);
+                    seq.set(i,ni.get(x)); seq.set(j,nj.get(y));
+                    Object[] r=scoreSyllableSeq(seq,prev);
+                    if(r==null)continue;
+                    String text=(String)r[0]; double sc=(Double)r[1];
+                    if(text.equals(origText))continue;
+                    if(sc>bestScore){bestScore=sc;bestText=text;}
+                }
             }
         }
         if(bestText==null)return null;
@@ -460,6 +525,64 @@ public class Engine {
         }
         return bestScore-CORRECT_PENALTY>origScore+CORRECT_MARGIN
             ?new Object[]{bestText,bestScore}:null;
+    }
+
+    /** Beam resync (v2.7.22): segmentation DP over raw pinyin where
+     *  a chunk may map to a legal syllable 1-2 inserted letters away
+     *  (damaged syllable), edit budget 4 / max 2 damaged primary,
+     *  extreme fallback budget 6 / max 4 damaged -- only reached
+     *  when as-typed decode is not fluent, so normal typing pays
+     *  nothing. Beam 24, whole-sentence rescoring of finalists. */
+    public static volatile String lastExtremeTrigger="";
+    private Object[] correctedByBeam(String py,String prev,String origText){
+        int n=py.length();
+        // state: {seq(List<String>), score(Double), edits(Integer), damaged(Integer)}
+        List<Object[]>[] dp=new List[n+1];
+        for(int i=0;i<=n;i++)dp[i]=new ArrayList<>();
+        dp[0].add(new Object[]{new ArrayList<String>(),0.0,0,0});
+        for(int i=0;i<n;i++){
+            if(dp[i].isEmpty())continue;
+            dp[i].sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+            if(dp[i].size()>48)dp[i]=new ArrayList<>(dp[i].subList(0,48));
+            for(Object[] st:dp[i]){
+                List<String> seq=(List<String>)st[0];
+                double sc=(Double)st[1]; int edits=(Integer)st[2],dmg=(Integer)st[3];
+                for(int j=i+1;j<=Math.min(n,i+6);j++){
+                    String chunk=py.substring(i,j);
+                    if(LEGAL.contains(chunk)){
+                        List<String> ns=new ArrayList<>(seq); ns.add(chunk);
+                        dp[j].add(new Object[]{ns,sc+syllableBest(chunk)*0.3-1.0,edits,dmg});
+                    }
+                    if(chunk.length()>=2&&chunk.length()<=4&&dmg<4){
+                        for(String nb:insertionNeighbors(chunk,false)){
+                            int ed=nb.length()-chunk.length();
+                            if(ed<=0||edits+ed>6)continue;
+                            List<String> ns=new ArrayList<>(seq); ns.add(nb);
+                            dp[j].add(new Object[]{ns,
+                                sc+syllableBest(nb)*0.3-1.0-1.2*ed,edits+ed,dmg+1});
+                        }
+                    }
+                }
+            }
+        }
+        if(dp[n].isEmpty())return null;
+        dp[n].sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
+        String best=null; double bestScore=-1e17;
+        Set<String> seen=new HashSet<>();
+        int tried=0;
+        for(Object[] st:dp[n]){
+            if(tried>=48)break;
+            List<String> seq=(List<String>)st[0];
+            if((Integer)st[3]==0)continue;
+            if(!seen.add(String.join("'",seq)))continue;
+            tried++;
+            Object[] r=scoreSyllableSeq(seq,prev);
+            if(r==null)continue;
+            String text=(String)r[0]; double sc=(Double)r[1]-1.5*(Integer)st[2];
+            if(text.equals(origText))continue;
+            if(sc>bestScore){bestScore=sc;best=text;}
+        }
+        return best==null?null:new Object[]{best,bestScore};
     }
     /** Legal-only segmentation (longer syllables preferred), or null. */
     private static List<String> segmentLegal(String py){

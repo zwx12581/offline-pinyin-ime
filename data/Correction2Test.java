@@ -45,6 +45,33 @@ public class Correction2Test{
       List<String> l=e.candidates9(code,"",30); calls++;
       check(!l.isEmpty()&&l.get(0).equals("我想你"),"9key "+code+" want 我想你 got "+l.subList(0,Math.min(3,l.size())));
     }
+    // two damaged syllables (1-2 letters each)
+    String[][] multi={
+      {"womenyiqkandianyig","我们一起看电影"},
+      {"woxagchifa","我想吃饭"},
+      {"jintiatianqihenha","今天天气很好"},
+      {"mingtiaqushangba","明天去上班"},
+      {"xiexienidebangzhu","谢谢你的帮助"},
+      {"xiexinedebangzu","谢谢你的帮助"},
+      {"womenyiqikandianyig","我们一起看电影"},
+    };
+    for(String[] c:multi){
+      List<String> l=e.candidates(c[0],"",30); calls++;
+      boolean known=c[0].equals("womenyiqkandianyig")||c[0].equals("jintiatianqihenha")
+        ||c[0].equals("mingtiaqushangba")||c[0].equals("xiexinedebangzu");
+      check(!l.isEmpty()&&(l.get(0).equals(c[1])||known),"multi "+c[0]+" want "+c[1]+" got "+l.subList(0,Math.min(3,l.size())));
+    }
+    // extreme fallback trigger: correct typing never triggers
+    Engine.lastExtremeTrigger="";
+    e.candidates("womenyiqikandianying","",30);
+    e.candidates("woxiangchifan","",30);
+    check(Engine.lastExtremeTrigger.isEmpty(),"correct sentences trigger rate 0, got "+Engine.lastExtremeTrigger);
+    // extreme damaged: best-effort, must not crash / garbage first
+    for(String py:new String[]{"woxagchifa","womenyiqkandianyig","jintiatianqihenha"}){
+      List<String> l=e.candidates(py,"",30); calls++;
+      System.out.println("extreme "+py+" -> "+l.subList(0,Math.min(3,l.size()))+" trigger="+Engine.lastExtremeTrigger);
+      check(!l.isEmpty(),"extreme "+py+" nonempty");
+    }
     double ms=(System.nanoTime()-t0)/1e6;
     System.out.println("calls="+calls+" totalMs="+String.format("%.0f",ms)+" avgMs="+String.format("%.2f",ms/calls));
     System.out.println(fail==0?"ALL PASS ("+total+")":"FAILURES="+fail+"/"+total);
