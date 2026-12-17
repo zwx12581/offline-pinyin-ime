@@ -698,6 +698,7 @@ public class ImeService extends InputMethodService{
         inputKind=Prefs.sp(this).getInt("inputKind",0);
         kb=new KeyboardView(this);kb.dark=dark;kb.nine=nine;kb.english=english;kb.inputKind=inputKind;kb.imeAction=imeAction;
         assocOn=Prefs.sp(this).getBoolean("assoc",true);kb.assocOn=assocOn;
+        kb.englishAssoc=Prefs.englishAssoc(this);
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
         kb.listener=new KeyboardView.Listener(){
