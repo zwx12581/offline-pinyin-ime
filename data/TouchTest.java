@@ -88,6 +88,24 @@ public class TouchTest{
     r=simulate(codes,new int[][]{{0,0,K,1},{0,1,K,-1}});
     check(r.equals(Arrays.asList("B")),"single tap: "+r);
 
+    // --- long-press Enter = settings (v2.7.21), anti-mistouch
+    TouchLogic.EnterHold eh=new TouchLogic.EnterHold();
+    eh.down(1000);
+    check(!eh.shouldFire(1500)&&eh.progress(1400)>0.4f&&eh.progress(1400)<0.6f,
+          "enter hold 400ms: progress ~half, not fired");
+    check(eh.releaseIsEnter(),"release before 800ms = normal enter");
+    eh.down(2000);
+    check(eh.shouldFire(2800),"enter hold 800ms fires settings");
+    eh.markFired();
+    check(!eh.releaseIsEnter(),"settings fired: release does NOT also enter/send");
+    eh.down(3000);eh.move(30,0,2f); // 15dp at density2... 30px=15dp no cancel
+    check(!eh.cancelled(),"small drift does not cancel");
+    eh.move(60,0,2f); // 30dp slide-off
+    check(eh.cancelled()&&!eh.shouldFire(4000)&&!eh.releaseIsEnter(),
+          "slide off cancels: no settings, no enter");
+    eh.down(5000);
+    check(eh.progress(9000)==1f,"progress caps at 1");
+
     System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
     if(fail>0)System.exit(1);
   }

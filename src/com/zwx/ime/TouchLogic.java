@@ -98,4 +98,37 @@ public class TouchLogic{
             Arrays.fill(ptrByRegion,-1);
         }
     }
+
+    /** Long-press Enter opens settings (v2.7.21), anti-mistouch:
+     *  800ms threshold (well past a tap), progress shown while
+     *  holding, sliding off the key cancels, release before the
+     *  threshold is a normal Enter, reaching it opens settings
+     *  INSTEAD of Enter (never both). Pure decision logic. */
+    public static class EnterHold{
+        public static final long THRESHOLD_MS=800;
+        public static final float CANCEL_DP=18f;
+        private long downAt=-1;private boolean cancelled=false,fired=false;
+        public void down(long now){downAt=now;cancelled=false;fired=false;}
+        public void move(float dx,float dy,float density){
+            if(downAt>=0&&Math.hypot(dx,dy)>CANCEL_DP*density)cancelled=true;
+        }
+        /** 0..1 hold progress for the fill animation; 0 when idle/cancelled. */
+        public float progress(long now){
+            if(downAt<0||cancelled)return 0f;
+            return Math.min(1f,(now-downAt)/(float)THRESHOLD_MS);
+        }
+        public boolean shouldFire(long now){
+            return downAt>=0&&!cancelled&&!fired&&now-downAt>=THRESHOLD_MS;
+        }
+        public void markFired(){fired=true;}
+        public boolean fired(){return fired;}
+        public boolean cancelled(){return cancelled;}
+        /** Release decision: true = normal Enter, false = settings
+         *  already opened or gesture cancelled (do nothing). */
+        public boolean releaseIsEnter(){
+            boolean enter=downAt>=0&&!cancelled&&!fired;
+            downAt=-1;return enter;
+        }
+        public void reset(){downAt=-1;cancelled=false;fired=false;}
+    }
 }
