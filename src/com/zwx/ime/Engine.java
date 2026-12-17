@@ -575,7 +575,7 @@ public class Engine {
         // 9-key same-code decoding these lost to corpus strangers
         // (校长->现象, 超市->表示, 拼音->琴心, 隐私->银器), so the
         // bubble showed the wrong syllables for ordinary sentences.
-        "校长 xiao zhang -7.2","超市 chao shi -6.9","拼音 pin yin -7.6","隐私 yin si -7.8",
+        "额度 e du -9.8","地 de -8.5","校长 xiao zhang -7.2","超市 chao shi -6.9","拼音 pin yin -7.6","隐私 yin si -7.8",
         "候选 hou xuan -8.2","排序 pai xu -8.4","整句 zheng ju -8.6","输入 shu ru -7.8",
         "输入法 shu ru fa -7.8","常用字 chang yong zi -8.4","错别字 cuo bie zi -8.6",
         "联想 lian xiang -8.4","左侧 zuo ce -8.8","长按 chang an -8.8","删除 shan chu -8.2",
@@ -1756,7 +1756,7 @@ public class Engine {
     private double phraseBoost(String w){
         Integer c=phraseCount.get(w);
         if(c==null||c<2)return 0;
-        return 1.2+Math.min(5.5,1.8*Math.log(c)); // >=2nd use, grows with frequency
+        return 1.6+Math.min(6.5,2.0*Math.log(c)); // v2.7.22 habit/frequency PRIMARY tier
     }
     /** Prefix prediction (v2.7.11): learned phrases whose jianpin
      *  code (nine=true) or initials (nine=false) start with the
@@ -1982,15 +1982,20 @@ public class Engine {
     private double score(Entry e,String prev){
         double s=e.score+commonBoost(e.word);
         Integer u=userCount.get(e.word);
-        if(u!=null) s+=1.5+Math.min(6.0,1.8*Math.log1p(u)); // personal memory = top priority
+        if(u!=null) s+=2.0+Math.min(7.0,2.2*Math.log1p(u)); // v2.7.22 personal habit PRIMARY: dominates ties/near-ties
         s+=phraseBoost(e.word); // personal phrase, from 2nd occurrence
-        if(hotwords.contains(e.word)) s+=0.4; // online hotwords: capped, never override user habit
+        if(hotwords.contains(e.word)) s+=0.25; // online hotwords: capped, never override user habit
         if(prev!=null&&!prev.isEmpty()){
-            // bigram: prev tail + this word forms a known longer word => strong collocation
+            // v2.7.22: context LM is AUXILIARY tier -- collocation +
+            // bigram + context rules share one cap (4.6), same nominal
+            // tier as habit/frequency but never stacking past it;
+            // it breaks ambiguity for unseen/context-dependent picks
+            // while learned habit and usage frequency lead.
+            double ctx=0;
             for(int k=Math.min(3,prev.length());k>=1;k--){
                 String combo=prev.substring(prev.length()-k)+e.word;
                 Entry c=byWord.get(combo);
-                if(c!=null){ s+=2.0+0.3*k; break; }
+                if(c!=null){ ctx+=2.0+0.3*k; break; }
             }
             // strongest bigram over all prev-tail lengths, capped: the
             // raw 0.7*log1p(count) weight (up to ~5.5) swamped unigram
@@ -2000,8 +2005,12 @@ public class Engine {
                 Double bg=bigram.get(prev.substring(prev.length()-k)+"\u0001"+e.word);
                 if(bg!=null&&bg>bestBg)bestBg=bg;
             }
-            s+=Math.min(3.2,bestBg);
-            s+=contextRule(prev,e.word);
+            ctx+=Math.min(3.2,bestBg);
+            // collocation+bigram capped together; grammar context
+            // rules （的/地/得、在/再） count separately -- they are
+            // the auxiliary signal that must stay decisive, and
+            // capping them with bigram flattened 不要再 vs 不要在
+            s+=Math.min(6.0,ctx)+contextRule(prev,e.word);
         }
         // prefer longer words slightly (fewer segments = more coherent)
         s+=1.3*(e.word.length()-1);
@@ -2011,10 +2020,11 @@ public class Engine {
         char last=prev.charAt(prev.length()-1);
         // 的/地/得
         if(w.equals("的")){ if("我你他她它这那谁好大小新旧".indexOf(last)>=0) return 1.6; }
-        if(w.equals("地")){ if("慢慢快好好轻轻悄悄渐渐".indexOf(last)>=0) return 1.8; }
-        if(w.equals("得")){ if("跑走说做看听写打吃喝玩累忙".indexOf(last)>=0) return 1.8; }
+        if(w.equals("地")){ if("慢慢快好好轻轻悄悄渐渐".indexOf(last)>=0) return 4.5; }
+        if(w.equals("得")){ if("跑走说做看听写打吃喝玩累忙".indexOf(last)>=0) return 3.0; }
         // 在/再
-        if(w.equals("再")){ if("不没别要想会能请".indexOf(last)>=0) return 1.6; }
+        if(w.equals("再")){ if("不没别要想会能请".indexOf(last)>=0) return 3.4; }
+        if(w.equals("在")&&"不没别".indexOf(last)>=0) return -2.0;
         if(w.equals("在")){ if("正现存放坐站躺".indexOf(last)>=0) return 1.2; }
         // 他/她/它 after verbs of saying etc. keep neutral; 她 boosted after 女/姐/妹/妈/姑娘
         if(w.equals("她")&&"女姐妹妈婆姨".indexOf(last)>=0) return 2.0;
