@@ -233,6 +233,208 @@ public class Engine {
         for(int i=0;i<py.length();i++)out.add(py.substring(0,i)+py.substring(i+1));
         out.remove(py);return new ArrayList<>(out);
     }
+    // ---- missing-letter correction (v2.7.17) ----
+    // User drops one letter (26-key) or one key press (9-key) inside
+    // a syllable while typing a sentence (xiang -> xang / 94264 ->
+    // 9264). For each decoded syllable unit, generate legal syllables
+    // reachable by inserting ONE letter (26) / ONE digit into the
+    // unit's digit code (9), substitute it into the syllable
+    // sequence, and rescore the WHOLE sentence with the same
+    // unigram+bigram+context scoring as the decoder (syllable-level
+    // lattice, cheap: positions = syllables, not letters). The
+    // corrected sentence is offered first ONLY when it beats the
+    // as-typed decode by penalty+margin, so correct input and
+    // jianpin are not rewritten; the original decode stays right
+    // behind it, nothing is force-replaced. No result is cached or
+    // stored (password fields never reach candidate generation).
+    private static final double CORRECT_PENALTY=5.0, CORRECT_MARGIN=1.0;
+    private static Map<String,List<String>> deletionToLegal=null; // xang -> [xiang]
+    private static Map<String,List<String>> codeToLegal=null;     // 94264 -> [xiang,zhang]
+    private static synchronized void buildNeighborMaps(){
+        if(deletionToLegal!=null)return;
+        deletionToLegal=new HashMap<>(); codeToLegal=new HashMap<>();
+        for(String s:LEGAL){
+            codeToLegal.computeIfAbsent(digitCode(s),k->new ArrayList<>()).add(s);
+            for(int i=0;i<s.length();i++){
+                String d=s.substring(0,i)+s.substring(i+1);
+                List<String> l=deletionToLegal.computeIfAbsent(d,k->new ArrayList<>());
+                if(!l.contains(s))l.add(s);
+            }
+        }
+    }
+    private final Map<String,List<String>> neighborCache=new HashMap<>();
+    /** Legal syllables one inserted letter/digit away from a unit,
+     *  best-frequency first, capped: 9-key digit insertion reaches
+     *  dozens of syllables per unit and scoring all of them per
+     *  keystroke is the main correction cost. */
+    private List<String> insertionNeighbors(String unit,boolean nine){
+        String key=(nine?"9":"26")+unit;
+        List<String> cached=neighborCache.get(key);
+        if(cached!=null)return cached;
+        buildNeighborMaps();
+        LinkedHashSet<String> out=new LinkedHashSet<>();
+        if(!nine){
+            List<String> l=deletionToLegal.get(unit);
+            if(l!=null)out.addAll(l);
+        }else{
+            String code=digitCode(unit);
+            for(int i=0;i<=code.length();i++)
+                for(char d='2';d<='9';d++){
+                    List<String> l=codeToLegal.get(
+                        code.substring(0,i)+d+code.substring(i));
+                    if(l!=null)out.addAll(l);
+                }
+        }
+        out.remove(unit);
+        List<String> list=new ArrayList<>(out);
+        list.sort((a,b)->Double.compare(syllableBest(b),syllableBest(a)));
+        if(list.size()>10)list=new ArrayList<>(list.subList(0,10));
+        neighborCache.put(key,list);
+        return list;
+    }
+    private double syllableBest(String syl){
+        List<Entry> es=byPy.get(syl);
+        return es==null||es.isEmpty()?-99:es.get(0).score;
+    }
+    /** Best word segmentation of an exact syllable sequence, scored
+     *  exactly like the letter lattice (segment penalty included).
+     *  Returns {text, score} or null when some syllable has no entry. */
+    private Object[] scoreSyllableSeq(List<String> syls,String prev){
+        int n=syls.size();
+        double[] dp=new double[n+1]; Arrays.fill(dp,-1e18); dp[0]=0;
+        int[] back=new int[n+1]; Entry[] bw=new Entry[n+1];
+        String[] ctx=new String[n+1]; ctx[0]=prev==null?"":prev;
+        for(int i=0;i<n;i++){
+            if(dp[i]<=-1e17)continue;
+            StringBuilder joined=new StringBuilder();
+            for(int k=1;k<=Math.min(4,n-i);k++){
+                joined.append(syls.get(i+k-1));
+                List<Entry> es=byPy.get(joined.toString());
+                List<Entry> user=userEntries(joined.toString());
+                if(!user.isEmpty()){
+                    List<Entry> merged=new ArrayList<>(user);
+                    if(es!=null)merged.addAll(es);
+                    es=merged;
+                }
+                if(es==null)continue;
+                int lim=Math.min(es.size(),24);
+                for(int t=0;t<lim;t++){
+                    Entry e=es.get(t);
+                    if(e.syl.length!=k)continue;
+                    boolean match=true;
+                    for(int m=0;m<k;m++)
+                        if(!e.syl[m].equals(syls.get(i+m))){match=false;break;}
+                    if(!match)continue;
+                    double sc=dp[i]+score(e,ctx[i])-4.2-0.25*e.syl.length
+                        -(e.py.length()==1?2.6:0);
+                    if(sc>dp[i+k]){dp[i+k]=sc;back[i+k]=i;bw[i+k]=e;
+                        ctx[i+k]=ctx[i]+e.word;}
+                }
+            }
+        }
+        if(dp[n]<=-1e17)return null;
+        LinkedList<String> words=new LinkedList<>();
+        for(int j=n;j>0;j=back[j])words.addFirst(bw[j].word);
+        return new Object[]{String.join("",words),dp[n]};
+    }
+    /** Corrected whole sentence for a dropped letter/key, or null.
+     *  units = decoded syllables (may contain one illegal unit when
+     *  the as-typed input does not decode). Conservative: the
+     *  correction must beat the as-typed sentence score by
+     *  CORRECT_PENALTY+CORRECT_MARGIN under identical scoring. */
+    private String correctedSentence(List<List<String>> unitSets,String prev,
+                                     boolean nine,String origText){
+        String best=null; double bestScore=-1e18;
+        for(List<String> units:unitSets){
+            Object[] r=correctedSentenceOne(units,prev,nine,origText);
+            if(r!=null&&(Double)r[1]>bestScore){
+                bestScore=(Double)r[1]; best=(String)r[0];
+            }
+        }
+        return best;
+    }
+    private Object[] correctedSentenceOne(List<String> units,String prev,
+                                     boolean nine,String origText){
+        if(units==null||units.isEmpty()||units.size()>16)return null;
+        boolean hasIllegal=false;
+        for(String u:units)if(!LEGAL.contains(u))hasIllegal=true;
+        // single short unit = still typing / jianpin territory: only
+        // a clearly illegal 4+ letter unit (xang) may correct alone
+        if(units.size()==1&&!(hasIllegal&&units.get(0).length()>=4))
+            return null;
+        double origScore=-1e17;
+        if(!hasIllegal){
+            Object[] o=scoreSyllableSeq(units,prev);
+            if(o!=null)origScore=(Double)o[1];
+            // perf gate: a fluent as-typed sentence (measured
+            // correct sentences score above -4.4/syllable, dropped-
+            // letter ones below) skips neighbor generation entirely,
+            // so fast typing of correct text pays ~nothing
+            if(origScore/units.size()>-4.4)return null;
+        }
+        String bestText=null; double bestScore=-1e17;
+        for(int i=0;i<units.size();i++){
+            for(String nb:insertionNeighbors(units.get(i),nine)){
+                List<String> seq=new ArrayList<>(units);
+                seq.set(i,nb);
+                Object[] r=scoreSyllableSeq(seq,prev);
+                if(r==null)continue;
+                String text=(String)r[0]; double sc=(Double)r[1];
+                if(text.equals(origText))continue;
+                if(sc>bestScore){bestScore=sc;bestText=text;}
+            }
+        }
+        if(bestText==null)return null;
+        if(hasIllegal){
+            // as-typed does not decode as a sentence: accept the
+            // best correction when it is a plausible sentence
+            // (avg score per syllable not deep-negative junk)
+            return bestScore/units.size()>-14.0
+                ?new Object[]{bestText,bestScore}:null;
+        }
+        return bestScore-CORRECT_PENALTY>origScore+CORRECT_MARGIN
+            ?new Object[]{bestText,bestScore}:null;
+    }
+    /** Legal-only segmentation (longer syllables preferred), or null. */
+    private static List<String> segmentLegal(String py){
+        int n=py.length();
+        if(n==0)return new ArrayList<>();
+        double[] dp=new double[n+1]; Arrays.fill(dp,1e18); dp[0]=0;
+        int[] back=new int[n+1];
+        for(int i=0;i<n;i++){
+            if(dp[i]>1e17)continue;
+            for(int j=i+1;j<=Math.min(n,i+6);j++){
+                if(!LEGAL.contains(py.substring(i,j)))continue;
+                double c=-(j-i)*(j-i);
+                if(dp[i]+c<dp[j]){dp[j]=dp[i]+c;back[j]=i;}
+            }
+        }
+        if(dp[n]>1e17)return null;
+        LinkedList<String> out=new LinkedList<>();
+        for(int j=n;j>0;j=back[j])out.addFirst(py.substring(back[j],j));
+        return out;
+    }
+    /** Unit sets for correction when the as-typed input does not
+     *  decode: every way to keep ONE illegal chunk whole with legal
+     *  syllables around it (wo'xang'ni and wo'x'ang'ni both), since
+     *  only whole-sentence scoring can tell which cut was meant. */
+    private static List<List<String>> segmentUnitsWithIllegal(String py){
+        List<List<String>> sets=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        int n=py.length();
+        for(int i=0;i<n;i++)for(int j=i+1;j<=Math.min(n,i+5);j++){
+            String chunk=py.substring(i,j);
+            if(LEGAL.contains(chunk))continue;
+            List<String> pre=segmentLegal(py.substring(0,i));
+            List<String> suf=segmentLegal(py.substring(j));
+            if(pre==null||suf==null)continue;
+            List<String> units=new ArrayList<>(pre);
+            units.add(chunk); units.addAll(suf);
+            if(seen.add(String.join("'",units)))sets.add(units);
+        }
+        if(sets.isEmpty())sets.add(Arrays.asList(py));
+        return sets;
+    }
     public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);cache9Code=null;cache9Best=null;}
     private volatile Map<String,List<Object[]>> bigramNext=Collections.emptyMap();
     public void loadBigram(InputStream gz)throws IOException{
@@ -271,7 +473,7 @@ public class Engine {
         for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
-        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;byInitials9=null;cache9Code=null;cache9Best=null;strokeCodeByChar=null;}
+        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;byInitials9=null;cache9Code=null;cache9Best=null;strokeCodeByChar=null;neighborCache.clear();}
         ready=true;
     }
 
@@ -1958,6 +2160,21 @@ public class Engine {
                 break;
             }
         }
+        // missing-letter correction first (v2.7.17): corrected
+        // sentence leads, as-typed decode stays right behind it in
+        // the front block; never a forced replacement
+        if(py.length()>=4&&py.length()<=40){
+            // junk decode carved into single letters (wo'x'a'n'g'ni)
+            // counts as no decode: resegment keeping the bad chunk whole
+            boolean junk=bestE.isEmpty();
+            if(!junk)for(String s:sylsOf(bestE))
+                if(!LEGAL.contains(s)){junk=true;break;}
+            List<List<String>> units=junk
+                ?segmentUnitsWithIllegal(py)
+                :Collections.singletonList(Arrays.asList(sylsOf(bestE)));
+            String fixed=correctedSentence(units,prev,false,decodeText);
+            if(fixed!=null)cand.put(fixed,new Cand(fixed,py.length()));
+        }
         // symbol by name, exact jianpin/full pinyin (gth/wenhao):
         // Han word first, symbol second (v2.7.15)
         List<String[]> exactSyms=symbolMatches(py,false,true);
@@ -2363,6 +2580,17 @@ public class Engine {
             ?symbolMatches(code,true,true):Collections.emptyList();
         List<String[]> prefixSyms=(forced==null||forced.isEmpty())
             ?symbolMatches(code,true,false):Collections.emptyList();
+        // missing-key correction first (v2.7.17), same rule as
+        // 26-key; forced syllable = explicit choice, never correct it
+        if((forced==null||forced.isEmpty())
+           &&code.length()>=6&&code.length()<=40){
+            List<List<String>> units=Collections.singletonList(best.isEmpty()
+                ?Arrays.asList(bestPy9(code,prev,forced)
+                    .replaceAll("[0-9]","").split("'"))
+                :Arrays.asList(sylsOf(best)));
+            String fixed=correctedSentence(units,prev,true,decodeText);
+            if(fixed!=null)cand.put(fixed,new Cand(fixed,code.length()));
+        }
         if(forced==null||forced.isEmpty()){
             for(String t:frontBlock(code,true,decodeText)){
                 cand.putIfAbsent(t,new Cand(t,code.length()));
