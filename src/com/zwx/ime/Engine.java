@@ -440,14 +440,24 @@ public class Engine {
      *  block keep their priority over a correction. */
     private static void insertCorrected(LinkedHashMap<String,Cand> cand,
             String fixed,int consumed,String decodeText){
+        insertCorrected(cand,fixed,consumed,decodeText,false);
+    }
+    /** afterExact: typed pinyin has an exact lexicon word (shezhi=
+     *  设置） -- a missing-letter guess （甚至 shen zhi) must never
+     *  outrank the exact typed match; it goes right after it. */
+    private static void insertCorrected(LinkedHashMap<String,Cand> cand,
+            String fixed,int consumed,String decodeText,boolean afterExact){
         if(fixed==null||cand.containsKey(fixed))return;
         LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
         boolean placed=false;
         for(Map.Entry<String,Cand> e:cand.entrySet()){
-            if(!placed&&e.getKey().equals(decodeText)){
+            if(!placed&&!afterExact&&e.getKey().equals(decodeText)){
                 out.put(fixed,new Cand(fixed,consumed)); placed=true;
             }
             out.put(e.getKey(),e.getValue());
+            if(!placed&&afterExact&&e.getKey().equals(decodeText)){
+                out.put(fixed,new Cand(fixed,consumed)); placed=true;
+            }
         }
         if(!placed){
             LinkedHashMap<String,Cand> head=new LinkedHashMap<>();
@@ -2456,7 +2466,7 @@ public class Engine {
             else{units.add(Arrays.asList(sylsOf(bestE)));
                  units.addAll(segmentUnitsDamaged(py));}
             String fixed=correctedSentence(units,prev,false,decodeText);
-            insertCorrected(cand,fixed,py.length(),decodeText);
+            insertCorrected(cand,fixed,py.length(),decodeText,byPy.containsKey(py));
         }
         addExactFullWords(cand,py,prev,false,null);
         boolean exactSymPlaced=insertExactSymbols(cand,exactSyms,py.length(),py,false);
@@ -2893,7 +2903,7 @@ public class Engine {
                 units.add(u);
             }
             String fixed=correctedSentence(units,prev,true,decodeText);
-            insertCorrected(cand,fixed,code.length(),decodeText);
+            insertCorrected(cand,fixed,code.length(),decodeText,byCode!=null&&byCode.containsKey(code));
         }
         addExactFullWords(cand,code,prev,true,forced);
         if(best.isEmpty()||code.length()<=3){
