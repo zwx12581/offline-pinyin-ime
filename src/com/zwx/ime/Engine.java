@@ -247,20 +247,26 @@ public class Engine {
     // jianpin are not rewritten; the original decode stays right
     // behind it, nothing is force-replaced. No result is cached or
     // stored (password fields never reach candidate generation).
-    // rimeice lexicon scores run ~2x lower than standard (see
-    // JP_BOOST note): same relative bar needs a smaller penalty
-    private static final double CORRECT_PENALTY=2.5, CORRECT_MARGIN=0.5;
+    // (rimeice branch: 2.5/0.5, its lexicon scores run ~2x lower)
+    private static final double CORRECT_PENALTY=0.0, CORRECT_MARGIN=0.0; // v2.7.22: legal-syllable damage （想->下/见） needs lower gate; fluent-skip protects correct input
     private static Map<String,List<String>> deletionToLegal=null; // xang -> [xiang]
-    private static Map<String,List<String>> codeToLegal=null;     // 94264 -> [xiang,zhang]
+    private static Map<String,List<String>> codeToLegal=null;
+    private static Map<String,List<String>> deletion2ToLegal=null; // xa -> [xiang] (2 letters dropped)     // 94264 -> [xiang,zhang]
     private static synchronized void buildNeighborMaps(){
         if(deletionToLegal!=null)return;
-        deletionToLegal=new HashMap<>(); codeToLegal=new HashMap<>();
+        deletionToLegal=new HashMap<>(); codeToLegal=new HashMap<>(); deletion2ToLegal=new HashMap<>();
         for(String s:LEGAL){
             codeToLegal.computeIfAbsent(digitCode(s),k->new ArrayList<>()).add(s);
             for(int i=0;i<s.length();i++){
                 String d=s.substring(0,i)+s.substring(i+1);
                 List<String> l=deletionToLegal.computeIfAbsent(d,k->new ArrayList<>());
                 if(!l.contains(s))l.add(s);
+                for(int j=i+1;j<s.length();j++){
+                    String d2=s.substring(0,i)+s.substring(i+1,j)+s.substring(j+1);
+                    if(d2.length()<2)continue;
+                    List<String> l2=deletion2ToLegal.computeIfAbsent(d2,k->new ArrayList<>());
+                    if(!l2.contains(s))l2.add(s);
+                }
             }
         }
     }
@@ -278,6 +284,8 @@ public class Engine {
         if(!nine){
             List<String> l=deletionToLegal.get(unit);
             if(l!=null)out.addAll(l);
+            List<String> l2=deletion2ToLegal.get(unit);
+            if(l2!=null)out.addAll(l2);
         }else{
             String code=digitCode(unit);
             for(int i=0;i<=code.length();i++)
@@ -285,12 +293,20 @@ public class Engine {
                     List<String> l=codeToLegal.get(
                         code.substring(0,i)+d+code.substring(i));
                     if(l!=null)out.addAll(l);
+                    // 2 dropped key presses
+                    String c1=code.substring(0,i)+d+code.substring(i);
+                    for(int j=i;j<=c1.length();j++)
+                        for(char d2='2';d2<='9';d2++){
+                            List<String> l2=codeToLegal.get(
+                                c1.substring(0,j)+d2+c1.substring(j));
+                            if(l2!=null)out.addAll(l2);
+                        }
                 }
         }
         out.remove(unit);
         List<String> list=new ArrayList<>(out);
         list.sort((a,b)->Double.compare(syllableBest(b),syllableBest(a)));
-        if(list.size()>10)list=new ArrayList<>(list.subList(0,10));
+        if(list.size()>24)list=new ArrayList<>(list.subList(0,24));
         neighborCache.put(key,list);
         return list;
     }
@@ -360,6 +376,17 @@ public class Engine {
     }
     private String correctedSentenceInner(List<List<String>> unitSets,String prev,
                                      boolean nine,String origText){
+        if(unitSets.isEmpty())return null;
+        // fluent as-typed sentence: never correct, skip resync sets
+        List<String> first=unitSets.get(0);
+        boolean firstLegal=true;
+        for(String u:first)if(!LEGAL.contains(u))firstLegal=false;
+        double origScore=-1e17;
+        if(firstLegal&&first.size()>1){
+            Object[] o=scoreSyllableSeq(first,prev);
+            if(o!=null){origScore=(Double)o[1];
+                if(origScore/first.size()>-3.3)return null;}
+        }
         String best=null; double bestScore=-1e18;
         for(List<String> units:unitSets){
             Object[] r=correctedSentenceOne(units,prev,nine,origText);
@@ -367,6 +394,8 @@ public class Engine {
                 bestScore=(Double)r[1]; best=(String)r[0];
             }
         }
+        if(best!=null&&origScore>-1e16
+           &&bestScore-CORRECT_PENALTY<=origScore+CORRECT_MARGIN)return null;
         return best;
     }
     /** Insert corrected sentence just before the as-typed decode
@@ -407,7 +436,7 @@ public class Engine {
             // correct sentences score above -4.4/syllable, dropped-
             // letter ones below) skips neighbor generation entirely,
             // so fast typing of correct text pays ~nothing
-            if(origScore/units.size()>-4.4)return null;
+            if(origScore/units.size()>-3.3)return null;
         }
         String bestText=null; double bestScore=-1e17;
         for(int i=0;i<units.size();i++){
@@ -470,6 +499,25 @@ public class Engine {
             if(seen.add(String.join("'",units)))sets.add(units);
         }
         if(sets.isEmpty())sets.add(Arrays.asList(py));
+        return sets;
+    }
+    /** Resync sets (v2.7.22): damaged syllable may itself be legal
+     *  （想->下） or merge with neighbours, cascading wrong cuts
+     *  （今天->警惕啊）. Every chunk of 2-4 letters kept whole with
+     *  legal syllables around it; whole-sentence scoring decides.
+     *  Only run when as-typed decode is not fluent (see Inner). */
+    private static List<List<String>> segmentUnitsDamaged(String py){
+        List<List<String>> sets=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        int n=py.length();
+        for(int i=0;i<n;i++)for(int j=i+2;j<=Math.min(n,i+4);j++){
+            List<String> pre=segmentLegal(py.substring(0,i));
+            List<String> suf=segmentLegal(py.substring(j));
+            if(pre==null||suf==null)continue;
+            List<String> units=new ArrayList<>(pre);
+            units.add(py.substring(i,j)); units.addAll(suf);
+            if(seen.add(String.join("'",units)))sets.add(units);
+        }
         return sets;
     }
     public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);clearDecodeCache();}
@@ -575,7 +623,7 @@ public class Engine {
         // 9-key same-code decoding these lost to corpus strangers
         // (校长->现象, 超市->表示, 拼音->琴心, 隐私->银器), so the
         // bubble showed the wrong syllables for ordinary sentences.
-        "额度 e du -9.8","地 de -8.5","校长 xiao zhang -7.2","超市 chao shi -6.9","拼音 pin yin -7.6","隐私 yin si -7.8",
+        "额度 e du -9.8","很好 hen hao -6.8","明天 ming tian -6.8","天气 tian qi -7.2","上班 shang ban -7.2","地 de -8.5","校长 xiao zhang -7.2","超市 chao shi -6.9","拼音 pin yin -7.6","隐私 yin si -7.8",
         "候选 hou xuan -8.2","排序 pai xu -8.4","整句 zheng ju -8.6","输入 shu ru -7.8",
         "输入法 shu ru fa -7.8","常用字 chang yong zi -8.4","错别字 cuo bie zi -8.6",
         "联想 lian xiang -8.4","左侧 zuo ce -8.8","长按 chang an -8.8","删除 shan chu -8.2",
@@ -2280,9 +2328,10 @@ public class Engine {
             boolean junk=bestE.isEmpty();
             if(!junk)for(String s:sylsOf(bestE))
                 if(!LEGAL.contains(s)){junk=true;break;}
-            List<List<String>> units=junk
-                ?segmentUnitsWithIllegal(py)
-                :Collections.singletonList(Arrays.asList(sylsOf(bestE)));
+            List<List<String>> units=new ArrayList<>();
+            if(junk)units.addAll(segmentUnitsWithIllegal(py));
+            else{units.add(Arrays.asList(sylsOf(bestE)));
+                 units.addAll(segmentUnitsDamaged(py));}
             String fixed=correctedSentence(units,prev,false,decodeText);
             insertCorrected(cand,fixed,py.length(),decodeText);
         }
@@ -2706,10 +2755,20 @@ public class Engine {
         for(String t:front9)if(!t.equals(decodeText))personal9=true;
         if(!personal9&&(forced==null||forced.isEmpty())
            &&code.length()>=6&&code.length()<=40){
-            List<List<String>> units=Collections.singletonList(best.isEmpty()
+            List<String> base9=best.isEmpty()
                 ?Arrays.asList(bestPy9(code,prev,forced)
                     .replaceAll("[0-9]","").split("'"))
-                :Arrays.asList(sylsOf(best)));
+                :Arrays.asList(sylsOf(best));
+            List<List<String>> units=new ArrayList<>();
+            units.add(base9);
+            // resync: merge adjacent syllables into one damaged chunk
+            // (dropped keys cascade wrong cuts, same as 26-key)
+            for(int i=0;i<base9.size();i++)for(int k=2;k<=3&&i+k<=base9.size();k++){
+                List<String> u=new ArrayList<>(base9.subList(0,i));
+                u.add(String.join("",base9.subList(i,i+k)));
+                u.addAll(base9.subList(i+k,base9.size()));
+                units.add(u);
+            }
             String fixed=correctedSentence(units,prev,true,decodeText);
             insertCorrected(cand,fixed,code.length(),decodeText);
         }
