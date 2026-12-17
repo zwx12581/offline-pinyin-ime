@@ -630,7 +630,7 @@ public class KeyboardView extends View{
             if(clipSym)cv.restore();
             if(clipCat)cv.restore();
         }
-        drawLeftScrollbar(cv);
+        // left-column scroll progress bar removed (user 2026-12-17): visual only, scrolling unchanged
         if(popupActive())drawPopup(cv);
     }
     /** Popup geometry: above-left of the anchor key, digit cell (rightmost) roughly
@@ -791,17 +791,6 @@ public class KeyboardView extends View{
                 topTouch=0; return true;
         }
         return true;
-    }
-    /** Thin scroll thumb on the column's right edge when options overflow 4 cells. */
-    private void drawLeftScrollbar(Canvas cv){
-        if(leftColRect==null||leftCount()<=4||leftStride<=0)return;
-        float colH=leftColRect.height();
-        float content=leftCount()*leftStride;
-        float thumbH=Math.max(dp(18),colH*colH/content);
-        float maxScroll=Math.max(1,content-colH);
-        float thumbY=leftColRect.top+(colH-thumbH)*Math.min(1,curLeftScroll()/maxScroll);
-        p.setColor(dark?0xFF5A5F6B:0xFFB9C0CF);
-        cv.drawRoundRect(new RectF(leftColRect.right-dp(4),thumbY,leftColRect.right-dp(1),thumbY+thumbH),dp(2),dp(2),p);
     }
     private int leftIdxAt(float y,int count,float scroll){
         if(leftColRect==null||leftStride<=0)return -1;
