@@ -1653,6 +1653,11 @@ public class Engine {
                 hit=exact?(key.equals(ini)||key.equals(x[1]))
                          :(ini.startsWith(key)||x[1].startsWith(key));
             }
+            // exact single syllable typed (jin/chen/shu): initials-only
+            // symbol hits must not sit at #2 ahead of common chars;
+            // only a full symbol-name match survives
+            if(hit&&(nine?LEGAL_CODES.contains(key):LEGAL.contains(key))
+               &&!(nine?key.equals(digitCode(x[1])):key.equals(x[1])))hit=false;
             if(hit)hits.add(x);
         }
         hits.sort((a,b)->Integer.compare(symbolCount(b[2]),symbolCount(a[2])));
@@ -1760,7 +1765,7 @@ public class Engine {
      *  9/w key spiked 80-170ms building them on demand). */
     public void warmUp(){
         try{
-            ensureByCode();topSingles();initialsIndex();fuzzyIndex();
+            ensureByCode();topSingles();initialsIndex();fuzzyIndex();wordPrefixIdx();associate("你好",5);
             buildNeighborMaps();
             // run both decode paths once so first real keystroke does
             // not pay class-loading/JIT/index cold costs
@@ -2009,7 +2014,8 @@ public class Engine {
                                 :""+he.syl[i].charAt(0));
                 if((nine?digitCode(acc.toString()).equals(key)
                         :acc.toString().equals(key))
-                   ||ini.toString().equals(key))
+                   ||(ini.toString().equals(key)
+                       &&!(nine?LEGAL_CODES.contains(key):LEGAL.contains(key))))
                     return he.word.substring(0,i+1);
             }
         }
@@ -2059,6 +2065,7 @@ public class Engine {
             }
             return best==null?null:best.word;
         }
+        if(nine?LEGAL_CODES.contains(key):LEGAL.contains(key))return decode; // exact syllable: never initials word
         if(key.length()>3)return null; // long key: exact phrase/decode already in pool
         // exact-initials word (93/wd -> 我到）, personal use lifts it;
         // a word that heads the top predicted phrase wins ties
@@ -2090,8 +2097,8 @@ public class Engine {
     }
     private List<String> frontBlock(String key,boolean nine,String decode){
         Map<String,int[]> pool=new LinkedHashMap<>(); // text -> {count,class}
-        if(!(nine?(LEGAL_CODES.contains(key)&&key.length()>=3)
-                  :LEGAL.contains(key)&&key.length()>=4)){
+        if(!(nine?LEGAL_CODES.contains(key)
+                  :LEGAL.contains(key))){ // exact syllable: common char first, phrases after
             int n=0;
             for(Entry e:phrasePredict(key,nine,0)){
                 if(n++>=3)break;
@@ -2176,7 +2183,7 @@ public class Engine {
             for(int k=Math.min(3,prev.length());k>=1;k--){
                 String combo=prev.substring(prev.length()-k)+e.word;
                 Entry c=byWord.get(combo);
-                if(c!=null){ ctx+=2.0+0.3*k; break; }
+                if(c!=null){ ctx+=3.2+0.6*k; break; }
             }
             // strongest bigram over all prev-tail lengths, capped: the
             // raw 0.7*log1p(count) weight (up to ~5.5) swamped unigram
@@ -2186,12 +2193,12 @@ public class Engine {
                 Double bg=bigram.get(prev.substring(prev.length()-k)+"\u0001"+e.word);
                 if(bg!=null&&bg>bestBg)bestBg=bg;
             }
-            ctx+=Math.min(3.2,bestBg);
+            ctx+=Math.min(4.8,bestBg);
             // collocation+bigram capped together; grammar context
             // rules （的/地/得、在/再） count separately -- they are
             // the auxiliary signal that must stay decisive, and
             // capping them with bigram flattened 不要再 vs 不要在
-            s+=Math.min(6.0,ctx)+contextRule(prev,e.word);
+            s+=Math.min(9.5,ctx)+contextRule(prev,e.word); // v2.7.25 context association FIRST tier
         }
         // prefer longer words slightly (fewer segments = more coherent)
         s+=1.3*(e.word.length()-1);
@@ -2278,7 +2285,7 @@ public class Engine {
                     // into common single characters (ping'an displayed
                     // pin'gan, wan'an as wa'nan) just because the pieces
                     // are frequent. Fuzzy must never beat exact.
-                    double sc=dp[i]+score(e,curPrev)-4.2-0.25*e.syl.length-(e.py.length()==1?2.6:0)-(fuzzyEntries.contains(e)?3.2:0); // single-letter syllable heavily penalised
+                    double sc=dp[i]+score(e,curPrev)-4.2-0.25*e.syl.length-(e.py.length()==1?2.6:0)-(fuzzyEntries.contains(e)?5.5:0); // single-letter syllable heavily penalised
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=(ctx[i]==null?"":ctx[i])+e.word;}
                 }
             }
@@ -2455,7 +2462,7 @@ public class Engine {
         // never a forced replacement
         boolean personal26=false;
         for(String t:front26)if(!t.equals(decodeText))personal26=true;
-        if(!personal26&&py.length()>=4&&py.length()<=40){
+        if(!personal26&&py.length()>=4&&py.length()<=40&&!LEGAL.contains(py)){ // exact single syllable: no correction ahead
             // junk decode carved into single letters (wo'x'a'n'g'ni)
             // counts as no decode: resegment keeping the bad chunk whole
             boolean junk=bestE.isEmpty();
@@ -2494,8 +2501,9 @@ public class Engine {
                 // characters must not bury jin characters. In a
                 // multi-syllable sentence first-word candidates stay
                 // available with a mild penalty.
-                double partPen=full?0:(LEGAL.contains(py)?-7.0-0.5*(py.length()-j):-1.5-0.1*(py.length()-j));
-                double s=score(e,prev)-0.4*(e.word.length()-1)+partPen;
+                double partPen=full?0:(LEGAL.contains(py)?-10.0-0.5*(py.length()-j):-1.5-0.1*(py.length()-j));
+                double s=score(e,prev)-0.4*(e.word.length()-1)+partPen
+                    +(full&&LEGAL.contains(py)&&e.syl.length==1&&e.word.length()==1?1.2:0); // exact-reading common char first
                 scored.add(new Object[]{e.word,s,j});
             }
         }
@@ -2504,7 +2512,7 @@ public class Engine {
         // (de->deng 等/灯, ma->mai 买不到, chen->cheng 城市) must not
         // bury the exact-reading common characters: heavy demotion.
         // While still typing an incomplete syllable they stay useful.
-        double prefixPenalty=LEGAL.contains(py)?11.0:5.0;
+        double prefixPenalty=LEGAL.contains(py)?14.0:5.0;
         if(py.length()>=2&&byPy instanceof TreeMap){
             int added=0;
             for(Map.Entry<String,List<Entry>> en:((TreeMap<String,List<Entry>>)byPy).tailMap(py).entrySet()){
@@ -2674,7 +2682,7 @@ public class Engine {
         // initials phrase must never steal the syllable). Longer
         // codes penalised more: they are usually sentences typed
         // in full, not initials.
-        double pen=1.8+(LEGAL_CODES.contains(code)?2.8:0)
+        double pen=1.8+(LEGAL_CODES.contains(code)?4.8:0)
                   +Math.max(0,code.length()-3)*1.2;
         return score(e,prev)+jpBoost(e.word)-0.7*(e.word.length()-1)-pen;
     }
@@ -2887,7 +2895,7 @@ public class Engine {
         boolean personal9=false;
         for(String t:front9)if(!t.equals(decodeText))personal9=true;
         if(!personal9&&(forced==null||forced.isEmpty())
-           &&code.length()>=6&&code.length()<=40){
+           &&code.length()>=6&&code.length()<=40&&!LEGAL_CODES.contains(code)){
             List<String> base9=best.isEmpty()
                 ?Arrays.asList(bestPy9(code,prev,forced)
                     .replaceAll("[0-9]","").split("'"))
@@ -2959,8 +2967,9 @@ public class Engine {
                 // same rule as 26-key: a code that is one whole
                 // syllable (94264=xiang) demotes shorter-segment
                 // characters (94=yi/zi/xi) below xiang characters
-                double partPen=full?0:(LEGAL_CODES.contains(code)?-7.0-0.5*(code.length()-j):-1.5-0.1*(code.length()-j));
-                scored.add(new Object[]{e.word,score(e,prev)-0.4*(e.word.length()-1)+partPen,j});
+                double partPen=full?0:(LEGAL_CODES.contains(code)?-10.0-0.5*(code.length()-j):-1.5-0.1*(code.length()-j));
+                scored.add(new Object[]{e.word,score(e,prev)-0.4*(e.word.length()-1)+partPen
+                    +(full&&LEGAL_CODES.contains(code)&&e.syl.length==1&&e.word.length()==1?1.2:0),j});
             }
         }
         // jianpin alternatives (scrollable): consumed = whole code,
@@ -3523,6 +3532,26 @@ public class Engine {
      *  (3) personal learned words (via score()). Ranked by combined
      *  score; duplicates, punctuation and non-Chinese filtered out.
      *  After sentence-ending punctuation, common sentence starters. */
+    private volatile Map<String,List<Entry>> wordPrefixIdx=null;
+    private Map<String,List<Entry>> wordPrefixIdx(){
+        Map<String,List<Entry>> idx=wordPrefixIdx;
+        if(idx!=null)return idx;
+        synchronized(this){
+            if(wordPrefixIdx!=null)return wordPrefixIdx;
+            idx=new HashMap<>();
+            for(Entry e:byWord.values()){
+                if(e.score<-11.5||e.word.length()<2||e.word.length()>5)continue;
+                for(int k=1;k<=2&&k<e.word.length();k++)
+                    if(e.word.length()<=k+3)
+                        idx.computeIfAbsent(e.word.substring(0,k),x->new ArrayList<>()).add(e);
+            }
+            for(List<Entry> l:idx.values()){
+                l.sort((a,b)->Double.compare(b.score,a.score));
+                if(l.size()>200)l.subList(200,l.size()).clear();
+            }
+            wordPrefixIdx=idx;return idx;
+        }
+    }
     public List<String> associate(String prev,int limit){
         if(!ready||prev==null||prev.isEmpty())return Collections.emptyList();
         char last=prev.charAt(prev.length()-1);
@@ -3573,7 +3602,7 @@ public class Engine {
         boolean tail2Found=prev.length()>=2&&byWord.containsKey(prev.substring(prev.length()-2));
         for(int k=Math.min(2,prev.length());k>=1;k--){
             String tail=prev.substring(prev.length()-k);
-            for(Entry e:byWord.values()){
+            for(Entry e:wordPrefixIdx().getOrDefault(tail,Collections.emptyList())){
                 if(e.word.length()>k&&e.word.length()<=k+3&&e.word.startsWith(tail)&&e.score>=-11.5){
                     String suf=e.word.substring(k);
                     boolean common=true;

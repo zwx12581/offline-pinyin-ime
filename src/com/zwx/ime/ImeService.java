@@ -27,11 +27,23 @@ public class ImeService extends InputMethodService{
         if(disp.equals(lastComposingSent))return;
         if(ic()==null)return;
         lastComposingSent=disp;
+        if(webEditor){composingShown=false;return;} // keyboard UI shows pinyin; host gets committed text only
         if(disp.isEmpty()){if(composingShown){ic().commitText("",1);composingShown=false;}}
         else{ic().setComposingText(disp,1);composingShown=true;}
     }
     private FrameLayout layoutDrop; // layout dropdown overlay on the keyboard main page
     private boolean composingShown=false;
+    // Web code editors (Monaco in browsers) mishandle composing text:
+    // auto-indent/bracket turns pinyin into junk lines, and
+    // deleteSurroundingText/getTextBeforeCursor may no-op. In known
+    // browsers keep composing in the keyboard UI only and delete via
+    // real KEYCODE_DEL events (v2.7.25).
+    private boolean webEditor=false;
+    private void sendKey(int code){
+        if(ic()==null)return;
+        ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));
+        ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
+    }
     private int imeAction=0; // current field's EditorInfo action (search/send/...)
     private String pendingKey=""; private int pendingIdx=-1; private long pendingTime=0;
     private String compText="";
@@ -43,6 +55,12 @@ public class ImeService extends InputMethodService{
     // THAT position, not append at the end of the sentence (v2.5.2
     // field bug). -1 = append at end (normal typing).
     private int editPos=-1;
+    // Pinyin-line edit mode (v2.7.26): user tapped the pinyin row,
+    // it shows normal font size with a letter cursor at editPos;
+    // typing inserts there, delete removes before it, candidates
+    // refresh on every change. Exits on commit / composing empty.
+    private boolean pyEdit=false;
+    private void exitPyEdit(){pyEdit=false;if(kb!=null)kb.setPinyinEdit(false,-1);}
     // Composing index where the syllable the left column is currently
     // confirming starts. Picking a pinyin option in the left column
     // advances it to the NEXT syllable automatically (user never has
@@ -52,7 +70,7 @@ public class ImeService extends InputMethodService{
     private int leftTargetStart=0;
     private void clearSel(){selStart=selEnd=-1;leftOptStart=leftOptEnd=-1;
         if(kb!=null){kb.setSelectedSyl(-1);kb.setLeftOptions(null);kb.setLeftOptCurrent(null);}}
-    private void clearSelAndEdit(){clearSel();editPos=-1;}
+    private void clearSelAndEdit(){clearSel();editPos=-1;exitPyEdit();}
     /** Composing offset where syllable idx starts, accounting for
      *  manual separator ' characters inside the composing string. */
     private static int sylOffset(String comp,String[] syls,int idx){
@@ -728,7 +746,13 @@ public class ImeService extends InputMethodService{
                 kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
                 kb.resetTouchState();kb.invalidate();
             }
-            if(hw!=null)hw.skin=pal();hw.dark=hw.skin.dark;
+            if(hw!=null){hw.skin=pal();hw.dark=hw.skin.dark;}
+            // reset visibility: a leftover panel/hand mode must not
+            // reopen as a blank keyboard (field: keyboard won't show)
+            if(panelBox!=null)panelBox.setVisibility(openPanel.isEmpty()?View.GONE:View.VISIBLE);
+            if(kb!=null)kb.setVisibility(handMode?View.GONE:View.VISIBLE);
+            if(root!=null)root.setVisibility(View.VISIBLE);
+            inputFrame.setVisibility(View.VISIBLE);
             ViewGroup parent=(ViewGroup)inputFrame.getParent();
             if(parent!=null)parent.removeView(inputFrame);
             long dt=System.currentTimeMillis()-t0;
@@ -770,7 +794,7 @@ public class ImeService extends InputMethodService{
             }
             public void onCursorMove(int dir){
                 lastCursorSlideAt=System.currentTimeMillis();
-                if(ic()!=null)ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,dir>0?KeyEvent.KEYCODE_DPAD_RIGHT:KeyEvent.KEYCODE_DPAD_LEFT));
+                if(ic()!=null)sendKey(dir>0?KeyEvent.KEYCODE_DPAD_RIGHT:KeyEvent.KEYCODE_DPAD_LEFT);
             }
             public void onBatchDelete(){
                 // swipe batch-delete obeys the same rule as long-press:
@@ -824,6 +848,16 @@ public class ImeService extends InputMethodService{
                     kb.setLeftOptCurrent(syls[idx]);
                     kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english));
                 }
+                feedback();
+            }
+            public void onPinyinCursor(int letterPos){
+                if(composing.length()==0)return;
+                pyEdit=true;
+                clearSel();
+                editPos=PinyinEdit.clampPos(letterPos,composing.length());
+                leftTargetStart=PinyinEdit.syllableStart(compText,editPos);
+                if(kb!=null)kb.setPinyinEdit(true,editPos);
+                updateLeftColumn(compText,composing.toString());
                 feedback();
             }
             public void onSyllableOption(String opt){
@@ -1084,7 +1118,15 @@ public class ImeService extends InputMethodService{
         }
         if(composing.length()>0){
             // delete composing chars directly, one per step
-            if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
+            if(pyEdit){
+                editPos=PinyinEdit.clampPos(editPos<0?composing.length():editPos,composing.length());
+                if(editPos>0){
+                    adjustForced(editPos-1,editPos,0);
+                    editPos=PinyinEdit.deleteBefore(composing,editPos);
+                }
+                if(composing.length()==0){exitPyEdit();editPos=-1;}
+                else if(kb!=null)kb.setPinyinEdit(true,editPos);
+            }else if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
                 int at=selEnd-1;
                 adjustForced(at,at+1,0);
                 composing.deleteCharAt(at);
@@ -1121,10 +1163,17 @@ public class ImeService extends InputMethodService{
     private void deleteEditorChars(int n){
         if(ic()==null)return;
         CharSequence sel=ic().getSelectedText(0);
-        if(sel!=null&&sel.length()>0){stampDelete(0);ic().commitText("",1);}
+        if(sel!=null&&sel.length()>0){stampDelete(0);if(!ic().commitText("",1))sendKey(KeyEvent.KEYCODE_DEL);}
         else{
             CharSequence before=ic().getTextBeforeCursor(n+1,0);
-            if(before==null||before.length()==0)return; // box empty
+            if(before==null||before.length()==0){
+                // surrounding-text API unreliable (web editor) or box
+                // truly empty: real DEL key is a no-op when empty and
+                // deletes in Monaco; composing already handled above,
+                // so this never eats composing/committed beyond intent
+                stampDelete(n);for(int i=0;i<n;i++)sendKey(KeyEvent.KEYCODE_DEL);
+                return;
+            }
             int cut=Math.min(n,before.length());
             // do not leave a lone high surrogate behind
             if(before.length()>cut
@@ -1132,7 +1181,7 @@ public class ImeService extends InputMethodService{
                &&Character.isLowSurrogate(before.charAt(before.length()-cut)))
                 cut++;
             stampDelete(cut); // BEFORE mutation
-            ic().deleteSurroundingText(cut,0);
+            if(!ic().deleteSurroundingText(cut,0))for(int i=0;i<cut;i++)sendKey(KeyEvent.KEYCODE_DEL);
         }
         CharSequence bc=ic().getTextBeforeCursor(20,0);
         lastCommitted=bc==null?"":bc.toString();
@@ -1197,6 +1246,20 @@ public class ImeService extends InputMethodService{
         if(reselectSeg!=null&&composing.length()==0&&deleteReselectSeg())return;
         if(reselectSeg!=null)cancelReselect(false);
         emailSuffixMode=false;
+        if(pyEdit&&composing.length()>0){
+            // delete letter before pinyin-line cursor; cursor at
+            // start deletes nothing (never committed text / tail)
+            editPos=PinyinEdit.clampPos(editPos<0?composing.length():editPos,composing.length());
+            if(editPos>0){
+                adjustForced(editPos-1,editPos,0);
+                editPos=PinyinEdit.deleteBefore(composing,editPos);
+                pendingKey="";pendingIdx=-1;
+                leftTargetStart=PinyinEdit.syllableStart(compText,editPos);
+            }
+            if(composing.length()==0){exitPyEdit();editPos=-1;leftTargetStart=0;}
+            else if(kb!=null)kb.setPinyinEdit(true,editPos);
+            refreshCandidates();return;
+        }
         if(selStart>=0&&selEnd>selStart&&selEnd<=composing.length()){
             // ONE letter per tap (the last letter of the selected
             // syllable), never the whole syllable at once (v2.5.2
@@ -1239,8 +1302,8 @@ public class ImeService extends InputMethodService{
             // not auto-open reselect on the previous character
             CharSequence sel=ic().getSelectedText(0);
             stampDelete(sel!=null&&sel.length()>0?0:1); // BEFORE mutation
-            if(sel!=null&&sel.length()>0)ic().commitText("",1);
-            else ic().deleteSurroundingText(1,0);
+            if(sel!=null&&sel.length()>0){if(!ic().commitText("",1))sendKey(KeyEvent.KEYCODE_DEL);}
+            else if(!ic().deleteSurroundingText(1,0))sendKey(KeyEvent.KEYCODE_DEL);
             CharSequence bc=ic().getTextBeforeCursor(20,0);
             lastCommitted=bc==null?"":bc.toString();
             refreshCandidates();
@@ -1257,7 +1320,7 @@ public class ImeService extends InputMethodService{
         if(imeAction>=EditorInfo.IME_ACTION_GO&&imeAction<=EditorInfo.IME_ACTION_PREVIOUS)
             ic().performEditorAction(imeAction);
         else if(!hadComposing)
-            ic().sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
+            sendKey(KeyEvent.KEYCODE_ENTER);
     }
     private List<Engine.Cand> freshCands(int limit){
         String comp=composing.toString();
@@ -1309,6 +1372,7 @@ public class ImeService extends InputMethodService{
      *  decoder can only take it in parts (punctuation / enter /
      *  long-press symbol): nothing typed is ever discarded. */
     private void commitAllComposing(){
+        exitPyEdit();editPos=-1;
         int guard=0;
         while(composing.length()>0&&guard++<64){
             int before=composing.length();
@@ -1325,7 +1389,7 @@ public class ImeService extends InputMethodService{
     }
     private void pick(Engine.Cand cand){pick(cand,true);}
     private void pick(Engine.Cand cand,boolean userSpace){
-        emailSuffixMode=false;
+        emailSuffixMode=false;exitPyEdit();editPos=-1;
         if(composing.length()==0){
             // association / swipe pick: no typed code, derive pinyin
             // so the segment can still be re-picked later
@@ -1447,6 +1511,7 @@ public class ImeService extends InputMethodService{
             // clear; it only landed after finger release stopped
             // the repeats (2026-12-17 field bug).
             setComp("");sendComposing("");
+            if(pyEdit){exitPyEdit();editPos=-1;}
         }
         if(!comp.isEmpty()){
             String d;
@@ -1462,8 +1527,11 @@ public class ImeService extends InputMethodService{
                 }else d=Engine.quickPy9(comp);
             }
             else d=engine.segmentDisplay(comp,prevDisp);
-            if(d!=null&&!d.isEmpty()){
-                setComp(d);updateLeftColumn(d,comp);
+            if(d==null||d.isEmpty())d=comp; // never blank pinyin line
+            {
+                setComp(d);
+                if(pyEdit&&kb!=null){editPos=PinyinEdit.clampPos(editPos<0?comp.length():editPos,comp.length());kb.setPinyinEdit(true,editPos);}
+                updateLeftColumn(d,comp);
                 // Show composing pinyin in the host field NOW, not
                 // after decode: waiting made typed text appear late
                 // in the input box itself (2026-12-17).
@@ -1504,7 +1572,10 @@ public class ImeService extends InputMethodService{
                     showCandObjs(fcands,false,comp);
                     updateLeftColumn(fdisp,comp);
                 });
-            }catch(Throwable t){logError("refreshCandidatesAsync",t);}
+            }catch(Throwable t){logError("refreshCandidatesAsync",t);
+                ui.post(()->{if(gen!=candGen)return;
+                    setComp(comp.isEmpty()?"":comp);
+                    if(!comp.isEmpty()){try{showCandObjs(freshCands(30),false,comp);}catch(Throwable ignored){}}});}
         });
     }
     private void showCandidates(List<String> cands,boolean hand){
@@ -2554,7 +2625,15 @@ public class ImeService extends InputMethodService{
      *  to cover the retyped syllable; otherwise it appends at the end. */
     private void insertComposingChar(char ch){
         if(reselectSeg!=null)cancelReselect(false);
-        if(editPos>=0&&editPos<=composing.length()){
+        if(pyEdit){
+            // insert at the pinyin-line cursor; no syllable
+            // selection is created, cursor advances one letter
+            editPos=PinyinEdit.clampPos(editPos<0?composing.length():editPos,composing.length());
+            adjustForced(editPos,editPos,1);
+            editPos=PinyinEdit.insert(composing,editPos,ch);
+            leftTargetStart=PinyinEdit.syllableStart(compText,editPos);
+            if(kb!=null)kb.setPinyinEdit(true,editPos);
+        }else if(editPos>=0&&editPos<=composing.length()){
             adjustForced(editPos,editPos,1);
             composing.insert(editPos,ch);
             if(selStart>=0&&editPos>=selStart&&editPos<=selEnd)selEnd++;
@@ -2650,6 +2729,16 @@ public class ImeService extends InputMethodService{
             public void onError(String e){ui.post(()->setComp(e));}
         });
     }
+    public void onStartInputView(EditorInfo info,boolean restarting){
+        super.onStartInputView(info,restarting);
+        try{
+            if(inputFrame==null)buildInputView();
+            if(kb!=null){kb.resetTouchState();kb.setVisibility(handMode?View.GONE:View.VISIBLE);kb.invalidate();}
+            if(root!=null)root.setVisibility(View.VISIBLE);
+            refreshCandidates();
+        }catch(Throwable t){logError("onStartInputView",t);
+            try{inputFrame=null;setInputView(buildInputView());}catch(Throwable t2){logError("rebuildInputView",t2);}}
+    }
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
         long t0=System.currentTimeMillis();
@@ -2659,6 +2748,10 @@ public class ImeService extends InputMethodService{
         // clearing it ate typed pinyin and looked like lag. Only a
         // genuinely new field resets state.
         boolean sameField=restarting&&editorKey.equals(lastEditorKey);
+        String pkg=info.packageName==null?"":info.packageName.toLowerCase();
+        webEditor=pkg.contains("browser")||pkg.contains("chrome")||pkg.contains("emmx")
+            ||pkg.contains("firefox")||pkg.contains("opera")||pkg.contains("samsung")
+            ||pkg.contains("webview")||pkg.contains("edge");
         lastEditorKey=editorKey;
         fbVib=Prefs.sp(this).getInt("vib",40);
         fbSound=Prefs.sp(this).getBoolean("sound",false);
