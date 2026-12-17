@@ -14,6 +14,15 @@ public class Fonts{
     private static int cachedChoice=-1;
     public static int choice(Context c){return Prefs.sp(c).getInt("fontChoice",0);}
     public static synchronized void reload(){cached=null;cachedBold=null;cachedChoice=-1;}
+    /** Pick up a settings change WITHOUT dropping the parsed font:
+     *  onStartInput used to call reload() every show, so the first
+     *  frame re-parsed the 2.8MB embedded OTF on the UI thread
+     *  (1-2s keyboard-appear lag, 2026-12-17). Only a real choice
+     *  change invalidates the cache. */
+    public static synchronized void reloadIfChanged(Context c){
+        if(cached!=null&&cachedChoice==choice(c))return;
+        reload();
+    }
     public static synchronized Typeface get(Context c){
         int ch=choice(c);
         if(cached!=null&&cachedChoice==ch)return cached;

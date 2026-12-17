@@ -247,9 +247,8 @@ public class Engine {
     // jianpin are not rewritten; the original decode stays right
     // behind it, nothing is force-replaced. No result is cached or
     // stored (password fields never reach candidate generation).
-    // rimeice lexicon scores run ~2x lower than standard (see
-    // JP_BOOST note): same relative bar needs a smaller penalty
-    private static final double CORRECT_PENALTY=2.5, CORRECT_MARGIN=0.5;
+    // (rimeice branch: 2.5/0.5, its lexicon scores run ~2x lower)
+    private static final double CORRECT_PENALTY=5.0, CORRECT_MARGIN=1.0;
     private static Map<String,List<String>> deletionToLegal=null; // xang -> [xiang]
     private static Map<String,List<String>> codeToLegal=null;     // 94264 -> [xiang,zhang]
     private static synchronized void buildNeighborMaps(){
@@ -1556,7 +1555,44 @@ public class Engine {
      *  keystroke never pays index construction (v2.7.16: first
      *  9/w key spiked 80-170ms building them on demand). */
     public void warmUp(){
-        try{ensureByCode();topSingles();initialsIndex();}catch(Throwable ignored){}
+        try{
+            ensureByCode();topSingles();initialsIndex();fuzzyIndex();
+            buildNeighborMaps();
+            // run both decode paths once so first real keystroke does
+            // not pay class-loading/JIT/index cold costs
+            candidates9C("64426","",5,null);
+            candidatesC("nihao","",5);
+        }catch(Throwable ignored){}
+    }
+    /** Instant approximate 9-key pinyin display from the static legal
+     *  syllable table only (greedy longest code match, most common
+     *  syllable per code). No lexicon access, safe before load and on
+     *  the UI thread; the real decode display replaces it. */
+    private static final Map<String,String> CODE_TO_SYL=new HashMap<>();
+    static{
+        // common syllable first per digit code (display only)
+        String[] pref={"de","le","shi","wo","ni","ta","men","zhe","na","you","ren","zai","bu","yi","ge","shang","lai","dao","shuo","xiang","hao","ma","ne","ba","a","er","san","si","wu","liu","qi","ba","jiu","shi","tian","nian","yue","ri","jin","ming","zuo","xian","hou","qian","li","wai","da","xiao","duo","shao","hen","dou","ye","hai","jiu","hui","neng","ke","yi","yao","xiang","kan","ting","chi","he","mai","qu","hui","jia","xue","sheng","lao","shi","peng","you","zhong","guo","han","yu","ying","wen"};
+        for(String sy:pref)CODE_TO_SYL.putIfAbsent(digitCode(sy),sy);
+        for(String sy:LEGAL)CODE_TO_SYL.putIfAbsent(digitCode(sy),sy);
+    }
+    public static String quickPy9(String code){
+        if(code==null||code.isEmpty())return "";
+        StringBuilder out=new StringBuilder();
+        int i=0;
+        while(i<code.length()){
+            String best=null;int bl=0;
+            for(int j=Math.min(code.length(),i+6);j>i;j--){
+                String sy=CODE_TO_SYL.get(code.substring(i,j));
+                if(sy!=null&&j-i>=2){best=sy;bl=j-i;break;}
+            }
+            if(best==null){ // single digit / tail: show as-is chunk
+                if(out.length()>0)out.append('\'');
+                out.append(code.substring(i));break;
+            }
+            if(out.length()>0)out.append('\'');
+            out.append(best);i+=bl;
+        }
+        return out.toString();
     }
     private Map<Character,List<Entry>> topSingles(){
         Map<Character,List<Entry>> m=topSingles;

@@ -568,19 +568,22 @@ public class ImeService extends InputMethodService{
         engine=new Engine();
         applyFuzzy();
         new Thread(()->{
-            try{Fonts.get(this);Fonts.bold(this);}catch(Exception ignored){}
-            try{HandwritingView.loadTemplates(this);}catch(Exception ignored){}
             try{
-                // Prefer downloaded updates in filesDir, fall back to bundled assets.
+                // Pinyin path first: lexicon+bigram+personal+indexes,
+                // so first candidates are ready ASAP. Fonts/handwriting/
+                // english/wubi/stroke load after and never gate typing
+                // (2026-12-17: sentence typed before candidates appeared).
                 engine.load(openData("lexicon.tsv.gz"));
                 engine.loadBigram(openData("bigram.tsv.gz"));
-                try{engine.loadEnglish(openData("english.txt"));}catch(Exception ignored){}
-                try{engine.loadWubi(openData("wubi.tsv.gz"));}catch(Exception ignored){}
-                try{engine.loadStroke(openData("stroke.tsv.gz"));}catch(Exception ignored){}
                 loadUser();
-                engine.warmUp(); // indexes ready before first keystroke
+                engine.warmUp(); // indexes + first-decode paths ready
                 ui.post(this::refreshCandidates);
             }catch(Exception ignored){}
+            try{Fonts.get(this);Fonts.bold(this);}catch(Exception ignored){}
+            try{HandwritingView.loadTemplates(this);}catch(Exception ignored){}
+            try{engine.loadEnglish(openData("english.txt"));}catch(Exception ignored){}
+            try{engine.loadWubi(openData("wubi.tsv.gz"));}catch(Exception ignored){}
+            try{engine.loadStroke(openData("stroke.tsv.gz"));}catch(Exception ignored){}
         }).start();
         voice=new Voice(this);
         nine=Prefs.sp(this).getBoolean("nine",false);
@@ -1361,12 +1364,27 @@ public class ImeService extends InputMethodService{
         final boolean isNine=nine,isEnglish=english,isAssoc=assocOn;final int kind=inputKind;
         final Map<Integer,String> forced=forcedSnapshot();
         final String prevDisp=compText; // last bubble display (tie-break only)
-        // show pinyin immediately for 26-key (cheap segmentation);
-        // 9-key display arrives with the (coalesced, latest-only) result
-        if(!comp.isEmpty()&&(!isNine||inputKind!=0)){
-            String d=(isEnglish||inputKind!=0)?composingDisplay():engine.segmentDisplay(comp,prevDisp);
-            setComp(d);
-            updateLeftColumn(d,comp); // left column tracks typing at once
+        // Show the pinyin line IMMEDIATELY on every keystroke, both
+        // layouts: 26-key cheap segmentation, 9-key quick static-table
+        // segmentation (no lexicon decode). The async result replaces
+        // it with the exact display + candidates. Waiting for decode
+        // left the composing line blank for a whole sentence when the
+        // first decode was cold (2026-12-17).
+        if(!comp.isEmpty()){
+            String d;
+            if(isEnglish||inputKind!=0)d=composingDisplay();
+            else if(isNine){
+                // keep already-decoded syllables stable, quick-segment
+                // only the new tail (static table cannot tell xiang
+                // from wang on 94264; the decoder already did)
+                String prevCode=prevDisp==null?"":Engine.digitCode(prevDisp.replace("'",""));
+                if(!prevCode.isEmpty()&&comp.startsWith(prevCode)&&comp.length()>prevCode.length()){
+                    String tail=Engine.quickPy9(comp.substring(prevCode.length()));
+                    d=prevDisp+(tail.isEmpty()?"":"'"+tail);
+                }else d=Engine.quickPy9(comp);
+            }
+            else d=engine.segmentDisplay(comp,prevDisp);
+            if(d!=null&&!d.isEmpty()){setComp(d);updateLeftColumn(d,comp);}
         }
         submitCand(()->{
             if(gen!=candGen)return; // superseded before computing: skip entirely
@@ -2453,7 +2471,7 @@ public class ImeService extends InputMethodService{
             float hs=Prefs.sp(this).getInt("kbHeight",100)/100f;
             if(Math.abs(hs-kb.heightScale)>0.001f){kb.heightScale=hs;kb.requestLayout();}
             kb.resetPunctScroll();
-            Fonts.reload(); // pick up font choice/size from settings
+            Fonts.reloadIfChanged(this); // font choice change only; never re-parse per show
             kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
             clearSelAndEdit();
             refreshCandidates();
