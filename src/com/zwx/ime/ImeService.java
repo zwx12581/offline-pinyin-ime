@@ -2121,6 +2121,7 @@ public class ImeService extends InputMethodService{
         final SharedPreferences sp=Prefs.sp(this);
         LinearLayout content=new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(panelTitle("设置中心（长按回车键或点候选栏 ⚙ 打开）"));
         content.addView(panelTitle("键盘皮肤（点选立即生效，重启不丢）"));
         // skin chips, 4 per row, chip bg = skin key color
         LinearLayout row=null;

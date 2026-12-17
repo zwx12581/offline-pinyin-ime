@@ -92,7 +92,9 @@ public class KeyboardView extends View{
     private final StringBuilder swipePath=new StringBuilder();
     private boolean swiping=false, cursorSliding=false, batchDeleted=false, longFired=false;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Runnable repeatDel, longPress;
+    private Runnable repeatDel, longPress, enterTick;
+    private final TouchLogic.EnterHold enterHold=new TouchLogic.EnterHold();
+    private boolean enterCancelled=false;
     private boolean repeatDelFired=false; // long-press delete in progress
     private boolean voiceHold=false; // space long-press voice recording in progress
     // Symbol keyboard (screenshot layout): left category column
@@ -593,6 +595,14 @@ public class KeyboardView extends View{
                 p.setColor(skin.divider);
                 cv.drawRect(r.left,r.bottom-dp(1),r.right,r.bottom,p);
             }else cv.drawRoundRect(r,dp(8),dp(8),p);
+            if(code.equals("ENTER")&&i==pressed){
+                float pr=enterHold.progress(System.currentTimeMillis());
+                if(pr>0){ // hold-to-settings progress fill
+                    p.setColor(accent());
+                    cv.save();cv.clipRect(r.left,r.top,r.left+r.width()*pr,r.bottom);
+                    cv.drawRoundRect(r,dp(8),dp(8),p);cv.restore();
+                }
+            }
             p.setColor(send?0xFFFFFFFF:leftCur?accent():fg());
             p.setTextAlign(Paint.Align.CENTER);
             float size;
@@ -614,6 +624,14 @@ public class KeyboardView extends View{
                 p.setColor(accent());
                 float uw=p.measureText(label);
                 cv.drawRect(r.centerX()-uw/2,r.centerY()+dp(11),r.centerX()+uw/2,r.centerY()+dp(13),p);
+            }
+            if(code.equals("ENTER")){
+                // tiny gear badge: long-press Enter opens settings;
+                // secondary corner hint, main label unchanged
+                p.setColor(send?0xCCFFFFFF:muted());
+                p.setTextSize(dp(10));p.setTextAlign(Paint.Align.RIGHT);
+                cv.drawText("⚙",r.right-dp(4),r.top+dp(12),p);
+                p.setTextAlign(Paint.Align.CENTER);
             }
             // tiny muted corner hint (digit / mic), Baidu style — never competes with the letter
             if(!sub.isEmpty()){
@@ -1056,6 +1074,20 @@ public class KeyboardView extends View{
                     }
                 };
                 handler.postDelayed(repeatDel,400);
+            }else if(code.equals("ENTER")){
+                // long-press (800ms) Enter = settings center, with
+                // progress fill + haptic tick; tap stays Enter,
+                // slide-off cancels, firing never also sends Enter
+                enterHold.down(System.currentTimeMillis());
+                enterTick=new Runnable(){public void run(){
+                    if(enterHold.progress(System.currentTimeMillis())>0){
+                        invalidate();handler.postDelayed(this,50);}}};
+                handler.postDelayed(enterTick,50);
+                longPress=()->{if(enterHold.shouldFire(System.currentTimeMillis())){
+                    enterHold.markFired();longFired=true;
+                    if(listener!=null){listener.onKeyDownFeedback();
+                        listener.onTool("SETTINGS");}invalidate();}};
+                handler.postDelayed(longPress,TouchLogic.EnterHold.THRESHOLD_MS);
             }else if(code.equals("SPACE")){
                 // tap = space; long-press = voice input
                 // (SenseVoice offline): hold to talk, release
@@ -1099,6 +1131,7 @@ public class KeyboardView extends View{
         }
         trail.add(new PointF(x,y));
         String downCode=pressed>=0&&pressed<codes.size()?codes.get(pressed):"";
+        if(downCode.equals("ENTER"))enterHold.move(x-downX,y-downY,getResources().getDisplayMetrics().density);
         if(Math.hypot(x-downX,y-downY)>dp(downCode.equals("SPACE")?42:18))stopLong();
         if(downCode.equals("SPACE")&&Math.abs(x-downX)>dp(TouchLogic.SPACE_SLIDE_DP)){
             cursorSliding=true;
@@ -1128,6 +1161,8 @@ public class KeyboardView extends View{
      *  UP, rollover second-finger DOWN, and ACTION_CANCEL. */
     private void finishKey(boolean commit){
         stopRepeat(); stopLong();
+        if(enterTick!=null){handler.removeCallbacks(enterTick);enterTick=null;}
+        enterCancelled=enterHold.cancelled();enterHold.reset();
         if(voiceHold){voiceHold=false;
             if(listener!=null)listener.onKey("VOICE_END");}
         boolean wasRepeatDel=repeatDelFired;
@@ -1153,6 +1188,7 @@ public class KeyboardView extends View{
                 else if(dc.equals("ABCASSOC")){englishAssoc=!englishAssoc;
                     Prefs.setEnglishAssoc(getContext(),englishAssoc);invalidate();
                     if(listener!=null)listener.onTool("ABCASSOC");}
+                else if(dc.equals("ENTER")&&enterCancelled){/* slid off: no enter, no settings */}
                 else if(!(dc.equals("DEL")&&(wasRepeatDel||System.currentTimeMillis()-downTime>450)))
                     listener.onKey(dc);
             }
