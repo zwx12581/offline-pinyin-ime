@@ -385,7 +385,7 @@ public class Engine {
         if(firstLegal&&first.size()>1){
             Object[] o=scoreSyllableSeq(first,prev);
             if(o!=null){origScore=(Double)o[1];
-                if(origScore/first.size()>-3.3)return null;}
+                if(origScore/first.size()>-4.2)return null;}
         }
         String best=null; double bestScore=-1e18;
         for(List<String> units:unitSets){
@@ -436,7 +436,7 @@ public class Engine {
             // correct sentences score above -4.4/syllable, dropped-
             // letter ones below) skips neighbor generation entirely,
             // so fast typing of correct text pays ~nothing
-            if(origScore/units.size()>-3.3)return null;
+            if(origScore/units.size()>-4.2)return null;
         }
         String bestText=null; double bestScore=-1e17;
         for(int i=0;i<units.size();i++){
