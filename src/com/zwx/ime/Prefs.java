@@ -2,7 +2,12 @@ package com.zwx.ime;
 import android.content.*;
 import android.content.res.Configuration;
 public class Prefs{
-    public static SharedPreferences sp(Context c){return c.getSharedPreferences("ime",Context.MODE_PRIVATE);}
+    private static volatile SharedPreferences cachedSp;
+    public static SharedPreferences sp(Context c){
+        SharedPreferences s=cachedSp;
+        if(s==null){s=c.getApplicationContext().getSharedPreferences("ime",Context.MODE_PRIVATE);cachedSp=s;}
+        return s;
+    }
     public static boolean dark(Context c){
         int mode=sp(c).getInt("theme",0); //0 auto 1 light 2 dark
         if(mode==1)return false; if(mode==2)return true;
