@@ -267,23 +267,34 @@ public class KeyboardView extends View{
     // (hide/layout/height etc. must stay reachable).
     private boolean bubbleVisible(){return !compText.isEmpty();}
     private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
-    public float topHeightDp(){return (bubbleVisible()?26f:0f)+48f;}
+    public float topHeightDp(){return 74f;} // FIXED (26 bubble + 48 candidates) even when idle:
+    // toggling height on composing start/end resized the IME window,
+    // forcing host-app relayout (WebView/RN hosts like Muse stalled
+    // 1-2s and could restartInput mid-typing, 2026-12-17 v2.7.18)
     private void relayoutIfTopChanged(float before){
         if(Math.abs(topHeightDp()-before)>0.5f)requestLayout();
         invalidate();
     }
     public void setCompText(String t){
-        float before=topHeightDp();
         compText=t==null?"":t;
-        relayoutIfTopChanged(before);
+        invalidate();
     }
+    private float[] candWidths=null; // measured once per candidate list, not per frame
     public void setCandidates(String comp,List<String> cands,boolean hand){
-        float before=topHeightDp();
         compText=comp==null?"":comp; topCands=cands==null?new ArrayList<>():new ArrayList<>(cands); handTop=hand;
         candScrollX=0;
-        relayoutIfTopChanged(before);
+        candWidths=new float[topCands.size()];
+        float total=0;
+        for(int i=0;i<topCands.size();i++){
+            p.setTextSize(fs(19));
+            p.setTypeface(i==0?Fonts.boldPeek(getContext()):Fonts.peek(getContext()));
+            candWidths[i]=p.measureText(topCands.get(i))+dp(28);
+            total+=candWidths[i];
+        }
+        candContentW=total;
+        invalidate();
     }
-    public KeyboardView(Context c){super(c);p.setTypeface(Fonts.get(c));
+    public KeyboardView(Context c){super(c);p.setTypeface(Fonts.peek(c));
         symLock=c.getSharedPreferences("ime",0).getBoolean("symLock",false);
         englishAssoc=Prefs.englishAssoc(c);}
     /** Clear transient touch/popup state (used on 9/26 layout switch so a
@@ -525,8 +536,27 @@ public class KeyboardView extends View{
     protected void onDraw(Canvas cv){
         try{drawAll(cv);}catch(Throwable t){android.util.Log.e("OfflineIME","onDraw nine="+nine+" mode="+mode,t);}
     }
+    private long buildKey=Long.MIN_VALUE;
+    private long computeBuildKey(){
+        long k=getWidth()*1000003L+getHeight();
+        k=k*31+mode; k=k*31+(nine?1:0); k=k*31+(english?1:0);
+        k=k*31+inputKind; k=k*31+imeAction; k=k*31+(shift?1:0);
+        k=k*31+(assocOn?1:0); k=k*31+(englishAssoc?1:0);
+        k=k*31+Float.floatToIntBits(heightScale);
+        k=k*31+Float.floatToIntBits(fontScale);
+        k=k*31+leftOptions.hashCode(); k=k*31+Float.floatToIntBits(leftScroll);
+        k=k*31+Float.floatToIntBits(punctScroll);
+        k=k*31+symCat; k=k*31+Float.floatToIntBits(symScroll);
+        k=k*31+Float.floatToIntBits(catScroll);
+        return k;
+    }
     private void drawAll(Canvas cv){
-        build();
+        // Geometry cache: build() reallocates every key RectF/label;
+        // it ran on EVERY frame (each keypress invalidation, pressed
+        // state, candidate update). Rebuild only when geometry inputs
+        // actually change (2026-12-17 v2.7.18 typing-lag fix).
+        long bk=computeBuildKey();
+        if(bk!=buildKey){buildKey=bk;build();}
         cv.drawColor(bg());
         drawTop(cv);
         if(swiping&&trail.size()>1){
@@ -612,7 +642,7 @@ public class KeyboardView extends View{
      *  cells with huge gaps around ~21dp glyphs). Edge padding = gap/2
      *  each side so the visual spacing stays consistent. */
     private float popupCell(){
-        p.setTypeface(Fonts.get(getContext()));
+        p.setTypeface(Fonts.peek(getContext()));
         p.setTextSize(dp(21));
         float maxW=0;
         if(popupItems!=null)for(String s:popupItems)maxW=Math.max(maxW,p.measureText(s));
@@ -639,7 +669,7 @@ public class KeyboardView extends View{
         float W=getWidth();
         float bubbleH=bubbleVisible()?dp(26):0f, rowH=candVisible()?dp(48):0f;
         candRects.clear(); sylRects.clear();
-        p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.get(getContext()));
+        p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
         // --- pinyin small at upper-left of the candidates
         // (screenshot: plain small text, no pill, syllables still
         // individually tappable; selected one gets a small pill) ---
@@ -697,11 +727,12 @@ public class KeyboardView extends View{
         float x=areaL-candScrollX;
         for(int i=0;i<topCands.size();i++){
             String c=topCands.get(i);
-            p.setTextSize(fs(19));
-            p.setTypeface(i==0?Fonts.bold(getContext()):Fonts.get(getContext()));
-            float w=p.measureText(c)+dp(28);
+            float w=(candWidths!=null&&i<candWidths.length)?candWidths[i]:dp(60);
             RectF r=new RectF(x,cy,x+w,cy+rowH);
             candRects.add(r);
+            if(r.right<areaL||r.left>areaR){x+=w;continue;} // offscreen: no measure/draw (lists reach 320)
+            p.setTextSize(fs(19));
+            p.setTypeface(i==0?Fonts.boldPeek(getContext()):Fonts.peek(getContext()));
             if(i==0&&!compText.isEmpty()){
                 // first candidate = whole sentence, highlighted pill
                 // (screenshot), others plain
@@ -714,8 +745,7 @@ public class KeyboardView extends View{
             cv.drawText(c,r.centerX(),cy+rowH/2-(fm.ascent+fm.descent)/2,p);
             x+=w;
         }
-        p.setTypeface(Fonts.get(getContext()));
-        candContentW=x+candScrollX-areaL;
+        p.setTypeface(Fonts.peek(getContext()));
         cv.restore();
         p.setColor(dark?0xFF26282F:0xFFD9DDE6);
         cv.drawRect(0,cy+rowH-dp(1),W,cy+rowH,p);

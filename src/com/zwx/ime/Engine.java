@@ -344,7 +344,21 @@ public class Engine {
      *  the as-typed input does not decode). Conservative: the
      *  correction must beat the as-typed sentence score by
      *  CORRECT_PENALTY+CORRECT_MARGIN under identical scoring. */
+    private final LinkedHashMap<String,String> correctionMemo=
+        new LinkedHashMap<String,String>(64,0.75f,true){
+            protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>64;}
+        };
     private String correctedSentence(List<List<String>> unitSets,String prev,
+                                     boolean nine,String origText){
+        String memoKey=nine+"|"+(prev==null?"":prev)+"|"+unitSets;
+        synchronized(correctionMemo){
+            if(correctionMemo.containsKey(memoKey))return correctionMemo.get(memoKey);
+        }
+        String r=correctedSentenceInner(unitSets,prev,nine,origText);
+        synchronized(correctionMemo){correctionMemo.put(memoKey,r);}
+        return r;
+    }
+    private String correctedSentenceInner(List<List<String>> unitSets,String prev,
                                      boolean nine,String origText){
         String best=null; double bestScore=-1e18;
         for(List<String> units:unitSets){
@@ -458,7 +472,7 @@ public class Engine {
         if(sets.isEmpty())sets.add(Arrays.asList(py));
         return sets;
     }
-    public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);cache9Code=null;cache9Best=null;}
+    public void setHotwords(Collection<String> h){hotwords.clear();if(h!=null)hotwords.addAll(h);clearDecodeCache();}
     private volatile Map<String,List<Object[]>> bigramNext=Collections.emptyMap();
     public void loadBigram(InputStream gz)throws IOException{
         Map<String,Double> m=new HashMap<>();
@@ -469,7 +483,7 @@ public class Engine {
             m.put(p[0]+"\u0001"+p[1],v);
             nxt.computeIfAbsent(p[0],k->new ArrayList<>()).add(new Object[]{p[1],v});
         }}
-        r.close();bigram=m;bigramNext=nxt;cache9Code=null;cache9Best=null;
+        r.close();bigram=m;bigramNext=nxt;clearDecodeCache();
     }
     // function-word context rules: prevChar -> boosted chars for a syllable
     private static final Map<String,String> CTX=new HashMap<>();
@@ -480,12 +494,20 @@ public class Engine {
         Map<String,List<Entry>> py=new TreeMap<>();
         Map<String,Entry> word=new HashMap<>();
         Set<String> syl=new HashSet<>();
-        BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"));
+        BufferedReader r=new BufferedReader(new InputStreamReader(new GZIPInputStream(gz),"UTF-8"),1<<16);
         String line;
+        Map<String,String> intern=new HashMap<>();
         while((line=r.readLine())!=null){
-            String[] p=line.split("\t"); if(p.length<3) continue;
-            String[] sy=p[1].split(" ");
-            Entry e=new Entry(p[0],sy,Double.parseDouble(p[2]));
+            int t1=line.indexOf('\t'); if(t1<0)continue;
+            int t2=line.indexOf('\t',t1+1); if(t2<0)continue;
+            String sylStr=line.substring(t1+1,t2);
+            String[] sy=sylStr.split(" ");
+            for(int i=0;i<sy.length;i++){
+                String in=intern.get(sy[i]);
+                if(in==null){intern.put(sy[i],sy[i]);}else sy[i]=in;
+            }
+            Entry e=new Entry(line.substring(0,t1),sy,
+                Double.parseDouble(line.substring(t2+1)));
             py.computeIfAbsent(e.py,k->new ArrayList<>()).add(e);
             word.putIfAbsent(e.word,e);
             for(String x:sy) syl.add(x);
@@ -496,7 +518,7 @@ public class Engine {
         for(List<Entry> l:py.values()) l.sort((a,b)->Double.compare(b.score+commonBoost(b.word),a.score+commonBoost(a.word)));
         // atomic publish: UI queries never see a half-built lexicon
         byPy=py; byWord=word; syllables=syl;
-        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;byInitials9=null;cache9Code=null;cache9Best=null;strokeCodeByChar=null;neighborCache.clear();}
+        synchronized(this){byFuzzy=null;byInitials=null;byCode=null;byInitials9=null;clearDecodeCache();strokeCodeByChar=null;neighborCache.clear();}
         ready=true;
     }
 
@@ -1102,8 +1124,8 @@ public class Engine {
         Entry e=byWord.get(word);
         return e==null?null:e.py;
     }
-    public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);cache9Code=null;cache9Best=null;}
-    public void learn(String w){userCount.merge(w,1,Integer::sum);cache9Code=null;cache9Best=null;}
+    public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);clearDecodeCache();}
+    public void learn(String w){userCount.merge(w,1,Integer::sum);clearDecodeCache();}
     public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
     /** User-created words (picked character by character, e.g. 组+词
      *  when 组词 was not in the lexicon): learn() alone only counts,
@@ -1139,7 +1161,7 @@ public class Engine {
             for(String sy:syl)sb.append(sy.charAt(0));
             byInitials.get(sb.toString()).sort((a,b)->Double.compare(b.score,a.score));}
         if(byInitials9!=null)addInitials9(e,true);
-        cache9Code=null;cache9Best=null;
+        clearDecodeCache();
     }
     private List<Entry> userEntries(String py){
         List<Entry> l=userByPy.get(py);
@@ -2492,8 +2514,15 @@ public class Engine {
     /** 9-key sentence decoding: Viterbi over digit-code segments, so a long
      *  continuous code (whole sentence typed without picking words) still
      *  yields candidates instead of an empty bar. Returns best entries. */
-    private String cache9Code=null,cache9Prev=null; private List<Entry> cache9Best=null;
-    private double cache9Score=-1e18,lastDecode9Score=-1e18;
+    // Multi-entry decode memo: bestPy9 + candidates9C + prefix tiers
+    // + first-syllable fallback each re-ran the full Viterbi for the
+    // same code within one keystroke (single-entry cache was evicted
+    // by every prefix decode). 128 entries, cleared on learn/load.
+    private final LinkedHashMap<String,Object[]> decodeMemo=new LinkedHashMap<String,Object[]>(128,0.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<String,Object[]> e){return size()>128;}
+    };
+    private void clearDecodeCache(){synchronized(decodeMemo){decodeMemo.clear();}}
+    private double lastDecode9Score=-1e18;
     public List<Entry> decodeBest9(String code,String prev){return decodeBest9(code,prev,null);}
     /** Forced syllables (start index in digit code -> syllable the user
      *  explicitly tapped in the left column). Without this, picking a
@@ -2507,8 +2536,14 @@ public class Engine {
         Set<Integer> bounds=separatorBoundaries(code);
         if(!bounds.isEmpty()){code=code.replace("'","");forced=null;}
         boolean hasForced=forced!=null&&!forced.isEmpty();
-        boolean noCache=hasForced||!bounds.isEmpty();
-        if(!noCache&&code.equals(cache9Code)&&(prev==null?"":prev).equals(cache9Prev)&&cache9Best!=null){lastDecode9Score=cache9Score;return cache9Best;}
+        boolean noCache=!bounds.isEmpty();
+        String memoKey=noCache?null:code+"\u0001"+(prev==null?"":prev)
+            +(hasForced?"\u0001"+forced.toString():"");
+        if(memoKey!=null){
+            Object[] hit;
+            synchronized(decodeMemo){hit=decodeMemo.get(memoKey);}
+            if(hit!=null){lastDecode9Score=(Double)hit[1];return (List<Entry>)hit[0];}
+        }
         ensureByCode();
         int n=code.length();
         // A code that IS one whole legal syllable (94264=zhang/xiang,
@@ -2550,12 +2585,14 @@ public class Engine {
         }
         lastDecode9Score=dp[n];
         if(dp[n]<=-1e17){
-            if(!noCache){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=Collections.emptyList();cache9Score=dp[n];}
+            if(memoKey!=null)synchronized(decodeMemo){
+                decodeMemo.put(memoKey,new Object[]{Collections.emptyList(),dp[n]});}
             return Collections.emptyList();
         }
         LinkedList<Entry> out=new LinkedList<>();
         for(int j=n;j>0;j=back[j]) out.addFirst(bw[j]);
-        if(!noCache){cache9Code=code;cache9Prev=prev==null?"":prev;cache9Best=out;cache9Score=dp[n];}
+        if(memoKey!=null)synchronized(decodeMemo){
+            decodeMemo.put(memoKey,new Object[]{out,dp[n]});}
         return out;
     }
     /** Transition i->j must not cross a forced syllable span, and a
@@ -2955,24 +2992,34 @@ public class Engine {
     /** Most common legal syllable whose digit code starts with the
      *  (incomplete) tail code, or null. Display shows it truncated to
      *  the tail length (typing tian: tail code 842 -> "tia"). */
-    private String bestSameCodeSyllable(String code){
-        String bs=null;double bsc=-1e18;
-        for(String sy:LEGAL)if(digitCode(sy).equals(code)){
-            double sc=sylScore(sy);
-            if(sc>bsc){bsc=sc;bs=sy;}
+    // Lazily built once lexicon is ready (sylScore needs byPy);
+    // previously both scanned all 406 syllables + digitCode per call.
+    private volatile Map<String,String> bestSylByCode=null,tailCompletionMap=null;
+    private void ensureSylMaps(){
+        if(bestSylByCode!=null||!ready)return;
+        synchronized(this){
+            if(bestSylByCode!=null)return;
+            Map<String,String> a=new HashMap<>(),b=new HashMap<>();
+            for(String sy:LEGAL){
+                String c=digitCode(sy);
+                String cur=a.get(c);
+                if(cur==null||sylScore(sy)>sylScore(cur))a.put(c,sy);
+                for(int l=1;l<c.length();l++){
+                    String pre=c.substring(0,l);
+                    String cur2=b.get(pre);
+                    if(cur2==null||sylScore(sy)>sylScore(cur2))b.put(pre,sy);
+                }
+            }
+            tailCompletionMap=b; bestSylByCode=a;
         }
-        return bs;
+    }
+    private String bestSameCodeSyllable(String code){
+        ensureSylMaps();
+        return bestSylByCode==null?null:bestSylByCode.get(code);
     }
     private String tailCompletion(String tailCode){
-        String bs=null;double bsc=-1e18;
-        for(String sy:LEGAL){
-            String c=digitCode(sy);
-            if(c.length()>tailCode.length()&&c.startsWith(tailCode)){
-                double sc=sylScore(sy);
-                if(sc>bsc){bsc=sc;bs=sy;}
-            }
-        }
-        return bs;
+        ensureSylMaps();
+        return tailCompletionMap==null?null:tailCompletionMap.get(tailCode);
     }
     public String bestPy9(String code,String prev,Map<Integer,String> forced){
         return bestPy9(code,prev,forced,null);

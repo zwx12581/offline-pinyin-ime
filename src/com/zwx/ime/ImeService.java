@@ -15,6 +15,21 @@ public class ImeService extends InputMethodService{
     private KeyboardView kb;
     private HandwritingView hw;
     private LinearLayout root,panelBox;
+    private FrameLayout inputFrame; // cached input view, reused across shows
+    private String lastComposingSent=null;
+    private int fbVib=40; private boolean fbSound=false;
+    private String lastEditorKey=null;
+    /** setComposingText deduped: quick display + async exact display
+     *  often send the identical string; each call is a binder IPC into
+     *  the host app and WebView/RN hosts relayout per call. */
+    private void sendComposing(String disp){
+        if(disp==null)disp="";
+        if(disp.equals(lastComposingSent))return;
+        if(ic()==null)return;
+        lastComposingSent=disp;
+        if(disp.isEmpty()){if(composingShown){ic().commitText("",1);composingShown=false;}}
+        else{sendComposing(disp);}
+    }
     private FrameLayout layoutDrop; // layout dropdown overlay on the keyboard main page
     private boolean composingShown=false;
     private int imeAction=0; // current field's EditorInfo action (search/send/...)
@@ -565,26 +580,39 @@ public class ImeService extends InputMethodService{
     }
     public void onCreate(){
         super.onCreate();
+        long t0=System.currentTimeMillis();
         engine=new Engine();
         applyFuzzy();
-        new Thread(()->{
+        Fonts.preload(this); // parse OTF in parallel, never on UI thread
+        Thread loader=new Thread(()->{
             try{
                 // Pinyin path first: lexicon+bigram+personal+indexes,
                 // so first candidates are ready ASAP. Fonts/handwriting/
                 // english/wubi/stroke load after and never gate typing
                 // (2026-12-17: sentence typed before candidates appeared).
+                // Bigram loads in parallel with the lexicon (cold start).
+                Thread bigram=new Thread(()->{
+                    try{engine.loadBigram(openData("bigram.tsv.gz"));}catch(Exception ignored){}
+                },"bigram-load");
+                bigram.start();
                 engine.load(openData("lexicon.tsv.gz"));
-                engine.loadBigram(openData("bigram.tsv.gz"));
+                bigram.join();
                 loadUser();
                 engine.warmUp(); // indexes + first-decode paths ready
+                android.util.Log.i("OfflineIME","cold load+warmUp "
+                    +(System.currentTimeMillis()-t0)+"ms");
                 ui.post(this::refreshCandidates);
             }catch(Exception ignored){}
-            try{Fonts.get(this);Fonts.bold(this);}catch(Exception ignored){}
             try{HandwritingView.loadTemplates(this);}catch(Exception ignored){}
             try{engine.loadEnglish(openData("english.txt"));}catch(Exception ignored){}
             try{engine.loadWubi(openData("wubi.tsv.gz"));}catch(Exception ignored){}
             try{engine.loadStroke(openData("stroke.tsv.gz"));}catch(Exception ignored){}
-        }).start();
+        },"lexicon-load");
+        loader.setPriority(Thread.MAX_PRIORITY-1);
+        loader.start();
+        // Pre-build the input view now (service creation, before the
+        // user taps a field) so first show is just window attach.
+        try{buildInputView();}catch(Throwable t){logError("prebuildInputView",t);}
         voice=new Voice(this);
         nine=Prefs.sp(this).getBoolean("nine",false);
         clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
@@ -663,12 +691,11 @@ public class ImeService extends InputMethodService{
     // ---------- feedback ----------
     private Vibrator vibSvc; private AudioManager audioSvc;
     private void feedback(){
-        SharedPreferences sp=Prefs.sp(this);
-        if(sp.getBoolean("sound",false)){
+        if(fbSound){
             try{if(audioSvc==null)audioSvc=(AudioManager)getSystemService(AUDIO_SERVICE);
                 audioSvc.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD,0.6f);}catch(Exception ignored){}
         }
-        int vib=sp.getInt("vib",40);
+        int vib=fbVib;
         if(vib>0){
             try{
                 if(vibSvc==null)vibSvc=(Vibrator)getSystemService(VIBRATOR_SERVICE);
@@ -681,9 +708,38 @@ public class ImeService extends InputMethodService{
             }catch(Exception ignored){}
         }
     }
-    private TextView sans(TextView tv){tv.setTypeface(Fonts.get(this));return tv;}
+    private TextView sans(TextView tv){tv.setTypeface(Fonts.peek(this));return tv;}
     // ---------- view ----------
     public View onCreateInputView(){
+        long t0=System.currentTimeMillis();
+        if(inputFrame!=null){
+            // Reuse: rebuilding the whole hierarchy (keyboard +
+            // handwriting + buttons) on every show was a first-frame
+            // cost on HyperOS. Refresh mutable state only.
+            applyFuzzy();
+            boolean dark=Prefs.dark(this);
+            if(root!=null)root.setBackgroundColor(dark?0xFF17181C:0xFFECEEF3);
+            if(kb!=null){
+                kb.dark=dark;kb.nine=nine;kb.english=english;
+                kb.inputKind=inputKind;kb.imeAction=imeAction;
+                kb.assocOn=assocOn;kb.englishAssoc=Prefs.englishAssoc(this);
+                kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
+                kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
+                kb.resetTouchState();kb.invalidate();
+            }
+            if(hw!=null)hw.dark=dark;
+            ViewGroup parent=(ViewGroup)inputFrame.getParent();
+            if(parent!=null)parent.removeView(inputFrame);
+            long dt=System.currentTimeMillis()-t0;
+            if(dt>16)android.util.Log.i("OfflineIME","onCreateInputView reuse "+dt+"ms");
+            return inputFrame;
+        }
+        View v=buildInputView();
+        android.util.Log.i("OfflineIME","onCreateInputView build "
+            +(System.currentTimeMillis()-t0)+"ms");
+        return v;
+    }
+    private View buildInputView(){
         applyFuzzy();
         boolean dark=Prefs.dark(this);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
@@ -851,7 +907,7 @@ public class ImeService extends InputMethodService{
         LinearLayout hwBar=new LinearLayout(this);hwBar.setOrientation(LinearLayout.HORIZONTAL);
         hwBar.setVisibility(View.GONE);hwBar.setTag("hwBar");
         for(String t:new String[]{"返回键盘","重写","退一笔","空格","删除","回车"}){
-            Button b=new Button(this);b.setTypeface(Fonts.get(this));b.setText(t);b.setTextSize(14);b.setTypeface(Fonts.get(this));
+            Button b=new Button(this);b.setTypeface(Fonts.peek(this));b.setText(t);b.setTextSize(14);b.setTypeface(Fonts.peek(this));
             b.setOnClickListener(v->{
                 switch(t){
                     case "返回键盘": setHandMode(false);break;
@@ -872,6 +928,7 @@ public class ImeService extends InputMethodService{
         FrameLayout frame=new FrameLayout(this);
         frame.setClipChildren(false);frame.setClipToPadding(false);
         frame.addView(root,new FrameLayout.LayoutParams(-1,-2));
+        inputFrame=frame;
         return frame;
     }
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
@@ -931,7 +988,7 @@ public class ImeService extends InputMethodService{
     }
     private void breakPhrase(){engine.breakPhraseRun();saveUser();}
     private void commit(String text){
-        if(ic()!=null){ic().commitText(text,1);composingShown=false;}
+        if(ic()!=null){ic().commitText(text,1);composingShown=false;lastComposingSent=null;}
         lastCommitAt=System.currentTimeMillis();
         // "@" just committed (symbol keyboard / long-press popup /
         // left column): offer email suffixes in the candidate row.
@@ -1326,7 +1383,7 @@ public class ImeService extends InputMethodService{
             String restDisp=composingDisplay();
             setComp(restDisp);
             if(ic()!=null&&!restDisp.isEmpty()){
-                ic().setComposingText(restDisp,1);composingShown=true;
+                sendComposing(restDisp);
             }
         }
         refreshCandidates();
@@ -1384,7 +1441,13 @@ public class ImeService extends InputMethodService{
                 }else d=Engine.quickPy9(comp);
             }
             else d=engine.segmentDisplay(comp,prevDisp);
-            if(d!=null&&!d.isEmpty()){setComp(d);updateLeftColumn(d,comp);}
+            if(d!=null&&!d.isEmpty()){
+                setComp(d);updateLeftColumn(d,comp);
+                // Show composing pinyin in the host field NOW, not
+                // after decode: waiting made typed text appear late
+                // in the input box itself (2026-12-17).
+                sendComposing(d);
+            }
         }
         submitCand(()->{
             if(gen!=candGen)return; // superseded before computing: skip entirely
@@ -1416,10 +1479,7 @@ public class ImeService extends InputMethodService{
                 ui.post(()->{
                     if(gen!=candGen)return;
                     setComp(fdisp);
-                    if(ic()!=null){
-                        if(fdisp.isEmpty()){if(composingShown){ic().commitText("",1);composingShown=false;}}
-                        else{ic().setComposingText(fdisp,1);composingShown=true;}
-                    }
+                    sendComposing(fdisp);
                     showCandObjs(fcands,false,comp);
                     updateLeftColumn(fdisp,comp);
                 });
@@ -2024,7 +2084,7 @@ public class ImeService extends InputMethodService{
             String disp=composingDisplay();
             setComp(disp);
             if(ic()!=null&&!disp.isEmpty()){
-                ic().setComposingText(disp,1);composingShown=true;
+                sendComposing(disp);
             }
         }else setComp("");
         refreshCandidates();
@@ -2065,7 +2125,7 @@ public class ImeService extends InputMethodService{
     }
     private LinearLayout wrap(View v){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.addView(v);return l;}
     private void addCloseBtn(){
-        Button b=new Button(this);b.setTypeface(Fonts.get(this));b.setText("返回键盘");
+        Button b=new Button(this);b.setTypeface(Fonts.peek(this));b.setText("返回键盘");
         b.setOnClickListener(v->hidePanel());
         panelBox.addView(b);
     }
@@ -2099,10 +2159,10 @@ public class ImeService extends InputMethodService{
         }
         panelBox.addView(panelScroll(list));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-        Button clear=new Button(this);clear.setTypeface(Fonts.get(this));clear.setText("清空全部");
+        Button clear=new Button(this);clear.setTypeface(Fonts.peek(this));clear.setText("清空全部");
         clear.setOnClickListener(v->{saveClipHistory(new ArrayList<>());openPanel="";showPanel("CLIP");});
         row.addView(clear,new LinearLayout.LayoutParams(0,dp(44),1));
-        Button close=new Button(this);close.setTypeface(Fonts.get(this));close.setText("返回键盘");
+        Button close=new Button(this);close.setTypeface(Fonts.peek(this));close.setText("返回键盘");
         close.setOnClickListener(v->hidePanel());
         row.addView(close,new LinearLayout.LayoutParams(0,dp(44),1));
         panelBox.addView(row);
@@ -2130,7 +2190,7 @@ public class ImeService extends InputMethodService{
         }
         panelBox.addView(panelScroll(list));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-        Button add=new Button(this);add.setTypeface(Fonts.get(this));add.setText("＋ 添加短语");
+        Button add=new Button(this);add.setTypeface(Fonts.peek(this));add.setText("＋ 添加短语");
         add.setOnClickListener(v->{
             EditText et=new EditText(this);et.setHint("输入常用语");
             new AlertDialog.Builder(this).setTitle("添加快捷短语").setView(et)
@@ -2140,7 +2200,7 @@ public class ImeService extends InputMethodService{
                 }).setNegativeButton("取消",null).show();
         });
         row.addView(add,new LinearLayout.LayoutParams(0,dp(44),1));
-        Button close=new Button(this);close.setTypeface(Fonts.get(this));close.setText("返回键盘");
+        Button close=new Button(this);close.setTypeface(Fonts.peek(this));close.setText("返回键盘");
         close.setOnClickListener(v->hidePanel());
         row.addView(close,new LinearLayout.LayoutParams(0,dp(44),1));
         panelBox.addView(row);
@@ -2380,7 +2440,7 @@ public class ImeService extends InputMethodService{
         pendingTime=now;
         if(passwordField){
             // show pending char as composing, commit it after a pause / next key
-            if(ic()!=null){ic().setComposingText(composing.toString(),1);composingShown=true;}
+            sendComposing(composing.toString());
             ui.removeCallbacksAndMessages("pw");
             ui.postAtTime(()->{
                 String t=composing.toString();composing.setLength(0);pendingKey="";pendingIdx=-1;
@@ -2446,9 +2506,24 @@ public class ImeService extends InputMethodService{
     }
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
+        long t0=System.currentTimeMillis();
+        String editorKey=info.packageName+"|"+info.fieldId+"|"+info.inputType;
+        // Host restartInput on the SAME field (WebView/RN hosts fire
+        // this on resize/focus churn): preserving composing is vital,
+        // clearing it ate typed pinyin and looked like lag. Only a
+        // genuinely new field resets state.
+        boolean sameField=restarting&&editorKey.equals(lastEditorKey);
+        lastEditorKey=editorKey;
+        fbVib=Prefs.sp(this).getInt("vib",40);
+        fbSound=Prefs.sp(this).getBoolean("sound",false);
+        if(sameField&&composing.length()>0){
+            android.util.Log.i("OfflineIME","onStartInput restart same-field, composing kept");
+            return;
+        }
         breakPhrase(); // switching app/field ends the sentence run
         cancelHwAuto();
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;deleteSession.end();
+        lastComposingSent=null;
         cancelReselect(false); // recentSegs kept: reselect must survive editor restarts
         hideLayoutDropdown();
         imeAction=(info.imeOptions&EditorInfo.IME_FLAG_NO_ENTER_ACTION)!=0
@@ -2459,9 +2534,19 @@ public class ImeService extends InputMethodService{
         passwordField=(cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
             ||(cls==InputType.TYPE_CLASS_NUMBER&&variation==InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         if(passwordField){english=true;if(kb!=null){kb.english=true;kb.mode=0;kb.invalidate();}}
-        if(ic()!=null&&!passwordField){
-            CharSequence before=ic().getTextBeforeCursor(20,0);
-            lastCommitted=before==null?"":before.toString();
+        if(!passwordField){
+            // getTextBeforeCursor is a binder IPC into the host app;
+            // slow hosts (WebView) blocked keyboard show on it.
+            // Defer past first frame; context only feeds association.
+            final String key=editorKey;
+            ui.post(()->{
+                if(!key.equals(lastEditorKey)||ic()==null||passwordField)return;
+                try{
+                    CharSequence before=ic().getTextBeforeCursor(20,0);
+                    lastCommitted=before==null?"":before.toString();
+                    if(composing.length()==0)refreshCandidates();
+                }catch(Throwable ignored){}
+            });
         }
         nine=Prefs.sp(this).getBoolean("nine",nine);
         if(kb!=null){
