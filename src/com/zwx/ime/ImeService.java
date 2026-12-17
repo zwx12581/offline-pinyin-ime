@@ -1281,18 +1281,23 @@ public class ImeService extends InputMethodService{
      *  synchronously instead of committing a short stale word and
      *  throwing away the rest of the sentence. A partial candidate
      *  (first word only) keeps the remaining pinyin composing. */
-    private void pickFirst(){
+    private void pickFirst(){pickFirst(true);}
+    /** userSpace=true only for the space key itself: committing an
+     *  English word then adds the space the user just pressed.
+     *  Settling on a layout/language/mode switch passes false so the
+     *  word lands exactly as typed, no invented trailing space. */
+    private void pickFirst(boolean userSpace){
         if(composing.length()==0)return;
         if(passwordField){ // never dictionary-correct a password
             String t=composing.toString();composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
             commit(t);setComp("");refreshCandidates();return;
         }
         if(composing.toString().equals(candForComposing)&&!currentCandObjs.isEmpty()){
-            pick(currentCandObjs.get(0));return;
+            pick(currentCandObjs.get(0),userSpace);return;
         }
         try{
             List<Engine.Cand> c=freshCands(5);
-            if(!c.isEmpty()){pick(c.get(0));return;}
+            if(!c.isEmpty()){pick(c.get(0),userSpace);return;}
         }catch(Throwable t){logError("pickFirstSync",t);}
         String raw=composing.toString();
         String disp=composingDisplay();
@@ -1307,7 +1312,7 @@ public class ImeService extends InputMethodService{
         int guard=0;
         while(composing.length()>0&&guard++<64){
             int before=composing.length();
-            pickFirst();
+            pickFirst(false); // settle only: never invent a space
             if(composing.length()>=before){ // no progress: commit as-is
                 String raw=composing.toString();
                 String disp=composingDisplay();
@@ -1318,7 +1323,8 @@ public class ImeService extends InputMethodService{
             }
         }
     }
-    private void pick(Engine.Cand cand){
+    private void pick(Engine.Cand cand){pick(cand,true);}
+    private void pick(Engine.Cand cand,boolean userSpace){
         emailSuffixMode=false;
         if(composing.length()==0){
             // association / swipe pick: no typed code, derive pinyin
@@ -1358,7 +1364,7 @@ public class ImeService extends InputMethodService{
         pendingKey="";pendingIdx=-1;clearSelAndEdit();
         if(consumed<=0||consumed>=composing.length()){
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
-            commit(english&&!passwordField?cand.text+" ":cand.text);
+            commit(english&&!passwordField?CommitPolicy.englishText(cand.text,userSpace):cand.text);
             setComp("");
             // session finished: a word assembled character by
             // character becomes a user word, direct candidate next
