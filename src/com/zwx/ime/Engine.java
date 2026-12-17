@@ -247,7 +247,9 @@ public class Engine {
     // jianpin are not rewritten; the original decode stays right
     // behind it, nothing is force-replaced. No result is cached or
     // stored (password fields never reach candidate generation).
-    private static final double CORRECT_PENALTY=5.0, CORRECT_MARGIN=1.0;
+    // rimeice lexicon scores run ~2x lower than standard (see
+    // JP_BOOST note): same relative bar needs a smaller penalty
+    private static final double CORRECT_PENALTY=2.5, CORRECT_MARGIN=0.5;
     private static Map<String,List<String>> deletionToLegal=null; // xang -> [xiang]
     private static Map<String,List<String>> codeToLegal=null;     // 94264 -> [xiang,zhang]
     private static synchronized void buildNeighborMaps(){
@@ -352,6 +354,27 @@ public class Engine {
             }
         }
         return best;
+    }
+    /** Insert corrected sentence just before the as-typed decode
+     *  entry, so personal phrases / exact matches in the front
+     *  block keep their priority over a correction. */
+    private static void insertCorrected(LinkedHashMap<String,Cand> cand,
+            String fixed,int consumed,String decodeText){
+        if(fixed==null||cand.containsKey(fixed))return;
+        LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
+        boolean placed=false;
+        for(Map.Entry<String,Cand> e:cand.entrySet()){
+            if(!placed&&e.getKey().equals(decodeText)){
+                out.put(fixed,new Cand(fixed,consumed)); placed=true;
+            }
+            out.put(e.getKey(),e.getValue());
+        }
+        if(!placed){
+            LinkedHashMap<String,Cand> head=new LinkedHashMap<>();
+            head.put(fixed,new Cand(fixed,consumed));
+            head.putAll(out); out=head;
+        }
+        cand.clear(); cand.putAll(out);
     }
     private Object[] correctedSentenceOne(List<String> units,String prev,
                                      boolean nine,String origText){
@@ -2160,10 +2183,29 @@ public class Engine {
                 break;
             }
         }
-        // missing-letter correction first (v2.7.17): corrected
-        // sentence leads, as-typed decode stays right behind it in
-        // the front block; never a forced replacement
-        if(py.length()>=4&&py.length()<=40){
+        // symbol by name, exact jianpin/full pinyin (gth/wenhao):
+        // Han word first, symbol second (v2.7.15)
+        List<String[]> exactSyms=symbolMatches(py,false,true);
+        List<String[]> prefixSyms=symbolMatches(py,false,false);
+        // unified front block: phrases + personal words + decode,
+        // one sequence by personal use count; sentence-like items
+        // lead with their punctuated variant, plain right after
+        List<String> front26=frontBlock(py,false,decodeText);
+        for(String t:front26){
+            int cons=t.equals(decodeText)?decodeConsumed:py.length();
+            // bare sentence first, punctuated variant second
+            // (v2.7.14: punctuated first got in the way of
+            // continuing to type / space-committing plain text)
+            cand.putIfAbsent(t,new Cand(t,cons));
+            String pv=punctVariant(t);
+            if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,cons));
+        }
+        // missing-letter correction (v2.7.17): corrected sentence
+        // just before the as-typed decode, after personal phrases;
+        // never a forced replacement
+        boolean personal26=false;
+        for(String t:front26)if(!t.equals(decodeText))personal26=true;
+        if(!personal26&&py.length()>=4&&py.length()<=40){
             // junk decode carved into single letters (wo'x'a'n'g'ni)
             // counts as no decode: resegment keeping the bad chunk whole
             boolean junk=bestE.isEmpty();
@@ -2173,23 +2215,7 @@ public class Engine {
                 ?segmentUnitsWithIllegal(py)
                 :Collections.singletonList(Arrays.asList(sylsOf(bestE)));
             String fixed=correctedSentence(units,prev,false,decodeText);
-            if(fixed!=null)cand.put(fixed,new Cand(fixed,py.length()));
-        }
-        // symbol by name, exact jianpin/full pinyin (gth/wenhao):
-        // Han word first, symbol second (v2.7.15)
-        List<String[]> exactSyms=symbolMatches(py,false,true);
-        List<String[]> prefixSyms=symbolMatches(py,false,false);
-        // unified front block: phrases + personal words + decode,
-        // one sequence by personal use count; sentence-like items
-        // lead with their punctuated variant, plain right after
-        for(String t:frontBlock(py,false,decodeText)){
-            int cons=t.equals(decodeText)?decodeConsumed:py.length();
-            // bare sentence first, punctuated variant second
-            // (v2.7.14: punctuated first got in the way of
-            // continuing to type / space-committing plain text)
-            cand.putIfAbsent(t,new Cand(t,cons));
-            String pv=punctVariant(t);
-            if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,cons));
+            insertCorrected(cand,fixed,py.length(),decodeText);
         }
         addExactFullWords(cand,py,prev,false,null);
         boolean exactSymPlaced=insertExactSymbols(cand,exactSyms,py.length(),py,false);
@@ -2580,25 +2606,29 @@ public class Engine {
             ?symbolMatches(code,true,true):Collections.emptyList();
         List<String[]> prefixSyms=(forced==null||forced.isEmpty())
             ?symbolMatches(code,true,false):Collections.emptyList();
-        // missing-key correction first (v2.7.17), same rule as
-        // 26-key; forced syllable = explicit choice, never correct it
-        if((forced==null||forced.isEmpty())
-           &&code.length()>=6&&code.length()<=40){
-            List<List<String>> units=Collections.singletonList(best.isEmpty()
-                ?Arrays.asList(bestPy9(code,prev,forced)
-                    .replaceAll("[0-9]","").split("'"))
-                :Arrays.asList(sylsOf(best)));
-            String fixed=correctedSentence(units,prev,true,decodeText);
-            if(fixed!=null)cand.put(fixed,new Cand(fixed,code.length()));
-        }
+        List<String> front9=Collections.emptyList();
         if(forced==null||forced.isEmpty()){
-            for(String t:frontBlock(code,true,decodeText)){
+            front9=frontBlock(code,true,decodeText);
+            for(String t:front9){
                 cand.putIfAbsent(t,new Cand(t,code.length()));
                 String pv=punctVariant(t);
                 if(pv!=null)cand.putIfAbsent(pv,new Cand(pv,code.length()));
             }
         }else if(decodeText!=null)
             cand.put(decodeText,new Cand(decodeText,code.length()));
+        // missing-key correction (v2.7.17), same rule as
+        // 26-key; forced syllable = explicit choice, never correct it
+        boolean personal9=false;
+        for(String t:front9)if(!t.equals(decodeText))personal9=true;
+        if(!personal9&&(forced==null||forced.isEmpty())
+           &&code.length()>=6&&code.length()<=40){
+            List<List<String>> units=Collections.singletonList(best.isEmpty()
+                ?Arrays.asList(bestPy9(code,prev,forced)
+                    .replaceAll("[0-9]","").split("'"))
+                :Arrays.asList(sylsOf(best)));
+            String fixed=correctedSentence(units,prev,true,decodeText);
+            insertCorrected(cand,fixed,code.length(),decodeText);
+        }
         addExactFullWords(cand,code,prev,true,forced);
         if(best.isEmpty()||code.length()<=3){
             int reserved=0;
