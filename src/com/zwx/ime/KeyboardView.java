@@ -277,12 +277,14 @@ public class KeyboardView extends View{
     // the candidate row; idle with nothing shows only the toolbar
     // (hide/layout/height etc. must stay reachable).
     private boolean bubbleVisible(){return !compText.isEmpty();}
-    /** Keys start: typing two rows (22+44), idle one row (44) with
-     *  taller keys filling the same fixed total height. */
-    private float keysTopDp(){return compText.isEmpty()?44f:66f;}
+    /** Keys start: FIXED 66dp strip in BOTH states (v2.7.24).
+     *  Key rows never move/resize idle vs typing; only strip
+     *  content changes. Height % scales the whole layout. */
+    private float layoutScale(){return ((mode==4)?0.8f:1f)*KeyboardGeometry.clampScale(heightScale);}
+    private float keysTopDp(){return KeyboardGeometry.keysTopDp(layoutScale(),!compText.isEmpty());}
     private float toolScrollX=0;
     private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
-    public float topHeightDp(){return 66f;} // FIXED total top reserve (v2.7.23): typing = pinyin row 22 + candidate row 44; idle = toolbar 44 + keys expand 22. Total never changes, no blank row, no resize ever:
+    public float topHeightDp(){return KeyboardGeometry.topHeightDp(layoutScale());} // FIXED strip both states (v2.7.24): typing pinyin22+cand44, idle toolbar44 centred; keys identical, no resize:
     // toggling height on composing start/end resized the IME window,
     // forcing host-app relayout (WebView/RN hosts like Muse stalled
     // 1-2s and could restartInput mid-typing, 2026-12-17 v2.7.18)
@@ -331,8 +333,8 @@ public class KeyboardView extends View{
     protected void onMeasure(int w,int h){
         int width=MeasureSpec.getSize(w);
         float kh=width*0.122f;
-        float scale=((mode==4)?0.8f:1f)*Math.max(0.7f,Math.min(1.4f,heightScale));
-        setMeasuredDimension(width,(int)((kh*4+dp(16))*scale+dp(topHeightDp())));
+        float scale=layoutScale();
+        setMeasuredDimension(width,(int)((kh*4+dp(16)+dp(66))*scale));
     }
     private float dp(float v){return v*getResources().getDisplayMetrics().density;}
     private void build(){
@@ -554,7 +556,7 @@ public class KeyboardView extends View{
     private long buildKey=Long.MIN_VALUE;
     private long computeBuildKey(){
         long k=getWidth()*1000003L+getHeight();
-        k=k*31+mode; k=k*31+(nine?1:0); k=k*31+(compText.isEmpty()?0:1); k=k*31+(english?1:0);
+        k=k*31+mode; k=k*31+(nine?1:0); k=k*31+(english?1:0); // comp state excluded: keys identical idle/typing
         k=k*31+inputKind; k=k*31+imeAction; k=k*31+(shift?1:0);
         k=k*31+(assocOn?1:0); k=k*31+(englishAssoc?1:0);
         k=k*31+Float.floatToIntBits(heightScale);
@@ -696,14 +698,14 @@ public class KeyboardView extends View{
     /** Top strip (v2.7.23, user preference restored): typing shows
      *  TWO rows -- small pinyin on top (22dp, syllables tappable),
      *  candidates below (44dp). Idle shows ONE 44dp toolbar/
-     *  association row and the keys expand to fill the same fixed
-     *  total height: no blank row, window never resizes, host
+     *  association row centred in the same fixed 66dp strip;
+     *  key geometry identical both states, window never resizes, host
      *  never relayouts (Muse lag fix preserved). Right cluster
      *  (gear / layout / collapse) tightened per user screenshot. */
     private void drawTop(Canvas cv){
         float W=getWidth();
         boolean typing=!compText.isEmpty();
-        float rowH=dp(44), cy=typing?dp(22):0; // candidate/toolbar row
+        float S=layoutScale(); float rowH=dp(KeyboardGeometry.candRowHeightDp(S)), cy=dp(KeyboardGeometry.candRowTopDp(S,typing)); // idle centred in fixed strip
         candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
         float iconW=dp(34), layoutW=dp(56), gearW=dp(34);
@@ -721,10 +723,10 @@ public class KeyboardView extends View{
             while(start>0&&acc+ws[start-1]<=avail){acc+=ws[start-1];start--;}
             if(start==syls.length)start=syls.length-1;
             Paint.FontMetrics fm=p.getFontMetrics();
-            float sx=dp(6), py=dp(11);
+            float sx=dp(6), py=dp(11*S);
             if(start>0){p.setColor(muted());cv.drawText("\u2026",sx+dp(4),py-(fm.ascent+fm.descent)/2,p);sx+=dp(10);}
             for(int i=start;i<syls.length;i++){
-                RectF r=new RectF(sx,dp(2),sx+ws[i],dp(20));
+                RectF r=new RectF(sx,dp(2*S),sx+ws[i],dp(20*S));
                 sylRects.add(r); sylRectIdx.add(i);
                 if(compHighlightAll){p.setColor(0xFFF59E0B);cv.drawRoundRect(r,dp(7),dp(7),p);p.setColor(0xFF1A1205);}
                 else if(i==selectedSyl){p.setColor(accent());cv.drawRoundRect(r,dp(7),dp(7),p);p.setColor(0xFFFFFFFF);}
@@ -740,7 +742,7 @@ public class KeyboardView extends View{
         Paint.FontMetrics fm2=p.getFontMetrics();
         cv.drawText(icon,expandRect.centerX(),cy+rowH/2-(fm2.ascent+fm2.descent)/2,p);
         p.setColor(skin.accentSoft);
-        cv.drawRoundRect(new RectF(layoutRect.left+dp(2),cy+dp(6),layoutRect.right-dp(2),cy+rowH-dp(6)),dp(8),dp(8),p);
+        cv.drawRoundRect(new RectF(layoutRect.left+dp(2),cy+dp(6*S),layoutRect.right-dp(2),cy+rowH-dp(6*S)),dp(8),dp(8),p);
         p.setColor(accent());p.setTextSize(fs(12.5f));
         String layoutLabel=inputKind==1?"\u4e94\u7b14\u25be":inputKind==2?"\u7b14\u753b\u25be":english?(nine?"\u4e2d\u65879\u952e":"\u4e2d\u658726\u952e"):(nine?"\u4e5d\u5bab\u683c\u25be":"26\u952e\u25be");
         cv.drawText(layoutLabel,layoutRect.centerX(),cy+rowH/2-(p.getFontMetrics().ascent+p.getFontMetrics().descent)/2,p);
@@ -779,7 +781,7 @@ public class KeyboardView extends View{
                 p.setTypeface(i==0?Fonts.boldPeek(getContext()):Fonts.peek(getContext()));
                 if(i==0&&typing){
                     p.setColor(skin.firstCandBg);
-                    cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(4),r.right-dp(4),cy+rowH-dp(4)),dp(10),dp(10),p);
+                    cv.drawRoundRect(new RectF(r.left+dp(4),cy+dp(4*S),r.right-dp(4),cy+rowH-dp(4*S)),dp(10),dp(10),p);
                 }
                 p.setColor(i==0&&typing?skin.firstCandFg:fg());
                 p.setTextAlign(Paint.Align.CENTER);
