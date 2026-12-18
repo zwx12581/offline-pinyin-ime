@@ -152,6 +152,17 @@ public class PunctTest{
     check(rank(e.candidates("chuhao","",30),"除号")==1&&rank(e.candidates("chuhao","",30),"÷")==2,"chuhao -> 除号 #1, ÷ #2");
     check(rank(e.candidates("aixin","",30),"爱心")==1&&rank(e.candidates("aixin","",30),"♥")==2,"aixin -> 爱心 #1, ♥ #2");
     check(rank(e.candidates("banquan","",30),"版权")==1&&rank(e.candidates("banquan","",30),"©")==2,"banquan -> 版权 #1, © #2");
+    // v2.7.27 field bug: keyi/kexi share 9-key code 5394; symbol
+    // name 克西 must not steal first place from 可以 (ξ stays #2),
+    // while exact 26-key kexi still promotes 克西/ξ
+    List<String> keyi9=e.candidates9("5394","",30);
+    System.out.println("5394 top4="+keyi9.subList(0,Math.min(4,keyi9.size())));
+    check(rank(keyi9,"可以")==1&&rank(keyi9,"ξ")==2,"5394: 可以#1, ξ#2 (not 克西#1)");
+    check(rank(e.candidates("kexi","",30),"克西")==1&&rank(e.candidates("kexi","",30),"ξ")==2,"kexi 26-key -> 克西 #1, ξ #2");
+    // everyday whole word beats same-code stranger, sentence intact
+    check(rank(e.candidates9("943943","",30),"谢谢")==1,"943943 谢谢 #1 (not 这些)");
+    check(rank(e.candidates9("943943366494","",30),"这些东西")==1,"943943366494 这些东西 #1");
+    check(rank(e.candidates9("949264","",30),"希望")==1,"949264 希望 #1");
 
     // 3) long-press narrowing state machine
     List<String> segs=Arrays.asList("我到家了","到家","家了","我","到","家","了","吃饭","你吃饭了吗");

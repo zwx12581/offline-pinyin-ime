@@ -293,14 +293,14 @@ public class KeyboardView extends View{
     // the candidate row; idle with nothing shows only the toolbar
     // (hide/layout/height etc. must stay reachable).
     private boolean bubbleVisible(){return !compText.isEmpty();}
-    /** Keys start: FIXED 66dp strip in BOTH states (v2.7.24).
+    /** Keys start: FIXED 56dp strip in BOTH states (v2.7.24).
      *  Key rows never move/resize idle vs typing; only strip
      *  content changes. Height % scales the whole layout. */
     private float layoutScale(){return ((mode==4)?0.8f:1f)*KeyboardGeometry.clampScale(heightScale);}
     private float keysTopDp(){return KeyboardGeometry.keysTopDp(layoutScale(),!compText.isEmpty());}
     private float toolScrollX=0;
     private boolean candVisible(){return true;} // candidate row always present (layout switch + ✕/⌄ on right)
-    public float topHeightDp(){return KeyboardGeometry.topHeightDp(layoutScale());} // FIXED strip both states (v2.7.24): typing pinyin22+cand44, idle toolbar44 centred; keys identical, no resize:
+    public float topHeightDp(){return KeyboardGeometry.topHeightDp(layoutScale());} // FIXED strip both states (v2.7.24): typing pinyin20+cand36, idle toolbar36 centred; keys identical, no resize:
     // toggling height on composing start/end resized the IME window,
     // forcing host-app relayout (WebView/RN hosts like Muse stalled
     // 1-2s and could restartInput mid-typing, 2026-12-17 v2.7.18)
@@ -354,7 +354,7 @@ public class KeyboardView extends View{
         int width=MeasureSpec.getSize(w);
         float kh=width*0.122f;
         float scale=layoutScale();
-        setMeasuredDimension(width,(int)((kh*4+dp(16)+dp(66))*scale));
+        setMeasuredDimension(width,(int)((kh*4+dp(16)+dp(KeyboardGeometry.TOP_DP))*scale));
     }
     private float dp(float v){return v*getResources().getDisplayMetrics().density;}
     private void build(){
@@ -770,9 +770,9 @@ public class KeyboardView extends View{
         p.setTextAlign(Paint.Align.CENTER);
     }
     /** Top strip (v2.7.23, user preference restored): typing shows
-     *  TWO rows -- small pinyin on top (22dp, syllables tappable),
-     *  candidates below (44dp). Idle shows ONE 44dp toolbar/
-     *  association row centred in the same fixed 66dp strip;
+     *  TWO rows -- small pinyin on top (20dp, syllables tappable),
+     *  candidates below (36dp). Idle shows ONE 36dp toolbar/
+     *  association row centred in the same fixed 56dp strip;
      *  key geometry identical both states, window never resizes, host
      *  never relayouts (Muse lag fix preserved). Right cluster
      *  (gear / layout / collapse) tightened per user screenshot. */
@@ -782,9 +782,9 @@ public class KeyboardView extends View{
         float S=layoutScale(); float rowH=dp(KeyboardGeometry.candRowHeightDp(S)), cy=dp(KeyboardGeometry.candRowTopDp(S,typing)); // idle centred in fixed strip
         // pinyin edit mode: pinyin row 22->28dp (NORMAL font size,
         // letters + cursor), candidate row shrinks inside the SAME
-        // fixed 66dp strip -- keys never move, window never resizes
+        // fixed 56dp strip -- keys never move, window never resizes
         boolean pyEd=typing&&pyEdit;
-        if(pyEd){cy=dp(28*S);rowH=dp(38*S);}
+        if(pyEd){cy=dp(24*S);rowH=dp(32*S);}
         pyRowBottom=typing?cy:0;
         candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
@@ -806,7 +806,7 @@ public class KeyboardView extends View{
             while(start>0&&acc+ws[start-1]<=avail){acc+=ws[start-1];start--;}
             if(start==syls.length)start=syls.length-1;
             Paint.FontMetrics fm=p.getFontMetrics();
-            float sx=dp(6), py=dp(11*S);
+            float sx=dp(6), py=dp(10*S);
             // letter boundaries for tap-to-edit cursor placement;
             // hidden head syllables collapse to the left edge
             int totalLetters=PinyinEdit.letterCount(compText);
@@ -816,7 +816,7 @@ public class KeyboardView extends View{
             for(int i=0;i<=hidden;i++)pyBounds[i]=sx;
             int letterIdx=hidden;
             for(int i=start;i<syls.length;i++){
-                RectF r=new RectF(sx,dp(2*S),sx+ws[i],dp(20*S));
+                RectF r=new RectF(sx,dp(1*S),sx+ws[i],dp(19*S));
                 float textW=p.measureText(syls[i]);
                 float tx=r.centerX()-textW/2;
                 for(int j=0;j<syls[i].length();j++){
