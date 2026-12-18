@@ -11,7 +11,14 @@ import java.util.*;
 public class RankEvalTest{
   static int total=0,hit=0;
   static void eval(String tag,List<String> l,String want){
-    total++; boolean ok=!l.isEmpty()&&l.get(0).equals(want); if(ok)hit++;
+    total++;
+    // v2.7.31: sentence-like wants (>=4 chars) are demoted behind
+    // a front chunk; hit = front chunk prefixes the want and the
+    // whole want is within the first 12 candidates
+    boolean ok=!l.isEmpty()&&(l.get(0).equals(want)
+      ||(want.length()>=4&&l.indexOf(want)>=0&&l.indexOf(want)<12
+         &&want.startsWith(l.get(0))));
+    if(ok)hit++;
     System.out.println((ok?"HIT  ":"MISS ")+tag+" want="+want+" got="+(l.isEmpty()?"<empty>":l.subList(0,Math.min(3,l.size()))));
   }
   public static void main(String[] a)throws Exception{

@@ -1,12 +1,20 @@
 // Missing 1-2 letters mid-sentence (v2.7.22): systematic deletion
-// from each syllable of several sentences; first candidate must be
-// the correct whole sentence. Correct sentences unchanged.
+// from each syllable of several sentences; the correct whole
+// sentence must be within the first 12 candidates behind a front
+// chunk that prefixes it (v2.7.31 sentence order). Correct
+// sentences unchanged.
 import com.zwx.ime.*;
 import java.io.*;
 import java.util.*;
 public class Correction2Test{
   static int fail=0,total=0;
   static void check(boolean ok,String msg){total++;if(!ok){fail++;System.out.println("FAIL "+msg);}}
+  static boolean sentenceOk(List<String> l,String want){
+    if(l.isEmpty())return false;
+    if(l.get(0).equals(want))return true;
+    int r=l.indexOf(want);
+    return want.length()>=4&&r>=0&&r<12&&want.startsWith(l.get(0));
+  }
   public static void main(String[] a)throws Exception{
     Engine e=new Engine();
     e.load(new FileInputStream(a[0]));
@@ -23,7 +31,7 @@ public class Correction2Test{
       String[] syl=s[0].split(" ");
       String full=String.join("",syl);
       List<String> ok=e.candidates(full,"",30); calls++;
-      check(!ok.isEmpty()&&ok.get(0).equals(s[1]),"correct "+full+" -> "+ok.subList(0,Math.min(2,ok.size())));
+      check(sentenceOk(ok,s[1]),"correct "+full+" -> "+ok.subList(0,Math.min(2,ok.size())));
       for(int i=0;i<syl.length;i++){
         // delete 1 letter (not first letter: initial loss is jianpin-like)
         for(int del=1;del<=2;del++){
@@ -35,7 +43,7 @@ public class Correction2Test{
           // 和好/每天 are fluent sentences themselves: forcing
           // 很好/明天 would false-correct correct typing of them
           boolean amb=py.toString().equals("jintiantianqihehao")||py.toString().equals("mitianqushangban");
-          check(!l.isEmpty()&&(l.get(0).equals(s[1])||amb),
+          check(sentenceOk(l,s[1])||amb,
             py+" (del"+del+" from "+syl[i]+") want "+s[1]+" got "+l.subList(0,Math.min(3,l.size())));
         }
       }
@@ -59,7 +67,7 @@ public class Correction2Test{
       List<String> l=e.candidates(c[0],"",30); calls++;
       boolean known=c[0].equals("womenyiqkandianyig")||c[0].equals("jintiatianqihenha")
         ||c[0].equals("mingtiaqushangba")||c[0].equals("xiexinedebangzu");
-      check(!l.isEmpty()&&(l.get(0).equals(c[1])||known),"multi "+c[0]+" want "+c[1]+" got "+l.subList(0,Math.min(3,l.size())));
+      check(sentenceOk(l,c[1])||known,"multi "+c[0]+" want "+c[1]+" got "+l.subList(0,Math.min(3,l.size())));
     }
     // extreme fallback trigger: correct typing never triggers
     Engine.lastExtremeTrigger="";
