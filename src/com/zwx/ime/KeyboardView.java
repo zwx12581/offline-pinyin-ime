@@ -33,6 +33,9 @@ public class KeyboardView extends View{
         default void onSyllableOption(String opt){}
         /** Tap on the pinyin line: letter-level cursor position. */
         default void onPinyinCursor(int letterPos){}
+        /** Tap on an already-picked segment in the pinyin line
+         *  (dark block): revert it back to pinyin to re-pick. */
+        default void onPickedSegment(int index){}
     }
     public Listener listener;
     public Skin skin=Skin.LIGHT;
@@ -274,6 +277,41 @@ public class KeyboardView extends View{
     // selected-syllable pill and from normal composing pinyin
     private boolean compHighlightAll=false;
     public void setCompHighlightAll(boolean on){compHighlightAll=on;invalidate();}
+    // Already-picked segments (v2.7.30): while the rest of the
+    // sentence still composes, picked words stay in the pinyin
+    // line where their pinyin was; the most recent sits in a
+    // DARK square block = just picked, tappable to revert to
+    // pinyin and re-pick. Earlier segments stay tappable too.
+    private List<String> pickedSegs=new ArrayList<>();
+    private final List<RectF> pickedRects=new ArrayList<>();
+    public void setPickedSegments(List<String> segs){
+        pickedSegs=segs==null?new ArrayList<>():new ArrayList<>(segs);
+        invalidate();
+    }
+    /** Draw picked segments at the left of the pinyin row,
+     *  returns x where the remaining pinyin starts. */
+    private float drawPickedSegs(Canvas cv,float S,float rowBottom,float textSize){
+        pickedRects.clear();
+        if(pickedSegs.isEmpty())return dp(6);
+        p.setTextSize(textSize);p.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics fm=p.getFontMetrics();
+        float sx=dp(6);
+        for(int i=0;i<pickedSegs.size();i++){
+            String t=pickedSegs.get(i);
+            float w=p.measureText(t)+dp(10);
+            RectF r=new RectF(sx,dp(1*S),sx+w,rowBottom-dp(1*S));
+            pickedRects.add(r);
+            if(i==pickedSegs.size()-1){
+                // dark square block around the just-picked word
+                p.setColor(skin.dark?0xFF4B5563:0xFF374151);
+                cv.drawRoundRect(r,dp(4),dp(4),p);
+                p.setColor(0xFFFFFFFF);
+            }else p.setColor(skin.subFg);
+            cv.drawText(t,r.centerX(),rowBottom/2-(fm.ascent+fm.descent)/2,p);
+            sx+=w+dp(2);
+        }
+        return sx;
+    }
         private RectF expandRect=null, layoutRect=null, gearRect=null;
     // v2.7.22 idle toolbar: the reserved 26dp pinyin row (fixed
     // height, anti-relayout) shows tool shortcuts when not composing
@@ -728,13 +766,17 @@ public class KeyboardView extends View{
         p.setTextSize(fs(17));p.setTextAlign(Paint.Align.LEFT);
         p.setTypeface(Fonts.peek(getContext()));
         float sepW=p.measureText("'");
+        // picked segments occupy the left of the edit row too
+        // (dark block on the last); pinyin letters follow them
+        float pickedW=0;
+        for(String t:pickedSegs)pickedW+=p.measureText(t)+dp(12);
         float[] sylW=new float[syls.length];
-        float total=dp(16);
+        float total=dp(16)+pickedW;
         for(int i=0;i<syls.length;i++){sylW[i]=p.measureText(syls[i]);total+=sylW[i]+(i<syls.length-1?sepW:0);}
         // raw (unscrolled) boundary x per letter, then shift so
         // the cursor is comfortably inside the row
         float[] raw=new float[letters+1];
-        float x=dp(8);int li=0;
+        float x=dp(8)+pickedW;int li=0;
         for(int i=0;i<syls.length;i++){
             for(int j=0;j<syls[i].length();j++){
                 raw[li]=x+p.measureText(syls[i].substring(0,j));li++;
@@ -755,7 +797,25 @@ public class KeyboardView extends View{
         Paint.FontMetrics fm=p.getFontMetrics();
         float base=rowBottom/2-(fm.ascent+fm.descent)/2;
         cv.save();cv.clipRect(dp(4),0,W-dp(4),rowBottom);
-        float dx=dp(8)-shift;
+        // picked segments (scrolled with the row), dark block last
+        pickedRects.clear();
+        float px=dp(6)-shift;
+        p.setTextAlign(Paint.Align.CENTER);
+        for(int i=0;i<pickedSegs.size();i++){
+            String t=pickedSegs.get(i);
+            float w=p.measureText(t)+dp(10);
+            RectF r=new RectF(px,dp(3*S),px+w,rowBottom-dp(3*S));
+            pickedRects.add(r);
+            if(i==pickedSegs.size()-1){
+                p.setColor(skin.dark?0xFF4B5563:0xFF374151);
+                cv.drawRoundRect(r,dp(4),dp(4),p);
+                p.setColor(0xFFFFFFFF);
+            }else p.setColor(skin.subFg);
+            cv.drawText(t,r.centerX(),base,p);
+            px+=w+dp(2);
+        }
+        p.setTextAlign(Paint.Align.LEFT);
+        float dx=dp(8)+pickedW-shift;
         for(int i=0;i<syls.length;i++){
             p.setColor(fg());
             cv.drawText(syls[i],dx,base,p);
@@ -786,7 +846,7 @@ public class KeyboardView extends View{
         boolean pyEd=typing&&pyEdit;
         if(pyEd){cy=dp(24*S);rowH=dp(32*S);}
         pyRowBottom=typing?cy:0;
-        candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear();
+        candRects.clear(); sylRects.clear(); sylRectIdx.clear(); toolRects.clear(); pickedRects.clear();
         p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setTypeface(Fonts.peek(getContext()));
         float iconW=dp(34), layoutW=dp(56), gearW=dp(34);
         expandRect=new RectF(W-iconW,cy,W,cy+rowH);
@@ -799,14 +859,17 @@ public class KeyboardView extends View{
             drawPinyinEdit(cv,W,S,cy);
         }else if(typing){
             String[] syls=compText.split("'");
+            // picked segments first (dark block on the last), the
+            // remaining pinyin follows where its place was
+            float pickedEnd=drawPickedSegs(cv,S,cy,fs(13));
             p.setTextSize(fs(13));p.setTextAlign(Paint.Align.CENTER);
             float[] ws=new float[syls.length]; float need=dp(14);
             for(int i=0;i<syls.length;i++){ws[i]=p.measureText(syls[i])+dp(9);need+=ws[i];}
-            float avail=W-dp(16); int start=syls.length; float acc=0;
+            float avail=W-dp(16)-(pickedEnd-dp(6)); int start=syls.length; float acc=0;
             while(start>0&&acc+ws[start-1]<=avail){acc+=ws[start-1];start--;}
             if(start==syls.length)start=syls.length-1;
             Paint.FontMetrics fm=p.getFontMetrics();
-            float sx=dp(6), py=dp(10*S);
+            float sx=pickedEnd, py=dp(10*S);
             // letter boundaries for tap-to-edit cursor placement;
             // hidden head syllables collapse to the left edge
             int totalLetters=PinyinEdit.letterCount(compText);
@@ -929,6 +992,13 @@ public class KeyboardView extends View{
             }
             case MotionEvent.ACTION_UP:
                 if(!topDragged&&listener!=null){
+                    // tap a picked segment (dark block): revert it
+                    // to pinyin for re-picking -- before the pinyin
+                    // cursor handling, it sits in the same row
+                    for(int i=0;i<pickedRects.size();i++)
+                        if(pickedRects.get(i).contains(topDownX,topDownY)){
+                            listener.onPickedSegment(i);topTouch=0;return true;
+                        }
                     // tap pinyin line: enter edit mode (normal font
                     // size + letter cursor) / move cursor to tap
                     if(!compText.isEmpty()&&topDownY<pyRowBottom&&pyBounds!=null){

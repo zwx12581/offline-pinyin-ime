@@ -162,6 +162,56 @@ public class ImeService extends InputMethodService{
     private final StringBuilder sessionPickText=new StringBuilder();
     private final List<String> sessionPickSyl=new ArrayList<>();
     private void clearSessionPick(){sessionPickText.setLength(0);sessionPickSyl.clear();}
+    // Picked segments still shown in the pinyin line (v2.7.30):
+    // partial picks replace their pinyin in the line, the latest
+    // in a dark block; tapping one reverts it to pinyin. Cleared
+    // when the sentence finishes (composing empty).
+    private final PickedSegments pickedSegs=new PickedSegments();
+    private void syncPicked(){if(kb!=null)kb.setPickedSegments(pickedSegs.texts());}
+    private void clearPicked(){if(!pickedSegs.isEmpty()){pickedSegs.clear();syncPicked();}}
+    /** Tap on a picked segment: delete it (and any picked after
+     *  it) from the editor and restore its pinyin at the front
+     *  of the composing string, candidates re-open for re-pick.
+     *  Verified against the editor text first -- never guess. */
+    private void revertPicked(int idx){
+        String[] plan=pickedSegs.planRevert(idx);
+        if(plan==null||ic()==null)return;
+        exitPyEdit();editPos=-1;clearSel();
+        int sylN=pickedSegs.sylCountFrom(idx);
+        int coreLen=0;
+        List<String> texts=pickedSegs.texts();
+        for(int i=idx;i<texts.size();i++)
+            coreLen+=Engine.stripSentencePunct(texts.get(i)).length();
+        stampDelete(plan[0].length()); // before mutation: echo guard
+        ic().beginBatchEdit();
+        sendComposing(""); // clear editor composing region first
+        CharSequence before=ic().getTextBeforeCursor(plan[0].length(),0);
+        if(before==null||!before.toString().equals(plan[0])){
+            // editor text moved/changed: keep everything, drop the
+            // stale blocks, restore the composing display
+            ic().endBatchEdit();
+            clearPicked();
+            sendComposing(compText);
+            refreshCandidates();
+            return;
+        }
+        ic().deleteSurroundingText(plan[0].length(),0);
+        ic().endBatchEdit();
+        stampDelete();
+        // un-learn this session's tail so re-picking counts once
+        if(sessionPickText.length()>=coreLen)
+            sessionPickText.setLength(sessionPickText.length()-coreLen);
+        for(int i=0;i<sylN&&!sessionPickSyl.isEmpty();i++)
+            sessionPickSyl.remove(sessionPickSyl.size()-1);
+        adjustForced(0,0,plan[1].length());
+        composing.insert(0,plan[1]);
+        leftTargetStart=0;
+        pickedSegs.truncate(idx);syncPicked();
+        CharSequence bc=ic().getTextBeforeCursor(20,0);
+        lastCommitted=bc==null?"":bc.toString();
+        feedback();
+        refreshCandidates();
+    }
     private void showEmailSuffixes(){
         List<Engine.Cand> out=new ArrayList<>();
         for(String s:EMAIL_SUFFIXES)out.add(new Engine.Cand(s,0));
@@ -804,6 +854,7 @@ public class ImeService extends InputMethodService{
         kb.englishAssoc=Prefs.englishAssoc(this);
         kb.heightScale=Prefs.sp(this).getInt("kbHeight",100)/100f;
         kb.fontScale=Prefs.sp(this).getInt("fontScale",100)/100f;
+        syncPicked();
         kb.listener=new KeyboardView.Listener(){
             public void onKey(String code){try{ImeService.this.onKey(code);}catch(Throwable t){logError("onKey "+code,t);}}
             public void onSwipe(String letters){
@@ -868,6 +919,9 @@ public class ImeService extends InputMethodService{
                     kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,lastCommitted));
                 }
                 feedback();
+            }
+            public void onPickedSegment(int index){
+                try{revertPicked(index);}catch(Throwable t){logError("revertPicked",t);}
             }
             public void onPinyinCursor(int letterPos){
                 if(composing.length()==0)return;
@@ -1419,6 +1473,7 @@ public class ImeService extends InputMethodService{
             commit(cand.text);setComp("");refreshCandidates();return;
         }
         int consumed=cand.consumed;
+        int pickSylCount=0;
         String core=Engine.stripSentencePunct(cand.text);
         if(!english&&!passwordField){
             int n=consumed<=0||consumed>=composing.length()?composing.length():consumed;
@@ -1440,12 +1495,14 @@ public class ImeService extends InputMethodService{
                 boolean ok=true;
                 for(String sy:syls)if(sy.isEmpty()||!Engine.isLegalSyllable(sy))ok=false;
                 if(ok){sessionPickText.append(core);sessionPickSyl.addAll(Arrays.asList(syls));
+                    pickSylCount=syls.length;
                     feedPhrase(core,syls);} // actual typed reading
                 else clearSessionPick();
             }
         }
         pendingKey="";pendingIdx=-1;clearSelAndEdit();
         if(consumed<=0||consumed>=composing.length()){
+            clearPicked(); // sentence finished: blocks become plain text
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
             commit(english&&!passwordField?CommitPolicy.englishText(cand.text,userSpace):cand.text);
             setComp("");
@@ -1465,9 +1522,17 @@ public class ImeService extends InputMethodService{
             // partial pick: commit this word, keep the remaining
             // pinyin composing for the next pick (Baidu behaviour)
             String rest=composing.substring(consumed);
+            String pickedCode=composing.substring(0,consumed);
             adjustForced(0,consumed,0);
             composing.setLength(0);composing.append(rest);
             commit(cand.text); // replaces the editor composing region
+            // picked word stays in the pinyin line (dark block)
+            // where its pinyin was; tap it to revert + re-pick
+            if(inputKind==0&&!english&&!passwordField
+               &&core.length()>=1&&core.charAt(0)>0x4e00){
+                pickedSegs.push(cand.text,pickedCode,pickSylCount);
+                syncPicked();
+            }
             // Remaining pinyin must stay visible IMMEDIATELY (bubble +
             // editor composing region), not only when the async
             // candidate refresh lands: in between, the commit's cursor
@@ -1505,7 +1570,7 @@ public class ImeService extends InputMethodService{
         if(reselectSeg==null&&kb!=null)kb.setCompHighlightAll(false);
         if(passwordField){candGen++;setComp("密码");showCandidates(Collections.emptyList(),false);return;}
         if(emailSuffixMode&&composing.length()==0){showEmailSuffixes();return;}
-        if(composing.length()==0)clearSessionPick(); // deleted/cleared mid-session: no stale word
+        if(composing.length()==0){clearSessionPick();clearPicked();} // deleted/cleared mid-session: no stale word/blocks
         // Candidate computation (Viterbi over the lexicon) runs on a
         // background thread so key taps / vibration / layout switch on
         // the UI thread never wait for it. Generation guard drops stale
@@ -2584,7 +2649,25 @@ public class ImeService extends InputMethodService{
             }
             case "HAND": setHandMode(true);return;
             case "LANG":
-                if(composing.length()>0)commitAllComposing();
+                // English typed, no candidate tapped, switch back to
+                // Chinese 9-key: first English candidate commits
+                // directly, no trailing space, keep typing Chinese
+                if(english&&composing.length()>0&&!passwordField){
+                    String typed=composing.toString();
+                    String first=null;
+                    if(typed.equals(candForComposing)&&!currentCandObjs.isEmpty())
+                        first=currentCandObjs.get(0).text;
+                    else if(kb!=null&&kb.englishAssoc){
+                        try{
+                            List<Engine.Cand> c=freshCands(1);
+                            if(!c.isEmpty())first=c.get(0).text;
+                        }catch(Throwable t){logError("LANG english first",t);}
+                    }
+                    composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
+                    clearPicked();
+                    commit(CommitPolicy.switchEnglishText(first,typed));
+                    setComp("");
+                }else if(composing.length()>0)commitAllComposing();
                 english=!english;pendingKey="";pendingIdx=-1;clearSelAndEdit();
                 // 9-key Chinese -> English shows 26-key English;
                 // back to Chinese restores 9-key (kb.effectiveNine)
