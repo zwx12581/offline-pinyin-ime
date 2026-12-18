@@ -23,6 +23,11 @@ public class NineDefaultTest{
     check(!cc.isEmpty(),label+" "+code+" cands non-empty first="+(cc.isEmpty()?"":cc.get(0))+" py="+e.bestPy9(code,""));
   }
   check(e.bestPy9("426","").equals("hao"),label+" 426 default hao got "+e.bestPy9("426",""));
+  // v2.7.29: dia syllable was missing from LEGAL and 嗲 was mis-mapped to die
+  check(Engine.isLegalSyllable("dia"),label+" dia legal");
+  check(e.candidates("dia","",30).contains("嗲"),label+" dia cands contain 嗲 "+e.candidates("dia","",10));
+  check(e.candidates9("342","",30).contains("嗲")||e.syllableColumnOptions(new String[]{"dia"},0,true,"").contains("dia"),label+" 342 reachable dia py="+e.bestPy9("342","")+" cands="+e.candidates9("342","",10));
+  check(e.candidates("diashengdiaqi","",30).contains("嗲声嗲气"),label+" diashengdiaqi "+e.candidates("diashengdiaqi","",5));
   // habit: repeatedly pick 高 (gao) -> default for 426 flips to gao
   Engine e2=new Engine();e2.load(new FileInputStream(a[0]));
   e2.loadBigram(new FileInputStream("app/assets/bigram.tsv.gz"));
