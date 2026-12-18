@@ -13,4 +13,13 @@ public final class CommitPolicy{
     public static String englishText(String text,boolean userAskedSpace){
         return userAskedSpace?text+" ":text;
     }
+    /** English typed but no candidate tapped, then 中/英 back to
+     *  Chinese 9-key (v2.7.30): the candidate row's FIRST English
+     *  word commits directly, NO trailing space, typing continues
+     *  in Chinese right after it. With association off the row is
+     *  empty and the typed word itself is the first candidate. */
+    public static String switchEnglishText(String firstCandidate,String typed){
+        if(firstCandidate!=null&&!firstCandidate.isEmpty())return firstCandidate;
+        return typed==null?"":typed;
+    }
 }

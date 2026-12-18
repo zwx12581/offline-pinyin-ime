@@ -25,8 +25,20 @@ public class EnglishSwitchTest{
     String src=Files.readString(Path.of("src/com/zwx/ime/ImeService.java"));
     check(src.contains("pickFirst(false); // settle only"),
           "commitAllComposing settles without space");
-    check(src.contains("case \"LANG\":\n                if(composing.length()>0)commitAllComposing();"),
-          "LANG (back to 9-key Chinese) settles via commitAllComposing");
+    // v2.7.30: English typed, no candidate tapped, 中/英 back to
+    // 9-key -> candidate row first English commits, no tail space
+    check(CommitPolicy.switchEnglishText("hello","hel").equals("hello"),
+          "switch: first candidate 'hello' commits directly");
+    check(!CommitPolicy.switchEnglishText("hello","hel").endsWith(" "),
+          "switch: first candidate no trailing space");
+    check(CommitPolicy.switchEnglishText(null,"hello").equals("hello"),
+          "switch assoc off: typed word itself commits");
+    check(CommitPolicy.switchEnglishText("","don't").equals("don't"),
+          "switch: empty candidate falls back to typed");
+    check(src.contains("commit(CommitPolicy.switchEnglishText(first,typed));"),
+          "LANG English->Chinese commits first candidate via policy");
+    check(src.contains("else if(composing.length()>0)commitAllComposing();\n                english=!english;"),
+          "LANG Chinese->English still settles via commitAllComposing");
     check(src.contains("private void setInputKind(int kind,boolean nineLayout){\n        if(composing.length()>0)commitAllComposing();"),
           "layout menu switch settles via commitAllComposing");
     check(src.contains("if(on){if(composing.length()>0)commitAllComposing();"),
