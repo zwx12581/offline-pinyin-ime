@@ -1689,6 +1689,28 @@ public class Engine {
             if(!syms.contains(x[2]))syms.add(x[2]);
         }
         List<Map.Entry<String,Cand>> rest=new ArrayList<>(cand.entrySet());
+        // v2.7.27 field bug: a full 9-key code is NOT an exact name
+        // match -- keyi and kexi share code 5394, so promoting the
+        // symbol name put 克西/ξ ahead of 可以. On 9-key promote
+        // only when the natural decode already IS the symbol name
+        // （美元/感叹号） or the user personally uses the symbol;
+        // otherwise the common Han word keeps first place and the
+        // symbol sits second, still one tap away.
+        if(nine&&promote&&!rest.isEmpty()
+           &&!names.contains(rest.get(0).getKey())){
+            boolean personal=false;
+            for(String sym:syms)if(symbolCount(sym)>=2)personal=true;
+            // only demote when the natural decode is FAR commoner
+            // than the symbol name （可以 -6.7 vs 克西 -14.2);
+            // near-ties keep promotion （问号 -13.0 vs 问好 -13.2:
+            // typing wenhao means the symbol name)
+            Entry firstE=byWord.get(rest.get(0).getKey());
+            double firstScore=firstE==null?-99:firstE.score;
+            double nameScore=-99;
+            for(String n:names){Entry ne=byWord.get(n);
+                if(ne!=null)nameScore=Math.max(nameScore,ne.score);}
+            if(!personal&&firstScore-nameScore>4.0)promote=false;
+        }
         cand.clear();
         if(promote||rest.isEmpty()){
             for(String n:names)cand.putIfAbsent(n,new Cand(n,consumed));
@@ -2707,7 +2729,8 @@ public class Engine {
         Object[][] b={{"谢谢",4.2},{"你好",3.6},{"手机",3.0},{"朋友",1.8},
             {"怎么",1.6},{"现在",1.6},{"学习",1.4},{"谢谢你",1.0},{"中国",0.9},
             {"知道",0.9},{"时间",0.8},{"工作",0.8},{"明天",0.8},{"今天",0.8},
-            {"中国人",0.8},{"没有",0.6},{"什么",0.6},{"可以",0.6},{"我们",0.6},{"他们",0.6}};
+            {"中国人",0.8},{"没有",0.6},{"什么",0.6},{"可以",0.6},{"我们",0.6},{"他们",0.6},
+            {"希望",1.4}};
         for(Object[] o:b)JP_BOOST.put((String)o[0],(Double)o[1]);
     }
     private static double jpBoost(String w){Double v=JP_BOOST.get(w);return v==null?0:v;}
@@ -2778,7 +2801,13 @@ public class Engine {
                     // sentence a long syllable/word (zhang, shuang)
                     // must not be carved into common-char pieces
                     // (xia'ni) just because the pieces are frequent.
-                    double sc=dp[i]+score(e,ctx[i])-13.0-1.0*e.syl.length-(e.py.length()==1?2.6:0);
+                    // whole input IS one everyday word （谢谢/可以/你好）:
+                    // corpus frequency understates spoken greetings
+                    // （谢谢 -10.9 lost to 这些 -7.1 on shared code
+                    // 943943); jpBoost applies only whole-code, never
+                    // inside a sentence （这些东西 stays 这些东西）
+                    double sc=dp[i]+score(e,ctx[i])-13.0-1.0*e.syl.length-(e.py.length()==1?2.6:0)
+                        +(i==0&&j==n?jpBoost(e.word):0);
                     if(sc>dp[j]){dp[j]=sc;back[j]=i;bw[j]=e;ctx[j]=ctx[i]+e.word;}
                 }
             }

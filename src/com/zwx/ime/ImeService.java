@@ -1564,6 +1564,11 @@ public class ImeService extends InputMethodService{
                     disp=engine.segmentDisplay(comp,prevDisp);
                     cands=engine.candidatesC(comp,last,30);
                 }
+                // Engine not loaded yet: bestPy9 returns "" and the
+                // async result wiped the quick pinyin line the user
+                // just typed. Never blank a non-empty composing.
+                if((disp==null||disp.isEmpty())&&!comp.isEmpty())
+                    disp=isNine&&!isEnglish?Engine.quickPy9(comp):comp;
                 final String fdisp=disp; final List<Engine.Cand> fcands=cands;
                 ui.post(()->{
                     if(gen!=candGen)return;
@@ -2733,8 +2738,21 @@ public class ImeService extends InputMethodService{
         super.onStartInputView(info,restarting);
         try{
             if(inputFrame==null)buildInputView();
-            if(kb!=null){kb.resetTouchState();kb.setVisibility(handMode?View.GONE:View.VISIBLE);kb.invalidate();}
-            if(root!=null)root.setVisibility(View.VISIBLE);
+            // Fresh show (tap on input box): transient modes left
+            // over from last time (handwriting/panel/symbol/number/
+            // calc/game) hid the normal keyboard and looked like
+            // "tap does not summon the IME / pinyin never appears".
+            // Always reopen on the plain keyboard; restart of the
+            // same field keeps the current mode.
+            if(!restarting){
+                if(handMode)setHandMode(false);
+                hidePanel();hideLayoutDropdown();
+                gameMode=false;
+                if(kb!=null&&kb.mode!=0){kb.mode=0;kb.requestLayout();}
+            }
+            if(inputFrame!=null)inputFrame.setVisibility(View.VISIBLE);
+            if(kb!=null){kb.resetTouchState();kb.setVisibility(handMode?View.GONE:View.VISIBLE);kb.requestLayout();kb.invalidate();}
+            if(root!=null){root.setVisibility(View.VISIBLE);root.requestLayout();}
             refreshCandidates();
         }catch(Throwable t){logError("onStartInputView",t);
             try{inputFrame=null;setInputView(buildInputView());}catch(Throwable t2){logError("rebuildInputView",t2);}}
@@ -2747,7 +2765,11 @@ public class ImeService extends InputMethodService{
         // this on resize/focus churn): preserving composing is vital,
         // clearing it ate typed pinyin and looked like lag. Only a
         // genuinely new field resets state.
-        boolean sameField=restarting&&editorKey.equals(lastEditorKey);
+        // Same field re-tapped / re-focused (restarting may be
+        // false when the user taps the box again): preserve typed
+        // pinyin instead of clearing it (field: pinyin vanishes /
+        // never appears after tapping the input box).
+        boolean sameField=editorKey.equals(lastEditorKey);
         String pkg=info.packageName==null?"":info.packageName.toLowerCase();
         webEditor=pkg.contains("browser")||pkg.contains("chrome")||pkg.contains("emmx")
             ||pkg.contains("firefox")||pkg.contains("opera")||pkg.contains("samsung")

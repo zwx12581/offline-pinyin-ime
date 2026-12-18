@@ -1,10 +1,11 @@
 package com.zwx.ime;
 /** Fixed keyboard geometry (v2.7.24): key area NEVER moves between
  *  idle and typing. Only the top strip content changes inside its
- *  fixed 66dp: typing = pinyin 22 + candidates 44; idle = toolbar/
- *  predictions 44 vertically centred. Height % scales uniformly. */
+ *  fixed 56dp (v2.7.27, was 66 -- blank strip too tall):
+ *  typing = pinyin 20 + candidates 36; idle = toolbar/
+ *  predictions 36 vertically centred. Height % scales uniformly. */
 public final class KeyboardGeometry{
-    public static final float TOP_DP=66f, PINYIN_DP=22f, CAND_DP=44f;
+    public static final float TOP_DP=56f, PINYIN_DP=20f, CAND_DP=36f;
     public static float clampScale(float s){return Math.max(0.7f,Math.min(1.4f,s));}
     /** Key area top: identical idle vs typing, by construction. */
     public static float keysTopDp(float scale,boolean typing){return TOP_DP*clampScale(scale);}
