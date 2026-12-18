@@ -48,6 +48,39 @@ public class PickedSegmentsTest{
         eq(n.planRevert(0)[1],"42633","nineCodeRestored");
         n.clear();
         eq(n.isEmpty(),true,"clear");
+        // ---- held model (v2.7.32): dropdown/bar picks replace
+        // pinyin in the line, nothing commits until all picked.
+        // Simulate service flow: composing + held segments.
+        PickedSegments h=new PickedSegments();
+        String composing="tashiwodepengyou";
+        String committed=""; // input box stays empty while held
+        // pick 他是 (consumed 5) from dropdown
+        h.push("他是",composing.substring(0,5),2);
+        composing=composing.substring(5);
+        eq(committed,"","heldNotInBox1");
+        eq(h.allText(),"他是","heldLine1");
+        eq(composing,"wodepengyou","restComposing1");
+        // close dropdown, second filter in candidate bar: pick 我的
+        h.push("我的",composing.substring(0,4),2);
+        composing=composing.substring(4);
+        eq(committed,"","heldNotInBox2");
+        eq(h.texts().toString(),"[他是, 我的]","heldDarkBlocks");
+        // tap wrong segment 我的: back to pinyin, re-pick 我得
+        String[] rp=h.planRevert(1);
+        composing=rp[1]+composing;h.truncate(1);
+        eq(composing,"wodepengyou","revertRestoresPinyin");
+        eq(h.allText(),"他是","revertKeepsEarlier");
+        h.push("我得",composing.substring(0,4),2);
+        composing=composing.substring(4);
+        // final pick 朋友: whole sentence commits at once
+        committed=h.allText()+"朋友";h.clear();composing="";
+        eq(committed,"他是我得朋友","finalCommitWhole");
+        eq(h.isEmpty(),true,"heldClearedAfterFinal");
+        // delete stranded: remainder deleted, last held reverts
+        PickedSegments d=new PickedSegments();
+        d.push("我今天","wojintian",3);
+        String[] dp=d.planRevert(d.size()-1);
+        eq(dp[1],"wojintian","strandedRevertCode");
         System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
         if(fail>0)System.exit(1);
     }

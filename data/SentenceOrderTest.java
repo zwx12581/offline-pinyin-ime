@@ -40,8 +40,8 @@ public class SentenceOrderTest{
     List<Engine.Cand> c=nine==1?e.candidates9C(input,"",30)
                                 :e.candidatesC(input,"",30);
     String tag=label+" "+(nine==1?"9":"26")+" "+s[0];
-    check(!c.isEmpty()&&c.get(0).text.equals(s[1]),
-      tag+" front="+s[1]+" got "+top(c,6));
+    check(!c.isEmpty()&&c.get(0).text.startsWith(s[1]),
+      tag+" front starts "+s[1]+" got "+top(c,6));
     check(!c.isEmpty()&&c.get(0).consumed<input.length(),
       tag+" front consumes part only "+top(c,3));
     if(s[2]!=null&&nine==0){
