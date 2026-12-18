@@ -2239,6 +2239,9 @@ public class Engine {
         // 他/她/它 after verbs of saying etc. keep neutral; 她 boosted after 女/姐/妹/妈/姑娘
         if(w.equals("她")&&"女姐妹妈婆姨".indexOf(last)>=0) return 2.0;
         if(w.equals("它")&&"猫狗鸟鱼车书手机电脑".indexOf(last)>=0) return 1.5;
+        // pronoun + 是 (他是我的朋友, not 他试...) v2.7.28
+        if(w.equals("是")&&"他她它这那我你谁".indexOf(last)>=0) return 3.5;
+        if(w.equals("叫")&&"你他她我请".indexOf(last)>=0) return 2.5;
         // sentence-final particles after question words
         if(w.equals("啊")&&"么呢吧呀谁哪".indexOf(last)>=0) return 3.4;
         if(w.equals("吗")&&"么".indexOf(last)>=0) return -1.5;
@@ -3312,6 +3315,13 @@ public class Engine {
            &&(forced==null||forced.isEmpty()
               ||(forced.size()==1&&forced.containsKey(0)&&forced.get(0).length()==code.length()))){
             if(forced!=null&&forced.containsKey(0))return forced.get(0);
+            // v2.7.28: default syllable = the habit/context decode's
+            // own syllable, so bubble pinyin always matches the
+            // first candidate (static most-common-syllable pick
+            // disagreed with candidates and looked like a random
+            // default). Fall back to static pick only if no decode.
+            List<Entry> dec1=decodeBest9(code,prev,forced);
+            if(!dec1.isEmpty()&&dec1.get(0).syl.length==1)return dec1.get(0).syl[0];
             String bs=bestSameCodeSyllable(code);
             if(bs!=null)return bs;
         }
@@ -3546,11 +3556,22 @@ public class Engine {
         for(Entry e:es)if(e.syl.length==1&&e.syl[0].equals(sy))return true;
         return false;
     }
-    private double sylScore(String sy){
+    private double sylScore(String sy){return sylScoreCtx(sy,"");}
+    /** Syllable likelihood: best single char by full score() --
+     *  personal habit (userCount/phrase) + commonness + context
+     *  (prev bigram/collocation), NOT raw corpus top entry alone.
+     *  Left-column / default-syllable ordering uses this so the
+     *  first pinyin follows habit/common/context (v2.7.28). */
+    private double sylScoreCtx(String sy,String prev){
         List<Entry> es=byPy.get(sy);
         if(es==null||es.isEmpty())return -99;
-        Entry e=es.get(0);
-        return e.score+commonBoost(e.word);
+        double b=-1e18;
+        for(int t=0;t<Math.min(es.size(),40);t++){
+            Entry e=es.get(t);
+            if(e.syl.length==1&&e.word.length()==1)b=Math.max(b,score(e,prev));
+        }
+        if(b<-1e17)b=score(es.get(0),prev);
+        return b;
     }
     /** Smart association （智能联想） after committing text: the most
      *  likely NEXT characters/words given the committed context, so
@@ -3727,10 +3748,9 @@ public class Engine {
             if(LEGAL.contains(pre))out.addAll(syllableOptions(pre));
         }
         List<String> r=new ArrayList<>(out);
-        r.sort((a,b)->a.length()!=b.length()?b.length()-a.length()
-                                            :Double.compare(sylScore(b),sylScore(a)));
-        // screenshot order: longest syllables first, current one is
-        // highlighted in place, NOT moved to the top
+        // v2.7.28: habit/common likelihood order, current first
+        r.sort((a,b)->Double.compare(sylScore(b),sylScore(a)));
+        if(r.contains(syl)){r.remove(syl);r.add(0,syl);}
         return r.size()>40?r.subList(0,40):r;
     }
     private volatile Map<String,String> strokeCodeByChar=null;
@@ -3758,14 +3778,17 @@ public class Engine {
      *  current syllable stays in place and is highlighted by the UI.
      *  Scrollable, tap to lock that syllable. */
     public List<String> syllableColumnOptions(String[] syls,int idx,boolean nine){
+        return syllableColumnOptions(syls,idx,nine,"");
+    }
+    public List<String> syllableColumnOptions(String[] syls,int idx,boolean nine,String prev){
         if(syls==null||idx<0||idx>=syls.length||!ready)return new ArrayList<>();
         String cur=syls[idx];
         if(cur.isEmpty())return new ArrayList<>();
         if(!LEGAL.contains(cur)&&idx==syls.length-1){
-            // still-typing tail: completions, longest first
+            // still-typing tail: completions ranked by habit/common/
+            // context likelihood, never length/alphabet (v2.7.28)
             List<String> out=syllableOptionsOrCompletions(cur);
-            out.sort((a,b)->a.length()!=b.length()?b.length()-a.length()
-                                                  :Double.compare(sylScore(b),sylScore(a)));
+            out.sort((a,b)->Double.compare(sylScoreCtx(b,prev),sylScoreCtx(a,prev)));
             return out;
         }
         StringBuilder stream=new StringBuilder();
@@ -3777,15 +3800,38 @@ public class Engine {
             if(code.length()>=2&&st.startsWith(code))out.add(sy);
         }
         if(LEGAL.contains(cur))out.add(cur);
-        // screenshot order inside the column: longest first, then
-        // alphabetical (mie/nie/mi/ni, min/nin/mi/ni) so sliding
-        // to a known pinyin is predictable
+        // v2.7.28: column order = likelihood, not length/alphabet.
+        // The decoder's current syllable (already habit+context
+        // scored over the whole sentence) is FIRST -- the default
+        // the user sees selected. The rest rank by contextual
+        // syllable score plus word evidence with the next syllable,
+        // so common/habitual readings sit right under the default
+        // instead of alphabetical strangers (hao before gan/gao
+        // noise for 42633, mie/nie only when context wants them).
+        String next=idx+1<syls.length?syls[idx+1]:null;
+        java.util.function.ToDoubleFunction<String> rank=sy->{
+            double sc=sylScoreCtx(sy,prev);
+            if(next!=null){
+                List<Entry> exact=byPy.get(sy+next);
+                if(exact!=null)for(int t=0;t<Math.min(exact.size(),20);t++)
+                    sc=Math.max(sc,score(exact.get(t),prev)+1.5);
+                if(nine){ensureByCode();
+                    List<Entry> coded=byCode.get(digitCode(sy)+digitCode(next));
+                    if(coded!=null)for(int t=0;t<Math.min(coded.size(),40);t++){
+                        Entry e=coded.get(t);
+                        if(e.syl.length>=2&&e.syl[0].equals(sy))
+                            sc=Math.max(sc,score(e,prev)+0.8);
+                    }}
+            }
+            return sc;
+        };
         List<String> r=new ArrayList<>(out);
-        r.sort((a,b)->a.length()!=b.length()?b.length()-a.length():a.compareTo(b));
-        // confusable swaps (da/ta) stay reachable below the fold
+        r.sort((a,b)->Double.compare(rank.applyAsDouble(b),rank.applyAsDouble(a)));
+        if(LEGAL.contains(cur)){r.remove(cur);r.add(0,cur);}
+        // confusable swaps (da/ta) stay reachable below, also ranked
         List<String> swaps=new ArrayList<>();
         for(String o:syllableOptions(cur))if(!out.contains(o))swaps.add(o);
-        swaps.sort((a,b)->a.length()!=b.length()?b.length()-a.length():a.compareTo(b));
+        swaps.sort((a,b)->Double.compare(rank.applyAsDouble(b),rank.applyAsDouble(a)));
         r.addAll(swaps);
         return r.size()>40?r.subList(0,40):r;
     }
