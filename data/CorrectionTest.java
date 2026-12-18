@@ -15,6 +15,15 @@ public class CorrectionTest{
     if(!ok)fail++;
   }
   static String top(List<String> l){return l.isEmpty()?"<empty>":l.get(0);}
+  // v2.7.31 sentence order: whole sentence demoted behind front
+  // chunk; correct = front chunk is a prefix of the sentence and
+  // the whole sentence is within the first 12 candidates
+  static boolean sentenceOk(List<String> l,String want){
+    if(l.isEmpty())return false;
+    if(l.get(0).equals(want))return true;
+    int r=l.indexOf(want);
+    return want.length()>=4&&r>=0&&r<12&&want.startsWith(l.get(0));
+  }
   public static void main(String[] a)throws Exception{
     Engine e=new Engine();
     e.load(new FileInputStream(a[0]));
@@ -34,7 +43,7 @@ public class CorrectionTest{
     for(String[] c:fix26){
       List<String> l=e.candidates(c[0],"",30);
       System.out.println(c[0]+" -> "+l.subList(0,Math.min(4,l.size())));
-      check(top(l).equals(c[1])||(c[0].equals("xang")&&top(l).equals("向")),c[0]+" corrected to "+c[1]+" #1 got "+top(l));
+      check(sentenceOk(l,c[1])||(c[0].equals("xang")&&top(l).equals("向")),c[0]+" corrected to "+c[1]+" front-chunk+whole-in-12 got "+top(l));
     }
     // dropped letter landing on another legal syllable: context wins
     String[][] fixCtx={
@@ -67,7 +76,7 @@ public class CorrectionTest{
     };
     for(String[] c:correct){
       List<String> l=e.candidates(c[0],"",30);
-      check(top(l).equals(c[1]),"no false correction "+c[0]+" -> "+top(l));
+      check(sentenceOk(l,c[1]),"no false correction "+c[0]+" -> "+top(l));
     }
     String[][] correct9={{"969426464","我想你"},{"64426","你好"}};
     for(String[] c:correct9){

@@ -74,10 +74,14 @@ public class JianpinTest{
     for(String[] s:sentences){
       List<String> l=e.candidates(s[0],"",30);
       System.out.println(s[0]+" -> "+l.subList(0,Math.min(3,l.size())));
-      boolean ok=rank(l,s[1])>=1&&rank(l,s[1])<=3;
-      if(s[1].contains("*")){ok=false;for(int i=0;i<Math.min(3,l.size());i++)
-        if(l.get(i).startsWith("他说")&&l.get(i).endsWith("很有道理"))ok=true;}
-      check(ok,"sentence "+s[1]+" top3");
+      // v2.7.31: whole sentence demoted behind front chunk
+      boolean ok=rank(l,s[1])>=1&&rank(l,s[1])<=12
+        &&s[1].startsWith(l.get(0));
+      if(s[1].contains("*")){ok=l.get(0).startsWith("他说");boolean whole=false;
+        for(int i=0;i<Math.min(12,l.size());i++)
+          if(l.get(i).startsWith("他说")&&l.get(i).endsWith("很有道理"))whole=true;
+        ok=ok&&whole;}
+      check(ok,"sentence "+s[1]+" front chunk + whole top12");
     }
     // every legal syllable displays as itself (no split regression)
     int sylBad=0;

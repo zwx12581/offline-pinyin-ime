@@ -2404,6 +2404,80 @@ public class Engine {
         for(Entry e:entries)out.addAll(Arrays.asList(e.syl));
         return out.toArray(new String[0]);
     }
+    /** Sentence candidate order (v2.7.31, user spec): typing a
+     *  whole sentence must NOT put the whole decoded sentence
+     *  first -- one wrong character anywhere makes it useless
+     *  and forces re-picking everything. Instead the front of
+     *  the bar is the first word/char chunk AS DECODED IN THE
+     *  WHOLE-SENTENCE CONTEXT (entries until >=2 syllables:
+     *  他是 / 我今天 / 今天 / 谢谢）, then the first entry and
+     *  first character alone, then alternatives for those front
+     *  spans, and only then the whole sentence (still reachable
+     *  for space-commit when it happens to be right). Picking a
+     *  front chunk consumes only its syllables; the rest stays
+     *  composing and re-decodes in context, front to back.
+     *  Applies to sentence-like input only (>=4 syllables, >=2
+     *  decoded entries): single words/idioms and 2-3 syllable
+     *  phrases keep the whole candidate first. A personal
+     *  phrase the user actually repeats is high-confidence
+     *  habit and also keeps the front. */
+    private List<Cand> reorderSentence(List<Cand> out,List<Entry> bestE,
+                                       String decodeText,int fullLen,
+                                       String corrected){
+        if(out.size()<2||bestE==null||bestE.size()<2||decodeText==null)
+            return out;
+        // missing-letter correction whose front differs from the
+        // as-typed decode front chunk （警惕 for jintia...): the
+        // as-typed chunk is the damaged reading, so the corrected
+        // sentence keeps the front. When both agree on the front
+        // chunk （今天晴天 vs 今天七天）, reorder as usual and the
+        // corrected sentence is demoted with the other wholes.
+        int syl=0;for(Entry e:bestE)syl+=e.syl.length;
+        if(syl<4)return out;
+        if(phraseCount.getOrDefault(decodeText,0)>=2)return out;
+        StringBuilder chunk=new StringBuilder();
+        int chunkLen=0,chunkSyl=0;
+        for(Entry e:bestE){
+            if(chunkSyl>=2)break;
+            chunk.append(e.word);chunkSyl+=e.syl.length;
+            for(String sy:e.syl)chunkLen+=sy.length();
+        }
+        if(chunkLen>=fullLen)return out;
+        if(corrected!=null&&!corrected.equals(decodeText)
+           &&!corrected.startsWith(chunk.toString()))return out;
+        Entry first=bestE.get(0);
+        int firstLen=0;for(String sy:first.syl)firstLen+=sy.length();
+        int firstSylLen=first.syl[0].length();
+        List<Cand> personal=new ArrayList<>(),whole=new ArrayList<>(),
+                   rest=new ArrayList<>();
+        for(Cand c:out){
+            String core=stripSentencePunct(c.text);
+            boolean isWhole=c.consumed>=fullLen&&core.length()>=4
+                &&allHan(core);
+            if(isWhole&&phraseCount.getOrDefault(core,0)>=2)personal.add(c);
+            else if(isWhole)whole.add(c);
+            else rest.add(c);
+        }
+        if(whole.isEmpty())return out;
+        LinkedHashMap<String,Cand> res=new LinkedHashMap<>();
+        for(Cand c:personal)res.putIfAbsent(c.text,c);
+        res.putIfAbsent(chunk.toString(),new Cand(chunk.toString(),chunkLen));
+        if(!first.word.equals(chunk.toString()))
+            res.putIfAbsent(first.word,new Cand(first.word,firstLen));
+        String firstChar=decodeText.substring(0,1);
+        res.putIfAbsent(firstChar,new Cand(firstChar,firstSylLen));
+        int alt=0;
+        for(Cand c:rest){
+            if(alt>=3)break; // front alternatives, whole sentence stays in reach
+            if(c.consumed==firstLen||c.consumed==firstSylLen
+               ||c.consumed==chunkLen){
+                if(res.putIfAbsent(c.text,c)==null)alt++;
+            }
+        }
+        for(Cand c:whole)res.putIfAbsent(c.text,c);
+        for(Cand c:rest)res.putIfAbsent(c.text,c);
+        return new ArrayList<>(res.values());
+    }
     /** Candidate list: whole sentence, front half, first words, then alternatives. */
     public List<String> candidates(String py,String prev,int limit){
         List<String> out=new ArrayList<>();
@@ -2413,24 +2487,45 @@ public class Engine {
     public List<Cand> candidatesC(String py,String prev,int limit){
         if(!ready||py==null||py.isEmpty())return new ArrayList<>();
         if(py.indexOf('\'')>=0){
-            // forced-boundary input: whole-sentence candidate from
-            // chunk decodes first, then first-chunk candidates
-            // (consumed includes the separator when chunk is done)
+            // forced-boundary input: first-chunk candidates, then
+            // the whole-sentence candidate -- demoted behind the
+            // front chunk for sentence-like input (v2.7.31, same
+            // rule as reorderSentence), first for short phrases
+            // (hao'de -> 好的）. Consumed includes the separator
+            // when the chunk is done.
             LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
             List<Entry> best=decodeBestEntries(py,prev);
+            String whole=null;int syl=0;
             if(!best.isEmpty()){
                 StringBuilder sb=new StringBuilder();
-                for(Entry e:best)sb.append(e.word);
-                out.put(sb.toString(),new Cand(sb.toString(),py.length()));
+                for(Entry e:best){sb.append(e.word);syl+=e.syl.length;}
+                whole=sb.toString();
             }
+            boolean sentence=best.size()>=2&&syl>=4&&whole!=null
+                &&phraseCount.getOrDefault(whole,0)<2;
             int sep=py.indexOf('\'');
             String first=py.substring(0,sep);
+            List<Cand> firstCands=new ArrayList<>();
             if(!first.isEmpty())
                 for(Cand c:candidatesC(first,prev,limit)){
                     int consumed=c.consumed>=first.length()?sep+1:c.consumed;
-                    out.putIfAbsent(c.text,new Cand(c.text,consumed));
+                    firstCands.add(new Cand(c.text,consumed));
+                }
+            if(sentence){
+                for(int i=0;i<Math.min(5,firstCands.size());i++)
+                    out.putIfAbsent(firstCands.get(i).text,firstCands.get(i));
+                out.putIfAbsent(whole,new Cand(whole,py.length()));
+                for(Cand c:firstCands){
+                    out.putIfAbsent(c.text,c);
                     if(out.size()>=limit)break;
                 }
+            }else{
+                if(whole!=null)out.put(whole,new Cand(whole,py.length()));
+                for(Cand c:firstCands){
+                    out.putIfAbsent(c.text,c);
+                    if(out.size()>=limit)break;
+                }
+            }
             return new ArrayList<>(out.values());
         }
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
@@ -2486,6 +2581,7 @@ public class Engine {
         // just before the as-typed decode, after personal phrases;
         // never a forced replacement
         boolean personal26=false;
+        String corrected26=null;
         for(String t:front26)if(!t.equals(decodeText))personal26=true;
         if(!personal26&&py.length()>=4&&py.length()<=40&&!LEGAL.contains(py)){ // exact single syllable: no correction ahead
             // junk decode carved into single letters (wo'x'a'n'g'ni)
@@ -2497,8 +2593,8 @@ public class Engine {
             if(junk)units.addAll(segmentUnitsWithIllegal(py));
             else{units.add(Arrays.asList(sylsOf(bestE)));
                  units.addAll(segmentUnitsDamaged(py));}
-            String fixed=correctedSentence(units,prev,false,decodeText);
-            insertCorrected(cand,fixed,py.length(),decodeText,byPy.containsKey(py));
+            corrected26=correctedSentence(units,prev,false,decodeText);
+            insertCorrected(cand,corrected26,py.length(),decodeText,byPy.containsKey(py));
         }
         addExactFullWords(cand,py,prev,false,null);
         boolean exactSymPlaced=insertExactSymbols(cand,exactSyms,py.length(),py,false);
@@ -2613,7 +2709,8 @@ public class Engine {
         if(!exactSymPlaced)insertExactSymbols(cand,exactSyms,py.length(),py,false);
         if(!prefixSymPlaced&&!appendSymbols(cand,prefixSyms,py.length()))
             for(String[] x:prefixSyms)cand.putIfAbsent(x[2],new Cand(x[2],py.length()));
-        List<Cand> out=new ArrayList<>(cand.values());
+        List<Cand> out=reorderSentence(new ArrayList<>(cand.values()),
+            bestE,decodeText,py.length(),corrected26);
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
     }
@@ -2874,21 +2971,39 @@ public class Engine {
     public List<Cand> candidates9C(String code,String prev,int limit,Map<Integer,String> forced){
         if(!ready||code==null||code.isEmpty())return new ArrayList<>();
         if(code.indexOf('\'')>=0){
+            // same sentence rule as 26-key separator input
+            // (v2.7.31): front chunk first, whole demoted
             LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
-            StringBuilder whole=new StringBuilder();
+            StringBuilder wholeSb=new StringBuilder();
             List<Entry> part=decodeBest9(code,prev,null);
-            boolean ok=!part.isEmpty();
-            for(Entry e:part)whole.append(e.word);
-            if(ok&&whole.length()>0)
-                out.put(whole.toString(),new Cand(whole.toString(),code.length()));
+            int syl=0;
+            for(Entry e:part){wholeSb.append(e.word);syl+=e.syl.length;}
+            String whole=wholeSb.length()>0?wholeSb.toString():null;
+            boolean sentence=part.size()>=2&&syl>=4&&whole!=null
+                &&phraseCount.getOrDefault(whole,0)<2;
             int sep=code.indexOf('\'');
             String first=code.substring(0,sep);
+            List<Cand> firstCands=new ArrayList<>();
             if(!first.isEmpty())
                 for(Cand c:candidates9C(first,prev,limit,null)){
                     int consumed=c.consumed>=first.length()?sep+1:c.consumed;
-                    out.putIfAbsent(c.text,new Cand(c.text,consumed));
+                    firstCands.add(new Cand(c.text,consumed));
+                }
+            if(sentence){
+                for(int i=0;i<Math.min(5,firstCands.size());i++)
+                    out.putIfAbsent(firstCands.get(i).text,firstCands.get(i));
+                out.putIfAbsent(whole,new Cand(whole,code.length()));
+                for(Cand c:firstCands){
+                    out.putIfAbsent(c.text,c);
                     if(out.size()>=limit)break;
                 }
+            }else{
+                if(whole!=null)out.put(whole,new Cand(whole,code.length()));
+                for(Cand c:firstCands){
+                    out.putIfAbsent(c.text,c);
+                    if(out.size()>=limit)break;
+                }
+            }
             return new ArrayList<>(out.values());
         }
         ensureByCode();
@@ -2925,6 +3040,7 @@ public class Engine {
         // missing-key correction (v2.7.17), same rule as
         // 26-key; forced syllable = explicit choice, never correct it
         boolean personal9=false;
+        String corrected9=null;
         for(String t:front9)if(!t.equals(decodeText))personal9=true;
         if(!personal9&&(forced==null||forced.isEmpty())
            &&code.length()>=6&&code.length()<=40&&!LEGAL_CODES.contains(code)){
@@ -2942,8 +3058,8 @@ public class Engine {
                 u.addAll(base9.subList(i+k,base9.size()));
                 units.add(u);
             }
-            String fixed=correctedSentence(units,prev,true,decodeText);
-            insertCorrected(cand,fixed,code.length(),decodeText,byCode!=null&&byCode.containsKey(code));
+            corrected9=correctedSentence(units,prev,true,decodeText);
+            insertCorrected(cand,corrected9,code.length(),decodeText,byCode!=null&&byCode.containsKey(code));
         }
         addExactFullWords(cand,code,prev,true,forced);
         if(best.isEmpty()||code.length()<=3){
@@ -3034,7 +3150,8 @@ public class Engine {
         if(!exactSymPlaced)insertExactSymbols(cand,exactSyms,code.length(),code,true);
         if(!prefixSymPlaced&&!appendSymbols(cand,prefixSyms,code.length()))
             for(String[] x:prefixSyms)cand.putIfAbsent(x[2],new Cand(x[2],code.length()));
-        List<Cand> out=new ArrayList<>(cand.values());
+        List<Cand> out=reorderSentence(new ArrayList<>(cand.values()),
+            best,decodeText,code.length(),corrected9);
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
     }
