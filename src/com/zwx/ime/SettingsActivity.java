@@ -262,7 +262,8 @@ public class SettingsActivity extends Activity{
 
         root.addView(label("关于与第三方声明"));
         TextView about=new TextView(this);
-        about.setText("离线拼音·雾凇 v2.7.8-rimeice（雾凇词库版，可与现版双装）\n"
+        String ver;try{ver=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){ver="?";}
+        about.setText("离线拼音·雾凇（雾凇版）v"+ver+"（可与标准版双装）\n"
           +"语音识别：SenseVoiceSmall by FunAudioLLM / Alibaba Group（FunASR Model License v1.1）\n"
           +"模型卡：https://huggingface.co/FunAudioLLM/SenseVoiceSmall\n"
           +"运行时 sherpa-onnx（Apache-2.0）；词库 jieba（MIT）；"
