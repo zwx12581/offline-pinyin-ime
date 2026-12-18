@@ -110,7 +110,7 @@ public class ImeService extends InputMethodService{
                 leftOptEnd=Math.min(comp.length(),start2+ss[idx2].length());
                 kb.setSelectedSyl(idx2);
                 kb.setLeftOptCurrent(ss[idx2]);
-                kb.setLeftOptions(engine.syllableColumnOptions(ss,idx2,nine&&!english));
+                kb.setLeftOptions(engine.syllableColumnOptions(ss,idx2,nine&&!english,lastCommitted));
             }
             return;
         }
@@ -140,7 +140,7 @@ public class ImeService extends InputMethodService{
         kb.setLeftOptCurrent(target);
         // left column = first character's all possible pinyin
         // (mie/nie/mi/ni), same list as candidate page, scrollable
-        kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english));
+        kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,lastCommitted));
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
@@ -567,6 +567,7 @@ public class ImeService extends InputMethodService{
     }
     private final java.util.concurrent.ExecutorService candExec=java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile int candGen=0;
+    private String emptyRetryComp=""; private int emptyRetryN=0; // v2.7.28 bounded self-heal
     // Coalescing: only the LATEST candidate request ever computes.
     // v2.2.5 queued one full Viterbi per keystroke on a single thread and
     // dropped stale results only AFTER computing them, so fast typing
@@ -613,14 +614,32 @@ public class ImeService extends InputMethodService{
                     try{engine.loadBigram(openData("bigram.tsv.gz"));}catch(Exception ignored){}
                 },"bigram-load");
                 bigram.start();
-                engine.load(openData("lexicon.tsv.gz"));
+                try{engine.load(openData("lexicon.tsv.gz"));}
+                catch(Exception lexFail){
+                    // v2.7.28: a corrupt/partial downloaded lexicon
+                    // must not leave the IME with pinyin but NO
+                    // candidates forever (hao'de field screenshot).
+                    // Fall back to the bundled asset.
+                    logError("lexiconLoadFallback",lexFail);
+                    engine.load(getAssets().open("lexicon.tsv.gz"));
+                }
                 bigram.join();
                 loadUser();
                 engine.warmUp(); // indexes + first-decode paths ready
                 android.util.Log.i("OfflineIME","cold load+warmUp "
                     +(System.currentTimeMillis()-t0)+"ms");
                 ui.post(this::refreshCandidates);
-            }catch(Exception ignored){}
+            }catch(Exception loadFail){logError("lexiconLoad",loadFail);
+                // one delayed retry from bundled assets
+                ui.postDelayed(()->new Thread(()->{
+                    try{if(!engine.isReady()){
+                        engine.load(getAssets().open("lexicon.tsv.gz"));
+                        try{engine.loadBigram(getAssets().open("bigram.tsv.gz"));}catch(Exception ignored2){}
+                        loadUser();engine.warmUp();
+                        ui.post(this::refreshCandidates);
+                    }}catch(Exception e2){logError("lexiconLoadRetry",e2);}
+                },"lexicon-retry").start(),1500);
+            }
             try{HandwritingView.loadTemplates(this);}catch(Exception ignored){}
             try{engine.loadEnglish(openData("english.txt"));}catch(Exception ignored){}
             try{engine.loadWubi(openData("wubi.tsv.gz"));}catch(Exception ignored){}
@@ -846,7 +865,7 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){
                     kb.setSelectedSyl(idx);
                     kb.setLeftOptCurrent(syls[idx]);
-                    kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english));
+                    kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,lastCommitted));
                 }
                 feedback();
             }
@@ -1576,6 +1595,21 @@ public class ImeService extends InputMethodService{
                     sendComposing(fdisp);
                     showCandObjs(fcands,false,comp);
                     updateLeftColumn(fdisp,comp);
+                    // v2.7.28: pinyin shown but candidates empty
+                    // because the lexicon was still loading (or a
+                    // transient empty result) must self-heal without
+                    // another keystroke: re-refresh shortly while
+                    // the same composing is still on screen.
+                    if(!comp.equals(emptyRetryComp)){emptyRetryComp=comp;emptyRetryN=0;}
+                    if(!comp.isEmpty()&&fcands.isEmpty()&&kind==0&&!isEnglish
+                       &&emptyRetryN<20
+                       &&comp.equals(composing.toString())){
+                        emptyRetryN++;
+                        ui.postDelayed(()->{
+                            if(comp.equals(composing.toString())&&currentCands.isEmpty())
+                                refreshCandidates();
+                        },engine.isReady()?250:500);
+                    }
                 });
             }catch(Throwable t){logError("refreshCandidatesAsync",t);
                 ui.post(()->{if(gen!=candGen)return;
