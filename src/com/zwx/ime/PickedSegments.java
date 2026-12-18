@@ -1,17 +1,18 @@
 package com.zwx.ime;
 import java.util.*;
 /** Segments already picked from candidates while the rest of the
- *  sentence still composes (v2.7.30, user request): the picked
- *  word/character stays in the pinyin line in place of the pinyin
- *  it consumed, the most recent one in a dark block; tapping a
- *  picked segment reverts it (and any picked after it) back to
- *  pinyin so it can be re-picked. Pure logic, desktop-testable.
- *  The text itself is already committed to the editor (existing
- *  partial-pick behaviour); reverting deletes it there after
- *  verifying it is still immediately before the cursor. */
+ *  sentence still composes (v2.7.30; held model v2.7.32, user
+ *  spec): a picked word/character replaces its pinyin in the
+ *  pinyin line inside a dark block and is NOT committed to the
+ *  input box yet. Closing the candidate dropdown leaves the held
+ *  segments editable in the line: tapping one reverts it (and any
+ *  picked after it) back to pinyin for a second pick in the
+ *  candidate bar. Only when every segment is picked does the
+ *  whole sentence commit to the editor at once. Pure logic,
+ *  desktop-testable. */
 public final class PickedSegments{
     public static final class Seg{
-        public final String text;   // committed text (core, no punct)
+        public final String text;   // held text (core, no punct)
         public final String code;   // composing code it consumed
         public final int sylCount;  // session syllables it contributed
         Seg(String t,String c,int s){text=t;code=c;sylCount=s;}
@@ -35,7 +36,8 @@ public final class PickedSegments{
         return sb.toString();
     }
     /** Plan reverting from segment idx to the end, WITHOUT mutating:
-     *  returns {textToDeleteFromEditor, codeToRestore} or null. */
+     *  returns {heldText, codeToRestore} or null. Held text was
+     *  never committed, so reverting touches no editor text. */
     public String[] planRevert(int idx){
         if(idx<0||idx>=segs.size())return null;
         StringBuilder text=new StringBuilder(),code=new StringBuilder();

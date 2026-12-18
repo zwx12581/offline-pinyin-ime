@@ -277,11 +277,11 @@ public class KeyboardView extends View{
     // selected-syllable pill and from normal composing pinyin
     private boolean compHighlightAll=false;
     public void setCompHighlightAll(boolean on){compHighlightAll=on;invalidate();}
-    // Already-picked segments (v2.7.30): while the rest of the
-    // sentence still composes, picked words stay in the pinyin
-    // line where their pinyin was; the most recent sits in a
-    // DARK square block = just picked, tappable to revert to
-    // pinyin and re-pick. Earlier segments stay tappable too.
+    // Held picked segments (v2.7.30, held model v2.7.32): while
+    // the rest of the sentence still composes, picked words stay
+    // in the pinyin line where their pinyin was, EVERY one in a
+    // DARK square block = picked but not yet in the input box,
+    // tappable to revert to pinyin and re-pick.
     private List<String> pickedSegs=new ArrayList<>();
     private final List<RectF> pickedRects=new ArrayList<>();
     public void setPickedSegments(List<String> segs){
@@ -301,12 +301,10 @@ public class KeyboardView extends View{
             float w=p.measureText(t)+dp(10);
             RectF r=new RectF(sx,dp(1*S),sx+w,rowBottom-dp(1*S));
             pickedRects.add(r);
-            if(i==pickedSegs.size()-1){
-                // dark square block around the just-picked word
-                p.setColor(skin.dark?0xFF4B5563:0xFF374151);
-                cv.drawRoundRect(r,dp(4),dp(4),p);
-                p.setColor(0xFFFFFFFF);
-            }else p.setColor(skin.subFg);
+            // dark square block around every held picked word
+            p.setColor(skin.dark?0xFF4B5563:0xFF374151);
+            cv.drawRoundRect(r,dp(4),dp(4),p);
+            p.setColor(0xFFFFFFFF);
             cv.drawText(t,r.centerX(),rowBottom/2-(fm.ascent+fm.descent)/2,p);
             sx+=w+dp(2);
         }
@@ -766,8 +764,8 @@ public class KeyboardView extends View{
         p.setTextSize(fs(17));p.setTextAlign(Paint.Align.LEFT);
         p.setTypeface(Fonts.peek(getContext()));
         float sepW=p.measureText("'");
-        // picked segments occupy the left of the edit row too
-        // (dark block on the last); pinyin letters follow them
+        // held picked segments occupy the left of the edit row too
+        // (all dark blocks); pinyin letters follow them
         float pickedW=0;
         for(String t:pickedSegs)pickedW+=p.measureText(t)+dp(12);
         float[] sylW=new float[syls.length];
@@ -797,7 +795,7 @@ public class KeyboardView extends View{
         Paint.FontMetrics fm=p.getFontMetrics();
         float base=rowBottom/2-(fm.ascent+fm.descent)/2;
         cv.save();cv.clipRect(dp(4),0,W-dp(4),rowBottom);
-        // picked segments (scrolled with the row), dark block last
+        // held picked segments (scrolled with the row), all dark blocks
         pickedRects.clear();
         float px=dp(6)-shift;
         p.setTextAlign(Paint.Align.CENTER);
@@ -806,11 +804,9 @@ public class KeyboardView extends View{
             float w=p.measureText(t)+dp(10);
             RectF r=new RectF(px,dp(3*S),px+w,rowBottom-dp(3*S));
             pickedRects.add(r);
-            if(i==pickedSegs.size()-1){
-                p.setColor(skin.dark?0xFF4B5563:0xFF374151);
-                cv.drawRoundRect(r,dp(4),dp(4),p);
-                p.setColor(0xFFFFFFFF);
-            }else p.setColor(skin.subFg);
+            p.setColor(skin.dark?0xFF4B5563:0xFF374151);
+            cv.drawRoundRect(r,dp(4),dp(4),p);
+            p.setColor(0xFFFFFFFF);
             cv.drawText(t,r.centerX(),base,p);
             px+=w+dp(2);
         }

@@ -40,9 +40,6 @@ public class SentenceOrderTest{
     List<Engine.Cand> c=nine==1?e.candidates9C(input,"",30)
                                 :e.candidatesC(input,"",30);
     String tag=label+" "+(nine==1?"9":"26")+" "+s[0];
-    // front chunk may be a longer first entry on the other
-    // lexicon （我想去/我们一起）: must start with the expected
-    // chunk and stay a proper prefix of the sentence
     check(!c.isEmpty()&&c.get(0).text.startsWith(s[1]),
       tag+" front starts "+s[1]+" got "+top(c,6));
     check(!c.isEmpty()&&c.get(0).consumed<input.length(),

@@ -110,7 +110,7 @@ public class ImeService extends InputMethodService{
                 leftOptEnd=Math.min(comp.length(),start2+ss[idx2].length());
                 kb.setSelectedSyl(idx2);
                 kb.setLeftOptCurrent(ss[idx2]);
-                kb.setLeftOptions(engine.syllableColumnOptions(ss,idx2,nine&&!english,lastCommitted));
+                kb.setLeftOptions(engine.syllableColumnOptions(ss,idx2,nine&&!english,prevContext()));
             }
             return;
         }
@@ -140,7 +140,7 @@ public class ImeService extends InputMethodService{
         kb.setLeftOptCurrent(target);
         // left column = first character's all possible pinyin
         // (mie/nie/mi/ni), same list as candidate page, scrollable
-        kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,lastCommitted));
+        kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,prevContext()));
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
@@ -162,42 +162,42 @@ public class ImeService extends InputMethodService{
     private final StringBuilder sessionPickText=new StringBuilder();
     private final List<String> sessionPickSyl=new ArrayList<>();
     private void clearSessionPick(){sessionPickText.setLength(0);sessionPickSyl.clear();}
-    // Picked segments still shown in the pinyin line (v2.7.30):
-    // partial picks replace their pinyin in the line, the latest
-    // in a dark block; tapping one reverts it to pinyin. Cleared
-    // when the sentence finishes (composing empty).
+    // Held picked segments (v2.7.30; held model v2.7.32, user
+    // spec): picking a word/character from the candidate bar or
+    // the dropdown （下拉候选区） puts it in the pinyin line in
+    // place of its pinyin, dark-blocked, NOT into the input box.
+    // Closing the dropdown leaves them editable there for a
+    // second filter; tapping a wrong one reverts it to pinyin
+    // and the candidate bar re-opens for re-pick. Only when the
+    // whole sentence is picked does it commit at once.
     private final PickedSegments pickedSegs=new PickedSegments();
+    // While settling a prefix for a dropdown syllable-span pick,
+    // even the final prefix pick is held, not committed: the
+    // sentence enters the input box only when fully picked.
+    private boolean holdFinal=false;
     private void syncPicked(){if(kb!=null)kb.setPickedSegments(pickedSegs.texts());}
     private void clearPicked(){if(!pickedSegs.isEmpty()){pickedSegs.clear();syncPicked();}}
-    /** Tap on a picked segment: delete it (and any picked after
-     *  it) from the editor and restore its pinyin at the front
-     *  of the composing string, candidates re-open for re-pick.
-     *  Verified against the editor text first -- never guess. */
+    /** Context for decoding the remainder: committed text plus
+     *  the held segments (they are the sentence so far, just not
+     *  in the editor yet). */
+    private String prevContext(){
+        if(pickedSegs.isEmpty())return lastCommitted;
+        String c=lastCommitted+pickedSegs.allText();
+        return c.length()>20?c.substring(c.length()-20):c;
+    }
+    /** Tap on a held segment: it (and any picked after it) turns
+     *  back into pinyin at the front of the composing string;
+     *  candidates re-open in the bar for a second pick. Held text
+     *  was never committed, so no editor text is touched. */
     private void revertPicked(int idx){
         String[] plan=pickedSegs.planRevert(idx);
-        if(plan==null||ic()==null)return;
+        if(plan==null)return;
         exitPyEdit();editPos=-1;clearSel();
         int sylN=pickedSegs.sylCountFrom(idx);
         int coreLen=0;
         List<String> texts=pickedSegs.texts();
         for(int i=idx;i<texts.size();i++)
             coreLen+=Engine.stripSentencePunct(texts.get(i)).length();
-        stampDelete(plan[0].length()); // before mutation: echo guard
-        ic().beginBatchEdit();
-        sendComposing(""); // clear editor composing region first
-        CharSequence before=ic().getTextBeforeCursor(plan[0].length(),0);
-        if(before==null||!before.toString().equals(plan[0])){
-            // editor text moved/changed: keep everything, drop the
-            // stale blocks, restore the composing display
-            ic().endBatchEdit();
-            clearPicked();
-            sendComposing(compText);
-            refreshCandidates();
-            return;
-        }
-        ic().deleteSurroundingText(plan[0].length(),0);
-        ic().endBatchEdit();
-        stampDelete();
         // un-learn this session's tail so re-picking counts once
         if(sessionPickText.length()>=coreLen)
             sessionPickText.setLength(sessionPickText.length()-coreLen);
@@ -207,10 +207,18 @@ public class ImeService extends InputMethodService{
         composing.insert(0,plan[1]);
         leftTargetStart=0;
         pickedSegs.truncate(idx);syncPicked();
-        CharSequence bc=ic().getTextBeforeCursor(20,0);
-        lastCommitted=bc==null?"":bc.toString();
         feedback();
         refreshCandidates();
+    }
+    /** Delete exhausted the remaining pinyin while segments are
+     *  held: revert the last held segment to pinyin instead of
+     *  stranding/losing it, so deleting continues into it. */
+    private boolean revertLastHeldIfStranded(){
+        if(composing.length()==0&&!pickedSegs.isEmpty()){
+            revertPicked(pickedSegs.size()-1);
+            return true;
+        }
+        return false;
     }
     private void showEmailSuffixes(){
         List<Engine.Cand> out=new ArrayList<>();
@@ -916,7 +924,7 @@ public class ImeService extends InputMethodService{
                 if(kb!=null){
                     kb.setSelectedSyl(idx);
                     kb.setLeftOptCurrent(syls[idx]);
-                    kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,lastCommitted));
+                    kb.setLeftOptions(engine.syllableColumnOptions(syls,idx,nine&&!english,prevContext()));
                 }
                 feedback();
             }
@@ -1077,7 +1085,7 @@ public class ImeService extends InputMethodService{
         if(on)updateHwCandBar();
         View bar=root.findViewWithTag("hwBar");
         if(bar!=null)bar.setVisibility(on?View.VISIBLE:View.GONE);
-        if(on){if(composing.length()>0)commitAllComposing();setComp("手写输入（离线识别）");showCandidates(Collections.emptyList(),true);}
+        if(on){if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();setComp("手写输入（离线识别）");showCandidates(Collections.emptyList(),true);}
         else refreshCandidates();
     }
     private InputConnection ic(){return getCurrentInputConnection();}
@@ -1177,6 +1185,7 @@ public class ImeService extends InputMethodService{
         // v2.7.14 boundary: a hold that starts while pinyin is
         // composing deletes ONLY that pinyin; when it runs out
         // mid-hold it stops instead of eating committed text
+        if(revertLastHeldIfStranded())return;
         int act=deleteSession.longStep(composing.length());
         // Pinyin exhausted mid-hold: stop (boundary kept), and do
         // NOT refresh per repeat step -- each refresh bumps candGen
@@ -1316,6 +1325,9 @@ public class ImeService extends InputMethodService{
     }
     private void deleteOne(){
         stampDelete(1); // every delete path, composing included, BEFORE mutation
+        // remainder pinyin already deleted, held segments remain:
+        // this delete reverts the last held segment to pinyin
+        if(revertLastHeldIfStranded())return;
         if(reselectSeg!=null&&composing.length()==0&&deleteReselectSeg())return;
         if(reselectSeg!=null)cancelReselect(false);
         emailSuffixMode=false;
@@ -1408,8 +1420,8 @@ public class ImeService extends InputMethodService{
             for(String w:engine.englishCandidates(comp,limit))out.add(new Engine.Cand(w,comp.length()));
             return out;
         }
-        return nine?engine.candidates9C(comp,lastCommitted,limit,forcedSnapshot())
-                   :engine.candidatesC(comp,lastCommitted,limit);
+        return nine?engine.candidates9C(comp,prevContext(),limit,forcedSnapshot())
+                   :engine.candidatesC(comp,prevContext(),limit);
     }
     /** Commit the first candidate for the CURRENT composing string.
      *  If the visible candidate list is stale (computed for an earlier
@@ -1437,8 +1449,9 @@ public class ImeService extends InputMethodService{
         }catch(Throwable t){logError("pickFirstSync",t);}
         String raw=composing.toString();
         String disp=composingDisplay();
+        String held=pickedSegs.allText();clearPicked();
         composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
-        commit(disp.isEmpty()?raw:disp);
+        commit(held+(disp.isEmpty()?raw:disp));
         setComp("");refreshCandidates();
     }
     /** Commit the whole composing sentence, piece by piece if the
@@ -1453,11 +1466,19 @@ public class ImeService extends InputMethodService{
             if(composing.length()>=before){ // no progress: commit as-is
                 String raw=composing.toString();
                 String disp=composingDisplay();
+                String held=pickedSegs.allText();clearPicked();
                 composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
-                commit(disp.isEmpty()?raw:disp);
+                commit(held+(disp.isEmpty()?raw:disp));
                 setComp("");refreshCandidates();
                 break;
             }
+        }
+        // held segments with no remainder left (delete/stranded):
+        // settling commits them, never strands them
+        if(composing.length()==0&&!pickedSegs.isEmpty()){
+            String held=pickedSegs.allText();clearPicked();
+            commit(held);setComp("");clearSessionPick();
+            refreshCandidates();
         }
     }
     private void pick(Engine.Cand cand){pick(cand,true);}
@@ -1470,7 +1491,8 @@ public class ImeService extends InputMethodService{
             if(!english&&core0.length()>=1&&core0.charAt(0)>0x4e00){
                 recordSeg(core0,engine.pinyinOf(core0),false,0);
                 feedPhrase(core0,engine.syllablesOf(core0));}
-            commit(cand.text);setComp("");refreshCandidates();return;
+            String held0=pickedSegs.allText();clearPicked();
+            commit(held0+cand.text);setComp("");refreshCandidates();return;
         }
         int consumed=cand.consumed;
         int pickSylCount=0;
@@ -1482,7 +1504,7 @@ public class ImeService extends InputMethodService{
             // accumulate this session's picks for user-word learning
             if(inputKind==0&&core.length()>=1&&core.charAt(0)>0x4e00){
                 String code=composing.substring(0,n).replace("'","");
-                String disp=nine?engine.bestPy9(code,lastCommitted,null).replaceAll("[0-9]","")
+                String disp=nine?engine.bestPy9(code,prevContext(),null).replaceAll("[0-9]","")
                                  :engine.segmentDisplay(code);
                 String[] syls=disp.split("'");
                 if(syls.length!=core.length()){
@@ -1501,10 +1523,33 @@ public class ImeService extends InputMethodService{
             }
         }
         pendingKey="";pendingIdx=-1;clearSelAndEdit();
-        if(consumed<=0||consumed>=composing.length()){
-            clearPicked(); // sentence finished: blocks become plain text
+        boolean pinyinMode=inputKind==0&&!english&&!passwordField;
+        boolean partial=consumed>0&&consumed<composing.length();
+        if(pinyinMode&&(partial||holdFinal)){
+            // HELD pick (v2.7.32): the word/character replaces its
+            // pinyin in the pinyin line (dark block), the rest
+            // stays composing; NOTHING enters the input box until
+            // the whole sentence is picked. Works the same from
+            // the candidate bar and the dropdown; closing the
+            // dropdown leaves the held blocks editable in the line.
+            int n=partial?consumed:composing.length();
+            String rest=partial?composing.substring(consumed):"";
+            String pickedCode=composing.substring(0,n);
+            leftTargetStart=Math.max(0,leftTargetStart-n);
+            adjustForced(0,n,0);
+            composing.setLength(0);composing.append(rest);
+            pickedSegs.push(cand.text,pickedCode,pickSylCount);
+            syncPicked();
+            sendComposing(""); // held sentence stays out of the box
+            setComp(composingDisplay());
+        }else if(!partial){
+            // sentence fully picked: held segments + this final
+            // pick commit to the input box in ONE commit
+            String held=pickedSegs.allText();
+            clearPicked();
             composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
-            commit(english&&!passwordField?CommitPolicy.englishText(cand.text,userSpace):cand.text);
+            commit(held+(english&&!passwordField
+                ?CommitPolicy.englishText(cand.text,userSpace):cand.text));
             setComp("");
             // session finished: a word assembled character by
             // character becomes a user word, direct candidate next
@@ -1518,32 +1563,16 @@ public class ImeService extends InputMethodService{
             }
             clearSessionPick();
         }else{
+            // non-pinyin partial pick (wubi/stroke/english): old
+            // behaviour, commit this word, rest keeps composing
             leftTargetStart=Math.max(0,leftTargetStart-consumed);
-            // partial pick: commit this word, keep the remaining
-            // pinyin composing for the next pick (Baidu behaviour)
             String rest=composing.substring(consumed);
-            String pickedCode=composing.substring(0,consumed);
             adjustForced(0,consumed,0);
             composing.setLength(0);composing.append(rest);
-            commit(cand.text); // replaces the editor composing region
-            // picked word stays in the pinyin line (dark block)
-            // where its pinyin was; tap it to revert + re-pick
-            if(inputKind==0&&!english&&!passwordField
-               &&core.length()>=1&&core.charAt(0)>0x4e00){
-                pickedSegs.push(cand.text,pickedCode,pickSylCount);
-                syncPicked();
-            }
-            // Remaining pinyin must stay visible IMMEDIATELY (bubble +
-            // editor composing region), not only when the async
-            // candidate refresh lands: in between, the commit's cursor
-            // echo could be misread and the rest looked deleted
-            // (v2.6.8). 9-key included: decode the rest synchronously
-            // on this tap, same as composingDisplay().
+            commit(cand.text);
             String restDisp=composingDisplay();
             setComp(restDisp);
-            if(ic()!=null&&!restDisp.isEmpty()){
-                sendComposing(restDisp);
-            }
+            if(ic()!=null&&!restDisp.isEmpty())sendComposing(restDisp);
         }
         refreshCandidates();
     }
@@ -1558,7 +1587,7 @@ public class ImeService extends InputMethodService{
         if(inputKind==1)return composing.toString();
         if(nine&&!english&&!passwordField){
             // composing in the editor must be pinyin, never the digit code
-            return engine.bestPy9(composing.toString(),lastCommitted,forcedSnapshot(),compText).replaceAll("[0-9]","");
+            return engine.bestPy9(composing.toString(),prevContext(),forcedSnapshot(),compText).replaceAll("[0-9]","");
         }
         if(english||passwordField)return composing.toString();
         return engine.segmentDisplay(composing.toString(),compText);
@@ -1570,13 +1599,15 @@ public class ImeService extends InputMethodService{
         if(reselectSeg==null&&kb!=null)kb.setCompHighlightAll(false);
         if(passwordField){candGen++;setComp("密码");showCandidates(Collections.emptyList(),false);return;}
         if(emailSuffixMode&&composing.length()==0){showEmailSuffixes();return;}
-        if(composing.length()==0){clearSessionPick();clearPicked();} // deleted/cleared mid-session: no stale word/blocks
+        if(composing.length()==0&&pickedSegs.isEmpty())clearSessionPick();
+        // held segments survive an empty remainder (delete path
+        // reverts the last one to pinyin instead of losing it)
         // Candidate computation (Viterbi over the lexicon) runs on a
         // background thread so key taps / vibration / layout switch on
         // the UI thread never wait for it. Generation guard drops stale
         // results when typing fast.
         final int gen=++candGen;
-        final String comp=composing.toString(), last=lastCommitted;
+        final String comp=composing.toString(), last=prevContext();
         final boolean isNine=nine,isEnglish=english,isAssoc=assocOn;final int kind=inputKind;
         final Map<Integer,String> forced=forcedSnapshot();
         final String prevDisp=compText; // last bubble display (tie-break only)
@@ -1618,8 +1649,10 @@ public class ImeService extends InputMethodService{
                 updateLeftColumn(d,comp);
                 // Show composing pinyin in the host field NOW, not
                 // after decode: waiting made typed text appear late
-                // in the input box itself (2026-12-17).
-                sendComposing(d);
+                // in the input box itself (2026-12-17). While
+                // segments are HELD the sentence stays out of the
+                // box entirely until fully picked (v2.7.32).
+                sendComposing(pickedSegs.isEmpty()?d:"");
             }
         }
         submitCand(()->{
@@ -1657,7 +1690,7 @@ public class ImeService extends InputMethodService{
                 ui.post(()->{
                     if(gen!=candGen)return;
                     setComp(fdisp);
-                    sendComposing(fdisp);
+                    sendComposing(pickedSegs.isEmpty()?fdisp:"");
                     showCandObjs(fcands,false,comp);
                     updateLeftColumn(fdisp,comp);
                     // v2.7.28: pinyin shown but candidates empty
@@ -1848,7 +1881,7 @@ public class ImeService extends InputMethodService{
             if(ic()==null)return;
             // finish any composing sentence first (best decode), so
             // the segment search/replacement never eats live pinyin
-            if(composing.length()>0)commitAllComposing();
+            if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
             CharSequence bcs=ic().getTextBeforeCursor(300,0);
             CharSequence acs=ic().getTextAfterCursor(300,0);
             String before=bcs==null?"":bcs.toString();
@@ -1953,7 +1986,7 @@ public class ImeService extends InputMethodService{
         return sv;
     }
     private void setInputKind(int kind,boolean nineLayout){
-        if(composing.length()>0)commitAllComposing();
+        if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
         inputKind=kind;english=false;
         if(kind==0)nine=nineLayout;
         pendingKey="";pendingIdx=-1;clearSelAndEdit();forcedSyl.clear();leftTargetStart=0;
@@ -2006,6 +2039,29 @@ public class ImeService extends InputMethodService{
         pyRow.setOrientation(LinearLayout.HORIZONTAL);
         pyRow.setPadding(dp(10),0,dp(8),0);
         pyRow.setGravity(Gravity.CENTER_VERTICAL);
+        // held segments first: dark blocks in the dropdown header
+        // too, tap a wrong one -> back to pinyin, second pick here
+        List<String> heldTexts=pickedSegs.texts();
+        for(int hi=0;hi<heldTexts.size();hi++){
+            final int hidx=hi;
+            TextView hv=sans(new TextView(this));
+            hv.setText(heldTexts.get(hi));hv.setTextSize(13);
+            hv.setIncludeFontPadding(false);
+            hv.setPadding(dp(6),dp(3),dp(6),dp(3));
+            android.graphics.drawable.GradientDrawable hbg=
+                new android.graphics.drawable.GradientDrawable();
+            hbg.setColor(pal().dark?0xFF4B5563:0xFF374151);
+            hbg.setCornerRadius(dp(4));hv.setBackground(hbg);
+            hv.setTextColor(0xFFFFFFFF);
+            hv.setOnClickListener(v->{
+                revertPicked(hidx);
+                expandFilter=null;expandSylIdx=0;
+                rebuildExpand();
+            });
+            pyRow.addView(hv);
+            View sp=new View(this);
+            pyRow.addView(sp,new LinearLayout.LayoutParams(dp(3),dp(1)));
+        }
         if(syls.length==0){
             TextView tv=sans(new TextView(this));
             tv.setText(handMode?"手写候选":(reselectSeg!=null?"重选":"候选"));
@@ -2261,8 +2317,11 @@ public class ImeService extends InputMethodService{
         panelBox.addView(middle);
     }
     /** Pick a character/word for one syllable span of the composing
-     *  sentence: commit the prefix first (best decode), then this
-     *  character, keep the suffix composing. Order preserved. */
+     *  sentence (dropdown filter): the prefix settles into HELD
+     *  segments, this character is held too, the suffix keeps
+     *  composing -- nothing enters the input box until the whole
+     *  sentence is picked (v2.7.32). Suffix empty = sentence done,
+     *  held text commits at once. */
     private void pickSyllableSpan(int start,int end,String text){
         String comp=composing.toString();
         if(start<0||end<start||end>comp.length()){refreshCandidates();return;}
@@ -2272,20 +2331,41 @@ public class ImeService extends InputMethodService{
         if(suffix.startsWith("'"))suffix=suffix.substring(1);
         composing.setLength(0);composing.append(prefix);
         forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;
-        if(prefix.length()>0)commitAllComposing();
+        if(prefix.length()>0){
+            holdFinal=true;
+            try{commitAllComposing();}finally{holdFinal=false;}
+        }
         recordSeg(text,code,nine&&inputKind==0,inputKind);
-        commit(text);
+        // session learning counts the span pick like a bar pick
+        String core=Engine.stripSentencePunct(text);
+        String[] syls=engine.syllablesOf(core);
+        int sylN=0;
+        if(syls!=null&&syls.length==core.length()){
+            sessionPickText.append(core);
+            sessionPickSyl.addAll(Arrays.asList(syls));
+            sylN=syls.length;
+            feedPhrase(core,syls);
+        }
+        pickedSegs.push(text,code,sylN);syncPicked();
         composing.setLength(0);composing.append(suffix);
         expandFilter=null;expandSylIdx=0;
-        // candidate-page pick enters the input box at once and the
-        // remaining pinyin shows immediately (see pick(), v2.6.8)
         if(suffix.length()>0){
-            String disp=composingDisplay();
-            setComp(disp);
-            if(ic()!=null&&!disp.isEmpty()){
-                sendComposing(disp);
+            sendComposing(""); // held sentence stays out of the box
+            setComp(composingDisplay());
+        }else{
+            // whole sentence picked: commit held text at once
+            String held=pickedSegs.allText();clearPicked();
+            forcedSyl.clear();leftTargetStart=0;
+            commit(held);
+            setComp("");
+            if(sessionPickText.length()>=2
+               &&sessionPickSyl.size()==sessionPickText.length()){
+                String w=sessionPickText.toString();
+                engine.addUserWord(w,sessionPickSyl.toArray(new String[0]));
+                engine.learn(w);saveUser();
             }
-        }else setComp("");
+            clearSessionPick();
+        }
         refreshCandidates();
     }
 
@@ -2600,7 +2680,7 @@ public class ImeService extends InputMethodService{
             case "CLEAR": stampDelete(composing.length());composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
             case "ENTER": enter();return;
             case "PERIOD": // tap = . ; long-press popup slide picks ,
-                if(composing.length()>0)commitAllComposing();
+                if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
                 commit(".");refreshCandidates();return;
             case "SPACE": if(voice.isRecording()){stopVoice();return;}
                 if(reselectSeg!=null&&composing.length()==0){cancelReselect(true);return;}
@@ -2667,7 +2747,7 @@ public class ImeService extends InputMethodService{
                     clearPicked();
                     commit(CommitPolicy.switchEnglishText(first,typed));
                     setComp("");
-                }else if(composing.length()>0)commitAllComposing();
+                }else if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
                 english=!english;pendingKey="";pendingIdx=-1;clearSelAndEdit();
                 // 9-key Chinese -> English shows 26-key English;
                 // back to Chinese restores 9-key (kb.effectiveNine)
@@ -2695,11 +2775,11 @@ public class ImeService extends InputMethodService{
         if(code.startsWith("DIGIT:")||code.startsWith("POPUP:")){
             // long-press popup pick (digit/symbol/toned pinyin): settle any
             // composing pinyin first, then commit the picked character
-            if(composing.length()>0)commitAllComposing();
+            if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
             commit(code.substring(code.indexOf(':')+1));refreshCandidates();return;
         }
         if(code.startsWith("SYMTOK:")){
-            if(composing.length()>0)commitAllComposing();
+            if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
             commit(code.substring(7));refreshCandidates();return;
         }
         if(code.startsWith("LEFTSYM:")){String rest=code.substring(8);int c=rest.indexOf(':');onKey(c>=0?rest.substring(c+1):rest);return;}
@@ -2735,7 +2815,7 @@ public class ImeService extends InputMethodService{
                 insertComposingChar(ch);
                 refreshCandidates();
             }else{
-                if(composing.length()>0)commitAllComposing();
+                if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
                 commit(code);
                 refreshCandidates();
             }
@@ -2901,6 +2981,7 @@ public class ImeService extends InputMethodService{
         breakPhrase(); // switching app/field ends the sentence run
         cancelHwAuto();
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;deleteSession.end();
+        clearPicked();clearSessionPick(); // held sentence belongs to the old field
         lastComposingSent=null;
         cancelReselect(false); // recentSegs kept: reselect must survive editor restarts
         hideLayoutDropdown();
