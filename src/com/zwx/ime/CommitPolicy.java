@@ -22,4 +22,22 @@ public final class CommitPolicy{
         if(firstCandidate!=null&&!firstCandidate.isEmpty())return firstCandidate;
         return typed==null?"":typed;
     }
+    // ---- host composing clear plan (v2.7.34, field bug) ----
+    // Some editors (X/Twitter search, React-Native-style fields)
+    // do NOT replace the composing region on commitText and ignore
+    // an empty commitText("") clear: the pinyin display stayed in
+    // the box and the picked hanzi was appended after it
+    // ("an'j'4ri'ben'quan'jia'6日本软件"). So before committing we
+    // explicitly remove the composing display we sent, but ONLY
+    // when the text right before the cursor verifiably ends with
+    // exactly that display -- never delete unverified editor text.
+    public static final int CLEAR_NONE=0;        // nothing shown in host
+    public static final int CLEAR_DELETE_SENT=1; // finish + delete sent display
+    public static final int CLEAR_COMMIT_EMPTY=2;// fallback empty commit
+    public static int planClear(boolean shown,String sent,String beforeCursor){
+        if(!shown)return CLEAR_NONE;
+        if(sent!=null&&!sent.isEmpty()&&beforeCursor!=null
+           &&beforeCursor.endsWith(sent))return CLEAR_DELETE_SENT;
+        return CLEAR_COMMIT_EMPTY;
+    }
 }

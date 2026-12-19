@@ -26,10 +26,44 @@ public class ImeService extends InputMethodService{
         if(disp==null)disp="";
         if(disp.equals(lastComposingSent))return;
         if(ic()==null)return;
-        lastComposingSent=disp;
-        if(webEditor){composingShown=false;return;} // keyboard UI shows pinyin; host gets committed text only
-        if(disp.isEmpty()){if(composingShown){ic().commitText("",1);composingShown=false;}}
-        else{ic().setComposingText(disp,1);composingShown=true;}
+        if(webEditor){lastComposingSent=disp;composingShown=false;return;} // keyboard UI shows pinyin; host gets committed text only
+        if(disp.isEmpty()){
+            // clearHostComposing needs the OLD sent display to verify
+            // what to delete, so clear before overwriting it
+            if(composingShown)clearHostComposing();
+            lastComposingSent="";
+        }else{
+            lastComposingSent=disp;
+            ic().setComposingText(disp,1);composingShown=true;
+        }
+    }
+    /** Remove the composing display from the host field, verified:
+     *  only delete when the text before the cursor ends with exactly
+     *  the display we sent (CommitPolicy.planClear). Editors that
+     *  ignore empty commitText / append on commit (X search field
+     *  bug v2.7.34) otherwise keep the pinyin and append the hanzi
+     *  after it. Unverified text is never deleted. */
+    private void clearHostComposing(){
+        if(!composingShown)return;
+        composingShown=false;
+        if(ic()==null||webEditor)return;
+        String sent=lastComposingSent;
+        String before=null;
+        if(sent!=null&&!sent.isEmpty()){
+            try{
+                CharSequence bc=ic().getTextBeforeCursor(sent.length(),0);
+                before=bc==null?null:bc.toString();
+            }catch(Throwable ignored){}
+        }
+        int plan=CommitPolicy.planClear(true,sent,before);
+        if(plan==CommitPolicy.CLEAR_DELETE_SENT){
+            ic().beginBatchEdit();
+            ic().finishComposingText();
+            ic().deleteSurroundingText(sent.length(),0);
+            ic().endBatchEdit();
+        }else if(plan==CommitPolicy.CLEAR_COMMIT_EMPTY){
+            ic().commitText("",1);
+        }
     }
     private FrameLayout layoutDrop; // layout dropdown overlay on the keyboard main page
     private boolean composingShown=false;
@@ -461,6 +495,8 @@ public class ImeService extends InputMethodService{
                &&(newSelStart<candidatesStart||newSelStart>candidatesEnd)){
                 composing.setLength(0);forcedSyl.clear();clearSelAndEdit();
                 leftTargetStart=0;pendingKey="";pendingIdx=-1;
+                clearPicked();clearSessionPick();
+                composingShown=false;lastComposingSent=null;
             }
             // space-slide cursor movement passes segment boundaries;
             // that is not a tap-to-fix
@@ -1104,7 +1140,16 @@ public class ImeService extends InputMethodService{
     }
     private void breakPhrase(){engine.breakPhraseRun();saveUser();}
     private void commit(String text){
-        if(ic()!=null){ic().commitText(text,1);composingShown=false;lastComposingSent=null;}
+        if(ic()!=null){
+            // Never rely on the editor replacing the composing
+            // region: clear our verified pinyin display first, then
+            // commit only the picked text (v2.7.34 X-search bug:
+            // pinyin stayed, hanzi appended after it). Reselect
+            // replacement goes through applyReselect, not here, and
+            // its highlight selection must not be cleared.
+            if(composingShown&&reselectSeg==null)clearHostComposing();
+            ic().commitText(text,1);composingShown=false;lastComposingSent=null;
+        }
         lastCommitAt=System.currentTimeMillis();
         // "@" just committed (symbol keyboard / long-press popup /
         // left column): offer email suffixes in the candidate row.
@@ -1395,7 +1440,7 @@ public class ImeService extends InputMethodService{
         }
     }
     private void enter(){
-        boolean hadComposing=composing.length()>0;
+        boolean hadComposing=composing.length()>0||!pickedSegs.isEmpty();
         if(hadComposing)commitAllComposing();
         if(ic()==null)return;
         // Search/send/go/next/done field: bottom-right key is that
@@ -1451,24 +1496,33 @@ public class ImeService extends InputMethodService{
         String disp=composingDisplay();
         String held=pickedSegs.allText();clearPicked();
         composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
-        commit(held+(disp.isEmpty()?raw:disp));
+        commit(held+(disp.isEmpty()?raw:disp)
+            +(english&&!passwordField&&userSpace?" ":""));
         setComp("");refreshCandidates();
     }
     /** Commit the whole composing sentence, piece by piece if the
      *  decoder can only take it in parts (punctuation / enter /
      *  long-press symbol): nothing typed is ever discarded. */
-    private void commitAllComposing(){
+    private void commitAllComposing(){commitAllComposing(false);}
+    /** userSpace=true only for the space key: the whole sentence
+     *  settles into the box at once (v2.7.34; space used to pick
+     *  only the first word into the held line, so a finished
+     *  sentence never entered the box on space). English keeps
+     *  the one trailing space the user pressed; every other
+     *  settle path passes false and invents nothing. */
+    private void commitAllComposing(boolean userSpace){
         exitPyEdit();editPos=-1;
         int guard=0;
         while(composing.length()>0&&guard++<64){
             int before=composing.length();
-            pickFirst(false); // settle only: never invent a space
+            pickFirst(userSpace&&guard==1); // settle: space only on explicit space key
             if(composing.length()>=before){ // no progress: commit as-is
                 String raw=composing.toString();
                 String disp=composingDisplay();
                 String held=pickedSegs.allText();clearPicked();
                 composing.setLength(0);pendingKey="";pendingIdx=-1;clearSelAndEdit();
-                commit(held+(disp.isEmpty()?raw:disp));
+                commit(held+(disp.isEmpty()?raw:disp)
+                    +(english&&!passwordField&&userSpace?" ":""));
                 setComp("");refreshCandidates();
                 break;
             }
@@ -2260,7 +2314,8 @@ public class ImeService extends InputMethodService{
                 // return is the ^ button in the header.
                 if(kind==2){
                     composing.setLength(0);forcedSyl.clear();clearSelAndEdit();
-                    commit(text+" ");setComp("");refreshCandidates();
+                    String heldExp=pickedSegs.allText();clearPicked();
+                    commit(heldExp+text+" ");setComp("");refreshCandidates();
                     hidePanel();
                 }else if(kind==1){
                     pickSyllableSpan(spanStart,spanEnd,text);
@@ -2553,7 +2608,7 @@ public class ImeService extends InputMethodService{
             TextView tv=sans(new TextView(this));tv.setText(t.replace("\n"," "));tv.setTextSize(15);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));tv.setMaxLines(2);
             tv.setTextColor(pal().fg);
-            tv.setOnClickListener(v->{hidePanel();commit(t);});
+            tv.setOnClickListener(v->{hidePanel();if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commit(t);});
             tv.setOnLongClickListener(v->{List<String> l=clipHistory();l.remove(t);saveClipHistory(l);openPanel="";showPanel("CLIP");return true;});
             list.addView(tv);
         }
@@ -2584,7 +2639,7 @@ public class ImeService extends InputMethodService{
             TextView tv=sans(new TextView(this));tv.setText(t);tv.setTextSize(16);
             tv.setPadding(dp(12),dp(10),dp(12),dp(10));
             tv.setTextColor(pal().fg);
-            tv.setOnClickListener(v->{hidePanel();commit(t);});
+            tv.setOnClickListener(v->{hidePanel();if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commit(t);});
             tv.setOnLongClickListener(v->{List<String> l=phrases();l.remove(t);savePhrases(l);openPanel="";showPanel("PHRASE");return true;});
             list.addView(tv);
         }
@@ -2612,7 +2667,7 @@ public class ImeService extends InputMethodService{
         for(String e:emojis){
             TextView tv=new TextView(this);tv.setText(e);tv.setTextSize(24);
             tv.setPadding(dp(8),dp(8),dp(8),dp(8));
-            tv.setOnClickListener(v->{feedback();commit(e);});
+            tv.setOnClickListener(v->{feedback();if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commit(e);});
             grid.addView(tv);
         }
         panelBox.addView(panelScroll(wrap(grid)));
@@ -2620,7 +2675,9 @@ public class ImeService extends InputMethodService{
     }
     private void onTool(String act){
         switch(act){
-            case "HIDE": requestHideSelf(0);return;
+            case "HIDE":
+                if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
+                requestHideSelf(0);return;
             case "CLEAR_ASSOC": assocCleared=true;showCandidates(Collections.emptyList(),false);return;
             case "HAND": setHandMode(true);return;
             case "ASSOC":
@@ -2647,13 +2704,13 @@ public class ImeService extends InputMethodService{
                 showPanel(act);return;
             case "CLIP": case "PHRASE": case "EMOJI": case "SETTINGS": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
-            case "CALC": hidePanel();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
+            case "CALC": hidePanel();if(kb.mode!=3&&(composing.length()>0||!pickedSegs.isEmpty()))commitAllComposing();kb.mode=kb.mode==3?0:3;calcExpr.setLength(0);setComp("计算器：输入算式，= 出结果上屏");kb.requestLayout();kb.invalidate();return;
             case "GAME":
-                hidePanel();gameMode=!gameMode;kb.mode=gameMode?4:0;
+                hidePanel();if(!gameMode&&(composing.length()>0||!pickedSegs.isEmpty()))commitAllComposing();gameMode=!gameMode;kb.mode=gameMode?4:0;
                 setComp(gameMode?"游戏键盘：紧凑模式":"");
                 kb.requestLayout();kb.invalidate();return;
             case "VAULT":
-                VaultActivity.fillCallback=text->ui.post(()->{if(ic()!=null)ic().commitText(text,1);});
+                VaultActivity.fillCallback=text->ui.post(()->{if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commit(text);});
                 Intent i=new Intent(this,VaultActivity.class);
                 i.putExtra("pick",true);i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);return;
@@ -2677,14 +2734,15 @@ public class ImeService extends InputMethodService{
             case "DEL_LONG_END":
                 longDelRemaining=-1;deleteSession.end();stampDelete();
                 refreshCandidates();return; // settle association row once
-            case "CLEAR": stampDelete(composing.length());composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;refreshCandidates();return;
+            case "CLEAR": stampDelete(composing.length());composing.setLength(0);forcedSyl.clear();clearSelAndEdit();leftTargetStart=0;clearPicked();clearSessionPick();refreshCandidates();return;
             case "ENTER": enter();return;
             case "PERIOD": // tap = . ; long-press popup slide picks ,
                 if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
                 commit(".");refreshCandidates();return;
             case "SPACE": if(voice.isRecording()){stopVoice();return;}
                 if(reselectSeg!=null&&composing.length()==0){cancelReselect(true);return;}
-                if(composing.length()>0)pickFirst();else commit(" ");return;
+                if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing(true);
+                else commit(" ");return;
             case "SEP":
                 // manual syllable separator ': xi'an (西安) vs xian (先).
                 // Inserts a forced boundary into the composing string;
@@ -2707,6 +2765,7 @@ public class ImeService extends InputMethodService{
                 // leave symbol/number/calc/game/panel modes, rebuild layout
                 try{
                     boolean toNine=!(kb!=null?kb.nine:nine);
+                    clearHostComposing();lastComposingSent=null;
                     // convert the composing string across layouts
                     // (letters <-> digit code) instead of discarding it
                     if(composing.length()>0&&!english&&!passwordField){
@@ -2744,8 +2803,8 @@ public class ImeService extends InputMethodService{
                         }catch(Throwable t){logError("LANG english first",t);}
                     }
                     composing.setLength(0);forcedSyl.clear();leftTargetStart=0;
-                    clearPicked();
-                    commit(CommitPolicy.switchEnglishText(first,typed));
+                    String heldLang=pickedSegs.allText();clearPicked();
+                    commit(heldLang+CommitPolicy.switchEnglishText(first,typed));
                     setComp("");
                 }else if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();
                 english=!english;pendingKey="";pendingIdx=-1;clearSelAndEdit();
@@ -2927,9 +2986,23 @@ public class ImeService extends InputMethodService{
         }
         setComp("正在听…松开空格或再点一下结束");
         voice.start(new Voice.Callback(){
-            public void onText(String t){ui.post(()->{setComp("");String c=VoiceAudio.personalCorrect(t,engine.userWordPinyin(),engine::pinyinOf);if(!c.isEmpty())commit(c);refreshCandidates();});}
+            public void onText(String t){ui.post(()->{setComp("");String c=VoiceAudio.personalCorrect(t,engine.userWordPinyin(),engine::pinyinOf);if(!c.isEmpty()){if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commit(c);}refreshCandidates();});}
             public void onError(String e){ui.post(()->setComp(e));}
         });
+    }
+    /** Input is finishing (field switch / keyboard dismissed by the
+     *  system): settle the sentence into the OLD field now, while
+     *  the connection still points at it. Leaving composing behind
+     *  lets the editor solidify the pinyin display as real text
+     *  (v2.7.34). Same-field restart churn passes finishingInput=
+     *  false and keeps the pinyin, as before. Idempotent: after
+     *  settling, composing/held are empty, later calls no-op. */
+    public void onFinishInputView(boolean finishingInput){
+        try{
+            if(finishingInput&&(composing.length()>0||!pickedSegs.isEmpty()))
+                commitAllComposing();
+        }catch(Throwable t){logError("onFinishInputView",t);}
+        super.onFinishInputView(finishingInput);
     }
     public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
@@ -2982,7 +3055,7 @@ public class ImeService extends InputMethodService{
         cancelHwAuto();
         composing.setLength(0);forcedSyl.clear();leftTargetStart=0;longDelRemaining=-1;deleteSession.end();
         clearPicked();clearSessionPick(); // held sentence belongs to the old field
-        lastComposingSent=null;
+        lastComposingSent=null;composingShown=false;
         cancelReselect(false); // recentSegs kept: reselect must survive editor restarts
         hideLayoutDropdown();
         imeAction=(info.imeOptions&EditorInfo.IME_FLAG_NO_ENTER_ACTION)!=0
