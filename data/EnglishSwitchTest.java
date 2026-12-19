@@ -23,8 +23,8 @@ public class EnglishSwitchTest{
     // wiring: every switch/settle path goes through commitAllComposing,
     // which must settle with userSpace=false; only SPACE uses pickFirst()
     String src=Files.readString(Path.of("src/com/zwx/ime/ImeService.java"));
-    check(src.contains("pickFirst(false); // settle only"),
-          "commitAllComposing settles without space");
+    check(src.contains("pickFirst(userSpace&&guard==1); // settle: space only on explicit space key"),
+          "commitAllComposing settles without space unless space key");
     // v2.7.30: English typed, no candidate tapped, 中/英 back to
     // 9-key -> candidate row first English commits, no tail space
     check(CommitPolicy.switchEnglishText("hello","hel").equals("hello"),
@@ -35,16 +35,16 @@ public class EnglishSwitchTest{
           "switch assoc off: typed word itself commits");
     check(CommitPolicy.switchEnglishText("","don't").equals("don't"),
           "switch: empty candidate falls back to typed");
-    check(src.contains("commit(CommitPolicy.switchEnglishText(first,typed));"),
+    check(src.contains("commit(heldLang+CommitPolicy.switchEnglishText(first,typed));"),
           "LANG English->Chinese commits first candidate via policy");
-    check(src.contains("else if(composing.length()>0)commitAllComposing();\n                english=!english;"),
+    check(src.contains("else if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();\n                english=!english;"),
           "LANG Chinese->English still settles via commitAllComposing");
-    check(src.contains("private void setInputKind(int kind,boolean nineLayout){\n        if(composing.length()>0)commitAllComposing();"),
+    check(src.contains("private void setInputKind(int kind,boolean nineLayout){\n        if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();"),
           "layout menu switch settles via commitAllComposing");
-    check(src.contains("if(on){if(composing.length()>0)commitAllComposing();"),
+    check(src.contains("if(on){if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();"),
           "handwriting switch settles via commitAllComposing");
-    check(src.contains("if(composing.length()>0)pickFirst();else commit(\" \");"),
-          "space key keeps explicit-space commit");
+    check(src.contains("commitAllComposing(true);"),
+          "space key settles whole sentence, english keeps its space");
     check(!src.contains("cand.text+\" \""),
           "no unconditional english +space left in pick()");
     System.out.println(fail==0?"ALL PASS":"FAILURES="+fail);
