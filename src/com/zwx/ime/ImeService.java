@@ -635,6 +635,9 @@ public class ImeService extends InputMethodService{
     // committed only the first one or two characters and discarded
     // the rest of the sentence (v2.3.0 field bug).
     private String candForComposing=null;
+    // v2.7.35: snapshot (gen+raw code+cursor) taken
+    // when candidates render; a pick is validated against it.
+    private CandidateSnapshot candSnapshot=null;
     private int leftOptStart=-1,leftOptEnd=-1; // span the left column options replace
     // Syllables the user explicitly tapped in the left column
     // (start index in composing digit code -> syllable). Decoding and
@@ -938,6 +941,14 @@ public class ImeService extends InputMethodService{
             public void onKeyDownFeedback(){feedback();}
             public void onCandidate(int i){
                 if(i<0||i>=currentCandObjs.size())return;
+                // v2.7.35 snapshot guard: candidates rendered for an
+                // older composing code must not commit (refresh raced
+                // the tap). Reselect/hand rows are exempt: their code
+                // is not the live composing string.
+                if(reselectSeg==null&&!handMode&&candSnapshot!=null
+                   &&!candSnapshot.matches(composing.toString(),editPos)){
+                    refreshCandidates();return;
+                }
                 Engine.Cand c=currentCandObjs.get(i);
                 emailSuffixMode=false; // suffix picked (or any candidate): done offering
                 if(reselectSeg!=null)applyReselect(c);
@@ -1779,6 +1790,7 @@ public class ImeService extends InputMethodService{
         currentCands=new ArrayList<>();
         for(Engine.Cand c:cands)currentCands.add(c.text);
         candForComposing=forComp;
+        candSnapshot=new CandidateSnapshot(candGen,forComp,editPos);
         if(kb!=null)kb.setCandidates(compText,currentCands,hand);
     }
     // ---------- panels ----------
@@ -2332,6 +2344,9 @@ public class ImeService extends InputMethodService{
                     hidePanel();
                 }else if(reselectSeg!=null){applyReselect(cand);hidePanel();}
                 else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(text);hw.clear();hidePanel();}
+                else if(candSnapshot!=null&&!candSnapshot.matches(composing.toString(),editPos)){
+                    hidePanel();refreshCandidates();
+                }
                 else{pick(cand);afterExpandPick();}
             });
             tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),

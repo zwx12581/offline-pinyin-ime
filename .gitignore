@@ -25,3 +25,4 @@ data/lexicon2.tsv
 data/bigram.tsv
 data/hw.log
 src-v1-backup/
+app/assets/build-manifest.txt
