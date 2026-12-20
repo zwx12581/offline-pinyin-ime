@@ -346,6 +346,15 @@ public class SettingsActivity extends Activity{
         }
         for(String ph:sp.getString("phrases","").split("\u0002"))
             if(!ph.trim().isEmpty())words.merge(ph.trim(),1,Integer::sum);
+        // v2.7.36 governance words are personal dictionary too:
+        // pinned candidates and correction-ledger taught words
+        for(String w:sp.getString("candPins","").split(";"))
+            if(!w.isEmpty())words.merge(w,5,Integer::sum);
+        for(String kv:sp.getString("correctionLedger","").split(";")){
+            String[] pp=kv.split("\\|");
+            if(pp.length==4&&!pp[2].isEmpty())
+                words.merge(pp[2],5,Integer::sum);
+        }
         // pinyin lookup: stream the bundled lexicon once, keep only
         // words we need (plus single chars for the fallback)
         Set<String> need=new HashSet<>();

@@ -27,6 +27,9 @@ public class KeyboardView extends View{
         default void onBatchDelete(){}
         default void onKeyDownFeedback(){}
         default void onCandidate(int index){}
+        /** Long-press on a candidate: governance menu （置顶/减少推荐/
+         *  删除学习记录）, local learning data only (v2.7.36). */
+        default void onCandidateLongPress(int index){}
         default void onTool(String act){}
         default void onExpand(){}
         default void onSyllable(int index){}
@@ -322,6 +325,10 @@ public class KeyboardView extends View{
     private float candContentW=0;
     private int topTouch=0; //0 none 1 candidate row 2 toolbar
     private float topDownX, topDownY, topDownScroll; private boolean topDragged;
+    private Runnable topLongPress; private boolean topLongFired;
+    private int topDownCandIdx=-1;
+    private void cancelTopLong(){
+        if(topLongPress!=null){handler.removeCallbacks(topLongPress);topLongPress=null;}}
     // Dynamic top strip (v2.5.4 field feedback): the bubble/candidate
     // area above the keys is dead space when not typing, so it is
     // REMOVED (keyboard shrinks, keys move up) and only appears while
@@ -376,7 +383,7 @@ public class KeyboardView extends View{
     public void resetTouchState(){
         pressed=-1;downIdx=-1;swiping=false;cursorSliding=false;batchDeleted=false;longFired=false;
         popupItems=null;popupSel=-1;popupAnchor=null;
-        topTouch=0;topDragged=false;candScrollX=0;
+        topTouch=0;topDragged=false;candScrollX=0;cancelTopLong();topLongFired=false;
         leftTouch=false;leftDragged=false;leftPressedIdx=-1;leftDownIdx=-1;leftTouchItems=null;
         swipePath.setLength(0);trail.clear();tracker.clear();
         stopRepeat();stopLong();
@@ -961,6 +968,19 @@ public class KeyboardView extends View{
         switch(act){
             case MotionEvent.ACTION_DOWN:
                 topTouch=1; topDownX=x; topDownY=y; topDragged=false;
+                topLongFired=false;topDownCandIdx=-1;
+                for(int i=0;i<candRects.size();i++)
+                    if(candRects.get(i).contains(x,y)){topDownCandIdx=i;break;}
+                cancelTopLong();
+                if(topDownCandIdx>=0&&listener!=null){
+                    final int idx=topDownCandIdx;
+                    topLongPress=()->{
+                        if(!topDragged&&topTouch==1){
+                            topLongFired=true;
+                            listener.onCandidateLongPress(idx);
+                        }};
+                    handler.postDelayed(topLongPress,450);
+                }
                 if(listener!=null)listener.onKeyDownFeedback();
                 topDownScroll=(compText.isEmpty()&&topCands.isEmpty())?toolScrollX:candScrollX;
                 return true;
@@ -973,7 +993,7 @@ public class KeyboardView extends View{
                         if(listener!=null)listener.onPinyinCursor(pos);}
                     return true;
                 }
-                if(Math.abs(dx)>dp(TouchLogic.CAND_DRAG_DP))topDragged=true;
+                if(Math.abs(dx)>dp(TouchLogic.CAND_DRAG_DP)){topDragged=true;cancelTopLong();}
                 if(topDragged){
                     float areaW=getWidth()-dp(124);
                     if(compText.isEmpty()&&topCands.isEmpty()){
@@ -987,6 +1007,8 @@ public class KeyboardView extends View{
                 return true;
             }
             case MotionEvent.ACTION_UP:
+                cancelTopLong();
+                if(topLongFired){topLongFired=false;topTouch=0;return true;}
                 if(!topDragged&&listener!=null){
                     // tap a picked segment (dark block): revert it
                     // to pinyin for re-picking -- before the pinyin
@@ -1022,6 +1044,7 @@ public class KeyboardView extends View{
                 }
                 topTouch=0; return true;
             case MotionEvent.ACTION_CANCEL:
+                cancelTopLong();topLongFired=false;
                 topTouch=0; return true;
         }
         return true;
