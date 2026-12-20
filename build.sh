@@ -5,6 +5,11 @@ export JAVA_HOME=$PWD/tools/jdk17; export PATH=$JAVA_HOME/bin:$PATH
 BT=$PWD/tools/sdk/build-tools/34.0.0
 AJ=$PWD/tools/sdk/platforms/android-34/android.jar
 rm -rf build && mkdir -p build/classes build/dex
+# v2.7.35: embed a build manifest (version+package+
+# asset hashes) so a release asset can be proven to be the edition
+# it claims; scripts/verify_release.sh asserts standard != rimeice.
+{ grep -o 'package="[^"]*"' AndroidManifest.xml; grep -o 'versionName="[^"]*"' AndroidManifest.xml;
+  (cd app/assets && sha256sum lexicon.tsv.gz bigram.tsv.gz english.txt 2>/dev/null); } > app/assets/build-manifest.txt
 # resources
 $BT/aapt2 compile --dir res -o build/res.zip
 $BT/aapt2 link -o build/app-unsigned.apk -I $AJ --manifest AndroidManifest.xml \
@@ -27,6 +32,7 @@ fi
 mkdir -p ~/workspace/your_files
 $BT/apksigner sign --ks keystore.jks --ks-pass pass:android --key-pass pass:android \
   --out ~/workspace/your_files/offline-pinyin-ime.apk build/app-aligned.apk
+rm -f app/assets/build-manifest.txt
 ls -lh ~/workspace/your_files/offline-pinyin-ime.apk
 $BT/aapt2 dump badging ~/workspace/your_files/offline-pinyin-ime.apk | head -5
 $BT/aapt2 dump permissions ~/workspace/your_files/offline-pinyin-ime.apk
