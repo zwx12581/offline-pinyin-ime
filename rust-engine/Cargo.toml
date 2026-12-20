@@ -1,0 +1,18 @@
+[package]
+name = "rust-engine"
+version = "0.2.0"
+edition = "2021"
+
+[lib]
+name = "ime_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+flate2 = "1"
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

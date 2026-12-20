@@ -713,6 +713,12 @@ public class ImeService extends InputMethodService{
         if(f.isFile()&&f.length()>0)return new java.io.FileInputStream(f);
         return getAssets().open(name);
     }
+    private static byte[] readAll(java.io.InputStream in)throws java.io.IOException{
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        byte[] buf=new byte[1<<16];int n;
+        while((n=in.read(buf))>0)out.write(buf,0,n);
+        in.close();return out.toByteArray();
+    }
     public void onCreate(){
         super.onCreate();
         long t0=System.currentTimeMillis();
@@ -726,20 +732,31 @@ public class ImeService extends InputMethodService{
                 // english/wubi/stroke load after and never gate typing
                 // (2026-12-17: sentence typed before candidates appeared).
                 // Bigram loads in parallel with the lexicon (cold start).
+                // Same lexicon/bigram bytes feed the Java engine
+                // and the Rust native engine (Rust edition), so
+                // both rank from identical data.
+                byte[][] bigBytes=new byte[1][];
                 Thread bigram=new Thread(()->{
-                    try{engine.loadBigram(openData("bigram.tsv.gz"));}catch(Exception ignored){}
+                    try{bigBytes[0]=readAll(openData("bigram.tsv.gz"));
+                        engine.loadBigram(new java.io.ByteArrayInputStream(bigBytes[0]));
+                    }catch(Exception ignored){}
                 },"bigram-load");
                 bigram.start();
-                try{engine.load(openData("lexicon.tsv.gz"));}
+                byte[] lexBytes=null;
+                try{lexBytes=readAll(openData("lexicon.tsv.gz"));
+                    engine.load(new java.io.ByteArrayInputStream(lexBytes));}
                 catch(Exception lexFail){
                     // v2.7.28: a corrupt/partial downloaded lexicon
                     // must not leave the IME with pinyin but NO
                     // candidates forever (hao'de field screenshot).
                     // Fall back to the bundled asset.
                     logError("lexiconLoadFallback",lexFail);
-                    engine.load(getAssets().open("lexicon.tsv.gz"));
+                    lexBytes=readAll(getAssets().open("lexicon.tsv.gz"));
+                    engine.load(new java.io.ByteArrayInputStream(lexBytes));
                 }
                 bigram.join();
+                engine.loadRust(lexBytes,bigBytes[0]);
+                android.util.Log.i("OfflineIME","rust engine ready="+engine.isRustReady());
                 loadUser();
                 engine.warmUp(); // indexes + first-decode paths ready
                 android.util.Log.i("OfflineIME","cold load+warmUp "
@@ -749,8 +766,12 @@ public class ImeService extends InputMethodService{
                 // one delayed retry from bundled assets
                 ui.postDelayed(()->new Thread(()->{
                     try{if(!engine.isReady()){
-                        engine.load(getAssets().open("lexicon.tsv.gz"));
-                        try{engine.loadBigram(getAssets().open("bigram.tsv.gz"));}catch(Exception ignored2){}
+                        byte[] lex=readAll(getAssets().open("lexicon.tsv.gz"));
+                        byte[] big=null;
+                        engine.load(new java.io.ByteArrayInputStream(lex));
+                        try{big=readAll(getAssets().open("bigram.tsv.gz"));
+                            engine.loadBigram(new java.io.ByteArrayInputStream(big));}catch(Exception ignored2){}
+                        engine.loadRust(lex,big);
                         loadUser();engine.warmUp();
                         ui.post(this::refreshCandidates);
                     }}catch(Exception e2){logError("lexiconLoadRetry",e2);}

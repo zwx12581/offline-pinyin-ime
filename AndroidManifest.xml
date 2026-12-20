@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.zwx.ime.rimeice" android:versionCode="84" android:versionName="2.7.36-rimeice">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.zwx.ime.rust" android:versionCode="84" android:versionName="2.7.36-rust">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- INTERNET declared for optional model updates; code default OFF, zero requests when switch off -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
-    <application android:label="离线拼音·雾凇" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@style/AppTheme">
+    <application android:label="离线拼音·Rust" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@style/AppTheme">
         <activity android:name="com.zwx.ime.SettingsActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -14,7 +14,7 @@
             </intent-filter>
         </activity>
         <activity android:name="com.zwx.ime.VaultActivity" android:exported="false" android:label="本地密码库"/>
-        <service android:name="com.zwx.ime.ImeService" android:label="离线拼音·雾凇"
+        <service android:name="com.zwx.ime.ImeService" android:label="离线拼音·Rust"
             android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
             <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/method"/>

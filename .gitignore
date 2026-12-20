@@ -26,3 +26,6 @@ data/bigram.tsv
 data/hw.log
 src-v1-backup/
 app/assets/build-manifest.txt
+
+# rust engine build output
+rust-engine/target/

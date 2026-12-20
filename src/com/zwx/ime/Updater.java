@@ -31,7 +31,7 @@ public class Updater{
     public static void check(Context ctx,Callback cb){
         // rimeice build: lexicon ships with the APK; online model update would
         // overwrite the rime-ice lexicon with the master lexicon, so it is off.
-        if(true){cb.onStatus("雾凇版词库随安装包更新，不走在线模型更新");return;}
+        if(true){cb.onStatus("Rust版词库随安装包更新，不走在线模型更新");return;}
         SharedPreferences sp=Prefs.sp(ctx);
         if(sp.getBoolean("wifiOnly",true)){
             ConnectivityManager cm=(ConnectivityManager)ctx.getSystemService(Context.CONNECTIVITY_SERVICE);

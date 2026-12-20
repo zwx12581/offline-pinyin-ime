@@ -20,6 +20,13 @@ $JAVA_HOME/bin/javac -encoding UTF-8 -source 17 -target 17 -cp $AJ:data/sherpa.j
 # dex
 $BT/d8 --lib $AJ --output build/dex build/classes/com/zwx/ime/*.class data/sherpa.jar
 cd build/dex && zip -q ../app-unsigned.apk classes.dex && cd ../..
+# Rust native candidate engine (arm64)
+export PATH=$HOME/.cargo/bin:$PATH
+NDK=$PWD/tools/sdk/ndk/26.3.11579264
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+export CC_aarch64_linux_android=$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+(cd rust-engine && cargo build --release --target aarch64-linux-android)
+cp rust-engine/target/aarch64-linux-android/release/libime_engine.so app/lib/arm64-v8a/
 # native libs (arm64 only)
 mkdir -p build/lib/arm64-v8a && cp app/lib/arm64-v8a/*.so build/lib/arm64-v8a/
 cd build && zip -q -0 app-unsigned.apk lib/arm64-v8a/*.so && cd ..
@@ -31,8 +38,8 @@ if [ ! -f keystore.jks ]; then
 fi
 mkdir -p ~/workspace/your_files
 $BT/apksigner sign --ks keystore.jks --ks-pass pass:android --key-pass pass:android \
-  --out ~/workspace/your_files/offline-pinyin-ime-rimeice.apk build/app-aligned.apk
+  --out ~/workspace/your_files/offline-pinyin-ime-rust.apk build/app-aligned.apk
 rm -f app/assets/build-manifest.txt
-ls -lh ~/workspace/your_files/offline-pinyin-ime-rimeice.apk
-$BT/aapt2 dump badging ~/workspace/your_files/offline-pinyin-ime-rimeice.apk | head -5
-$BT/aapt2 dump permissions ~/workspace/your_files/offline-pinyin-ime-rimeice.apk
+ls -lh ~/workspace/your_files/offline-pinyin-ime-rust.apk
+$BT/aapt2 dump badging ~/workspace/your_files/offline-pinyin-ime-rust.apk | head -5
+$BT/aapt2 dump permissions ~/workspace/your_files/offline-pinyin-ime-rust.apk

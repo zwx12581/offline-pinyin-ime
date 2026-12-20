@@ -70,6 +70,42 @@ public class Engine {
     private final Set<String> hotwords=Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     // v2: fuzzy pinyin toggles
     public boolean fuzzyZCS=true, fuzzyNL=false, fuzzyNasal=true, fuzzyFH=false;
+    // Rust edition: core decoding/candidates run in the native
+    // Rust engine; personal phrases/words and candidate governance
+    // are overlaid here so learned behaviour matches the Java
+    // edition. Native failure -> Java path below, unchanged.
+    private volatile boolean rustReady=false;
+    public boolean isRustReady(){return rustReady;}
+    public void loadRust(byte[] lexicon,byte[] bigram){
+        rustReady=RustEngine.load(lexicon,bigram);
+    }
+    private List<Cand> rustCandidates(String code,String prev,int limit,boolean nine){
+        if(!rustReady)return null;
+        int flags=(fuzzyZCS?1:0)|(fuzzyNL?2:0)|(fuzzyNasal?4:0)|(fuzzyFH?8:0);
+        List<Cand> raw=RustEngine.candidates(code,prev,
+            Math.max(limit+24,64),nine,flags);
+        if(raw==null)return null;
+        String decode=null;
+        for(Cand c:raw)if(c.consumed>=code.length()){decode=c.text;break;}
+        LinkedHashMap<String,Cand> out=new LinkedHashMap<>();
+        // personal front block (phrases/user words by use count)
+        // leads, same pool the Java path ranks; decode/exact items
+        // already in the Rust list keep their Rust position.
+        Set<String> rawTexts=new HashSet<>();
+        for(Cand c:raw)rawTexts.add(c.text);
+        for(String t:frontBlock(code,nine,decode)){
+            if(t.equals(decode)||rawTexts.contains(t))continue;
+            out.putIfAbsent(t,new Cand(t,code.length()));
+            String pv=punctVariant(t);
+            if(pv!=null&&!rawTexts.contains(pv))
+                out.putIfAbsent(pv,new Cand(pv,code.length()));
+        }
+        for(Cand c:raw)out.putIfAbsent(c.text,c);
+        List<Cand> governed=applyGovernance(
+            new ArrayList<>(out.values()),code,prev,nine);
+        int cap=Math.max(limit+4,320);
+        return governed.size()>cap?governed.subList(0,cap):governed;
+    }
     private Map<String,List<Entry>> byFuzzy=null; private String fuzzyKey="";
     private Map<String,List<Entry>> byInitials=null;
     private volatile List<String> englishWords=Collections.emptyList();
@@ -2701,6 +2737,8 @@ public class Engine {
             }
             return new ArrayList<>(out.values());
         }
+        List<Cand> rust=rustCandidates(py,prev,limit,false);
+        if(rust!=null)return rust;
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
         List<Entry> bestE=decodeBestEntries(py,prev);
         List<String> best=new ArrayList<>();
@@ -3179,6 +3217,10 @@ public class Engine {
                 }
             }
             return new ArrayList<>(out.values());
+        }
+        if(forced==null||forced.isEmpty()){
+            List<Cand> rust=rustCandidates(code,prev,limit,true);
+            if(rust!=null)return rust;
         }
         ensureByCode();
         LinkedHashMap<String,Cand> cand=new LinkedHashMap<>();
