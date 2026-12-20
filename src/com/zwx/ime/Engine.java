@@ -177,14 +177,18 @@ public class Engine {
             double sc=-Math.log(i+1.0); // dictionary order = frequency
             if(w.equals(in))sc+=0.5;
             Integer u=userCount.get(w);
-            if(u!=null)sc+=1.5+2.5*Math.log1p(u); // personal memory first
+            if(u!=null)sc+=1.5+Math.min(7.0,2.5*Math.log1p(u)); // personal first, capped
+            if(candPins.contains(w))sc+=20.0;
+            Integer dm=candDemotes.get(w);if(dm!=null)sc-=20.0*dm;
             scored.add(new Object[]{w,sc});seen.add(w);
         }
         for(Map.Entry<String,Integer> e:userCount.entrySet()){
             String w=e.getKey();
             if(seen.contains(w)||!w.startsWith(in))continue;
             if(!w.matches("[a-z][a-z']*"))continue; // learned English only
-            double sc=-9.0+1.5+2.5*Math.log1p(e.getValue());
+            double sc=-9.0+1.5+Math.min(7.0,2.5*Math.log1p(e.getValue()));
+            if(candPins.contains(w))sc+=20.0;
+            Integer dm2=candDemotes.get(w);if(dm2!=null)sc-=20.0*dm2;
             if(w.equals(in))sc+=0.5;
             scored.add(new Object[]{w,sc});
         }
@@ -1306,8 +1310,175 @@ public class Engine {
         return e==null?null:e.py;
     }
     public void setUserCount(Map<String,Integer> m){userCount.clear();userCount.putAll(m);clearDecodeCache();}
-    public void learn(String w){userCount.merge(w,1,Integer::sum);clearDecodeCache();}
+    public void learn(String w){
+        userCount.merge(w,1,(a,b)->Math.min(999,a+b));clearDecodeCache();}
     public Map<String,Integer> userCounts(){return new HashMap<>(userCount);}
+    public boolean hasUserCount(String w){return userCount.containsKey(w);}
+
+    // ---- candidate governance (v2.7.36, local only) ----
+    // Three explicit user signals, all stored on-device in their
+    // own preference keys (existing personal-data formats are
+    // untouched, so an upgrade keeps every learned word/setting):
+    //  * correction ledger: the user replaced a committed word A
+    //    with B for the same typed code in the same context ->
+    //    B leads next time that code+context is typed (user-taught
+    //    outranks exact/fuzzy/prefix layers);
+    //  * pin: long-press a candidate -> 置顶， it leads whenever it
+    //    is among the candidates for the typed code;
+    //  * demote: long-press -> 减少推荐， pushed out of the front
+    //    four and penalised in scoring, still findable by scroll;
+    //  * forget: long-press -> 删除学习记录， drops every local
+    //    learned trace of that word (counts/phrase/ledger/pin).
+    private final Map<String,String> ledger=new LinkedHashMap<>(); // code|ctx2 -> word
+    private final Map<String,Integer> ledgerCount=new HashMap<>();
+    private final Set<String> candPins=new LinkedHashSet<>();
+    private final Map<String,Integer> candDemotes=new HashMap<>();
+    private static String ctxTail(String prev){
+        if(prev==null)return "";
+        String t=stripSentencePunct(prev);
+        return t.length()<=2?t:t.substring(t.length()-2);
+    }
+    public synchronized void noteCorrection(String code,String prev,
+                                            String rejected,String chosen){
+        if(code==null||code.isEmpty()||chosen==null||chosen.isEmpty()
+           ||chosen.equals(rejected))return;
+        String core=stripSentencePunct(chosen);
+        if(core.isEmpty()||!allHan(core))return;
+        String key=code.replace("'","")+"|"+ctxTail(prev);
+        ledger.remove(key);ledger.put(key,core); // refresh recency
+        ledgerCount.merge(key,1,Integer::sum);
+        while(ledger.size()>500){
+            String eldest=ledger.keySet().iterator().next();
+            ledger.remove(eldest);ledgerCount.remove(eldest);
+        }
+        clearDecodeCache();
+    }
+    public synchronized void pinCandidate(String w){
+        if(w==null||w.isEmpty())return;
+        String core=stripSentencePunct(w);
+        candDemotes.remove(core);candPins.add(core);clearDecodeCache();
+    }
+    public synchronized void demoteCandidate(String w){
+        if(w==null||w.isEmpty())return;
+        String core=stripSentencePunct(w);
+        candPins.remove(core);
+        candDemotes.merge(core,1,(a,b)->Math.min(3,a+b));
+        clearDecodeCache();
+    }
+    public synchronized void forgetLearning(String w){
+        if(w==null||w.isEmpty())return;
+        String core=stripSentencePunct(w);
+        userCount.remove(core);
+        phraseCount.remove(core);phrasePy.remove(core);
+        phraseSeen.remove(core);phraseWhole.remove(core);
+        userWordPy.remove(core);
+        candPins.remove(core);candDemotes.remove(core);
+        ledger.entrySet().removeIf(en->en.getValue().equals(core));
+        phraseVersion++;predMemo.clear();clearDecodeCache();
+    }
+    /** Weekly decay tick: compress runaway personal counts toward
+     *  a soft cap so one ancient habit cannot dominate forever.
+     *  Small counts (including a phrase's 2nd-occurrence activation)
+     *  are never touched, so nothing the user relies on vanishes. */
+    public synchronized boolean decayTick(){
+        boolean changed=false;
+        for(Map.Entry<String,Integer> en:userCount.entrySet())
+            if(en.getValue()>24){en.setValue(24+(en.getValue()-24)/2);changed=true;}
+        for(Map.Entry<String,Integer> en:phraseCount.entrySet())
+            if(en.getValue()>24){en.setValue(24+(en.getValue()-24)/2);changed=true;}
+        if(changed){phraseVersion++;predMemo.clear();clearDecodeCache();}
+        return changed;
+    }
+    // persistence: plain-text encodings, han/alnum fields only
+    public synchronized String encodeLedger(){
+        StringBuilder sb=new StringBuilder();
+        for(Map.Entry<String,String> en:ledger.entrySet())
+            sb.append(en.getKey()).append('|').append(en.getValue())
+              .append('|').append(ledgerCount.getOrDefault(en.getKey(),1)).append(';');
+        return sb.toString();
+    }
+    public synchronized String encodePins(){return String.join(";",candPins);}
+    public synchronized String encodeDemotes(){
+        StringBuilder sb=new StringBuilder();
+        for(Map.Entry<String,Integer> en:candDemotes.entrySet())
+            sb.append(en.getKey()).append('=').append(en.getValue()).append(';');
+        return sb.toString();
+    }
+    public synchronized void setGovernance(String led,String pins,String demotes){
+        ledger.clear();ledgerCount.clear();candPins.clear();candDemotes.clear();
+        if(led!=null)for(String kv:led.split(";")){
+            String[] p=kv.split("\\|");
+            if(p.length!=4||p[2].isEmpty())continue;
+            ledger.put(p[0]+"|"+p[1],p[2]);
+            try{ledgerCount.put(p[0]+"|"+p[1],Integer.parseInt(p[3]));}
+            catch(Exception ignored){}
+        }
+        if(pins!=null)for(String w:pins.split(";"))if(!w.isEmpty())candPins.add(w);
+        if(demotes!=null)for(String kv:demotes.split(";")){
+            String[] p=kv.split("=");
+            if(p.length!=2)continue;
+            try{candDemotes.put(p[0],Integer.parseInt(p[1]));}
+            catch(Exception ignored){}
+        }
+        clearDecodeCache();
+    }
+    /** Does this word's reading match the typed code (full pinyin,
+     *  initials, or either in 9-key digits)? Ledger insertion is
+     *  only allowed on a match, so a taught word can never be
+     *  offered for a code it does not spell. */
+    private boolean wordMatchesCode(String word,String code,boolean nine){
+        String[] syl=syllablesOf(word);
+        if(syl==null)return false;
+        String full=String.join("",syl);
+        StringBuilder ini=new StringBuilder();
+        for(String sy:syl)ini.append(sy.charAt(0));
+        if(nine)return digitCode(full).equals(code)
+                      ||digitCode(ini.toString()).equals(code);
+        return full.equals(code)||ini.toString().equals(code);
+    }
+    /** Final governance pass over a candidate list (v2.7.36):
+     *  demoted out of the front four, then pinned to the front,
+     *  then the correction-ledger word for this code+context to
+     *  the very front. Layering below this (exact complete >
+     *  exact tolerant > incomplete exact > incomplete tolerant,
+     *  fuzzy/jianpin never burying an exact match) is unchanged. */
+    private List<Cand> applyGovernance(List<Cand> out,String code,
+                                       String prev,boolean nine){
+        if(out.size()<2||code==null||code.isEmpty())return out;
+        String clean=code.replace("'","");
+        if(!candDemotes.isEmpty()&&out.size()>4){
+            List<Cand> front=new ArrayList<>(),held=new ArrayList<>(),
+                       rest=new ArrayList<>();
+            for(int i=0;i<out.size();i++){
+                Cand c=out.get(i);
+                if(i<4&&candDemotes.containsKey(stripSentencePunct(c.text)))
+                    held.add(c);
+                else if(front.size()<4)front.add(c);
+                else rest.add(c);
+            }
+            if(!held.isEmpty()){
+                List<Cand> next=new ArrayList<>(front);
+                next.addAll(held);next.addAll(rest);out=next;
+            }
+        }
+        if(!candPins.isEmpty()){
+            for(int i=1;i<out.size();i++){
+                if(candPins.contains(stripSentencePunct(out.get(i).text))){
+                    Cand c=out.remove(i);out.add(0,c);break;
+                }
+            }
+        }
+        String taught=ledger.get(clean+"|"+ctxTail(prev));
+        if(taught!=null){
+            int at=-1;
+            for(int i=0;i<out.size();i++)
+                if(stripSentencePunct(out.get(i).text).equals(taught)){at=i;break;}
+            if(at>0){Cand c=out.remove(at);out.add(0,c);}
+            else if(at<0&&wordMatchesCode(taught,clean,nine))
+                out.add(0,new Cand(taught,clean.length()));
+        }
+        return out;
+    }
     /** User-created words (picked character by character, e.g. 组+词
      *  when 组词 was not in the lexicon): learn() alone only counts,
      *  and a word with no lexicon entry can never become a candidate,
@@ -2080,7 +2251,7 @@ public class Engine {
                 if(nine?KEY_OF[ini-'a']!=key.charAt(0):ini!=key.charAt(0))continue;
                 for(Entry e:en.getValue()){
                     double sc=e.score+commonBoost(e.word)
-                        +userCount.getOrDefault(e.word,0)*0.5
+                        +Math.min(20,userCount.getOrDefault(e.word,0))*0.5
                         +(head!=null&&head.startsWith(e.word)?8.0:0);
                     if(sc>bs){bs=sc;best=e;}
                 }
@@ -2110,7 +2281,7 @@ public class Engine {
         for(Entry e:cand){
             if(e.word.length()>4)continue;
             double sc=score(e,"")+jpBoost(e.word)
-                +userCount.getOrDefault(e.word,0)*1.0
+                +Math.min(20,userCount.getOrDefault(e.word,0))*1.0
                 +(head!=null&&head.startsWith(e.word)?30.0:0);
             if(sc>bs){bs=sc;best=e;}
         }
@@ -2194,6 +2365,8 @@ public class Engine {
         Integer u=userCount.get(e.word);
         if(u!=null) s+=2.0+Math.min(7.0,2.2*Math.log1p(u)); // v2.7.22 personal habit PRIMARY: dominates ties/near-ties
         s+=phraseBoost(e.word); // personal phrase, from 2nd occurrence
+        Integer dm=candDemotes.get(e.word);
+        if(dm!=null)s-=6.0*Math.min(3,dm); // 减少推荐: penalised, still findable
         if(hotwords.contains(e.word)) s+=0.25; // online hotwords: capped, never override user habit
         if(prev!=null&&!prev.isEmpty()){
             // v2.7.22: context LM is AUXILIARY tier -- collocation +
@@ -2709,8 +2882,9 @@ public class Engine {
         if(!exactSymPlaced)insertExactSymbols(cand,exactSyms,py.length(),py,false);
         if(!prefixSymPlaced&&!appendSymbols(cand,prefixSyms,py.length()))
             for(String[] x:prefixSyms)cand.putIfAbsent(x[2],new Cand(x[2],py.length()));
-        List<Cand> out=reorderSentence(new ArrayList<>(cand.values()),
-            bestE,decodeText,py.length(),corrected26);
+        List<Cand> out=applyGovernance(reorderSentence(
+            new ArrayList<>(cand.values()),bestE,decodeText,py.length(),
+            corrected26),py,prev,false);
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
     }
@@ -3150,8 +3324,9 @@ public class Engine {
         if(!exactSymPlaced)insertExactSymbols(cand,exactSyms,code.length(),code,true);
         if(!prefixSymPlaced&&!appendSymbols(cand,prefixSyms,code.length()))
             for(String[] x:prefixSyms)cand.putIfAbsent(x[2],new Cand(x[2],code.length()));
-        List<Cand> out=reorderSentence(new ArrayList<>(cand.values()),
-            best,decodeText,code.length(),corrected9);
+        List<Cand> out=applyGovernance(reorderSentence(
+            new ArrayList<>(cand.values()),best,decodeText,code.length(),
+            corrected9),code,prev,true);
         int cap=Math.max(limit+4,320); // yi alone has 260 single chars; cap must not truncate rare chars (audit 2026-12-16)
         return out.size()>cap?out.subList(0,cap):out;
     }
@@ -3802,21 +3977,25 @@ public class Engine {
         scored.sort((a,b)->Double.compare((Double)b[1],(Double)a[1]));
         List<String> out=new ArrayList<>();
         for(Object[] o:scored){out.add((String)o[0]);if(out.size()>=limit)break;}
-        // punctuation candidates in the association row (v2.7.12):
-        // after a sentence-like commit the mood punctuation sits
-        // second, behind the first Han association/completion;
-        // after a short word it sits a few places back so word
-        // associations （打->电话） keep the front.
+        // short-candidate protection (v2.7.36): a long learned-phrase
+        // remainder must not swallow the short continuation -- the
+        // best <=2-char association sits second, right behind it
+        if(out.size()>2&&out.get(0).length()>4&&out.get(1).length()>2){
+            for(int i=2;i<out.size();i++)if(out.get(i).length()<=2){
+                out.add(1,out.remove(i));break;}
+        }
+        // punctuation candidates in the association row (v2.7.12,
+        // purified v2.7.36): mood punctuation sits behind the first
+        // two Han associations, never in the front slots.
         if(autoPunct&&limit>=4){
             List<String> puncts=assocPunct(prev);
             boolean sentenceLike=prev.length()>=4
                 ||!sentencePunct(stripSentencePunct(prev)).isEmpty()
                    &&prev.length()>=3;
-            boolean completionFirst=!scored.isEmpty()
-                &&(Double)scored.get(0)[1]>=12.0;
-            // v2.7.15: punctuation never leads; Han completion /
-            // association first, punctuation right after it
-            int at=completionFirst?1:(sentenceLike?Math.min(1,out.size()):Math.min(3,out.size()));
+            // v2.7.36 purification: punctuation/emoji/hotwords never
+            // occupy the first two association slots; Han word
+            // associations lead, mood punctuation follows behind them
+            int at=Math.min(Math.max(2,sentenceLike?2:3),out.size());
             int add=sentenceLike?3:2;
             for(int i=0;i<add&&i<puncts.size();i++){
                 String pu=puncts.get(i);

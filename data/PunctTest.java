@@ -95,12 +95,12 @@ public class PunctTest{
     // association row carries punctuation, mood first
     List<String> aq=e.associate("你吃饭了吗",12);
     System.out.println("assoc 你吃饭了吗 top5="+aq.subList(0,Math.min(5,aq.size())));
-    check(rank(aq,"？")==2&&!aq.get(0).equals("？"),"assoc after question: Han first, ？ second");
+    check(rank(aq,"？")>=3&&rank(aq,"？")<=4,"assoc after question: Han first two, ？ behind (v2.7.36 purification)");
     List<String> ad=e.associate("我到家了",12);
-    check(rank(ad,"。")>=2&&rank(ad,"。")<=3,"assoc after statement: Han first, 。 #2-3");
+    check(rank(ad,"。")>=3&&rank(ad,"。")<=4,"assoc after statement: Han first two, 。 behind (v2.7.36)");
     List<String> ac=e.associate("我到",12);
     System.out.println("assoc 我到 top5="+ac.subList(0,Math.min(5,ac.size())));
-    check(rank(ac,"家了")==1&&rank(ac,"。")>=2,"assoc completion 家了 first, punct present");
+    check(rank(ac,"家了")==1&&rank(ac,"。")>=3,"assoc completion 家了 first, punct behind first two");
     List<String> aw=e.associate("打",12);
     check(rank(aw,"。")>=1||rank(aw,"，")>=1,"assoc after word: punct present "+aw);
     // symbol frequency learning lifts a just-used symbol

@@ -178,6 +178,18 @@ public class ImeService extends InputMethodService{
     }
     private StringBuilder calcExpr=new StringBuilder();
     private boolean nine=false,english=false,handMode=false,passwordField=false,gameMode=false;
+    // v2.7.36 sensitive field (password / number / phone / datetime /
+    // NO_SUGGESTIONS): no learning, no association, no segment
+    // record, no clipboard history -- input never leaves the device
+    // and is not even kept in local learning data.
+    private boolean sensitiveField=false;
+    // v2.7.36 learning threshold: an auto-commit (space first
+    // candidate, settle on switch, handwriting auto, voice result)
+    // must not create a NEW personal word -- only an explicit
+    // candidate tap teaches a word the first time; established
+    // words keep counting. Repeated phrases already activate only
+    // from their 2nd occurrence.
+    private boolean autoCommit=false;
     private int inputKind=0; //0 pinyin 1 wubi 2 stroke
     private boolean assocOn=true; // 智能联想: association candidates after committing
     private boolean assocCleared=false; // ✕ tapped: hide association until next commit/typing
@@ -309,7 +321,7 @@ public class ImeService extends InputMethodService{
         deleteGuard.stampDelete(pre,cut,lastCommitAt);
     }
     private void recordSeg(String text,String code,boolean nineLayout,int kind){
-        if(passwordField||text==null||text.isEmpty()||code==null||code.isEmpty())return;
+        if(passwordField||sensitiveField||text==null||text.isEmpty()||code==null||code.isEmpty())return;
         // only CJK segments are re-pickable
         if(text.charAt(0)<=0x4e00)return;
         recentSegs.removeIf(e->e.text.equals(text)); // refresh code/context, no duplicates
@@ -442,6 +454,7 @@ public class ImeService extends InputMethodService{
         }
         if(!ok){refreshCandidates();return;} // text moved/changed: never guess-replace
         if(!cand.text.equals(seg.text)){
+            String rejected=seg.text;
             stampDelete(0); // before mutation: echo must not re-open
             ic().beginBatchEdit();
             if(selIsSeg)ic().commitText(cand.text,1); // replaces highlighted segment
@@ -457,7 +470,13 @@ public class ImeService extends InputMethodService{
             assocCleared=false;
             CharSequence bc=ic().getTextBeforeCursor(20,0);
             lastCommitted=bc==null?"":bc.toString();
-            if(cand.text.length()>=1&&cand.text.charAt(0)>0x4e00){engine.learn(cand.text);saveUser();}
+            if(cand.text.length()>=1&&cand.text.charAt(0)>0x4e00){
+                engine.learn(cand.text);
+                // correction ledger (v2.7.36): this code+context now
+                // wants the replacement, locally, next time it leads
+                if(seg.kind==0)engine.noteCorrection(seg.code,seg.ctx,
+                    rejected,cand.text);
+                saveUser();}
         }
         setComp("");
         refreshCandidates();
@@ -481,7 +500,7 @@ public class ImeService extends InputMethodService{
                                   int candidatesStart,int candidatesEnd){
         super.onUpdateSelection(oldSelStart,oldSelEnd,newSelStart,newSelEnd,candidatesStart,candidatesEnd);
         try{
-            if(passwordField||handMode||ic()==null||recentSegs.isEmpty())return;
+            if(passwordField||sensitiveField||handMode||ic()==null||recentSegs.isEmpty())return;
             // tap inside the composing pinyin itself: not a committed segment
             if(candidatesStart>=0&&newSelStart>=candidatesStart&&newSelStart<=candidatesEnd)return;
             boolean moved0=oldSelStart!=newSelStart||oldSelEnd!=newSelEnd;
@@ -618,7 +637,7 @@ public class ImeService extends InputMethodService{
             if(!Prefs.hwAutoCommit(this))return;
             String top=handCands.get(0);
             handCands=new ArrayList<>();
-            commit(top);hw.clear();feedback();
+            commitAuto(top);hw.clear();feedback();
         }catch(Throwable t){logError("hwAutoCommit",t);}
     };
     private void cancelHwAuto(){ui.removeCallbacks(hwAutoTask);}
@@ -751,7 +770,7 @@ public class ImeService extends InputMethodService{
         nine=Prefs.sp(this).getBoolean("nine",false);
         clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
         if(clipboard!=null)clipboard.addPrimaryClipChangedListener(()->{
-            if(passwordField)return;
+            if(passwordField||sensitiveField)return;
             try{
                 ClipData cd=clipboard.getPrimaryClip();
                 if(cd!=null&&cd.getItemCount()>0){
@@ -794,7 +813,17 @@ public class ImeService extends InputMethodService{
             String[] syls=p[1].split("'");
             if(syls.length==p[0].length())engine.addUserWord(p[0],syls);
         }
+        engine.setGovernance(Prefs.sp(this).getString("correctionLedger",""),
+            Prefs.sp(this).getString("candPins",""),
+            Prefs.sp(this).getString("candDemotes",""));
         userLoaded=true;
+        // weekly decay tick (v2.7.36): compress runaway counts
+        long lastDecay=Prefs.sp(this).getLong("lastDecayTick",0);
+        if(System.currentTimeMillis()-lastDecay>7L*24*3600*1000){
+            Prefs.sp(this).edit()
+                .putLong("lastDecayTick",System.currentTimeMillis()).apply();
+            if(engine.decayTick())saveUser();
+        }
     }
     private final Runnable saveUserTask=this::saveUserNow;
     private void saveUser(){
@@ -820,7 +849,10 @@ public class ImeService extends InputMethodService{
         }
         Prefs.sp(this).edit().putString("userWords",sb.toString())
             .putString("userWordPy",ub.toString())
-            .putString("userPhrases",pb.toString()).apply();
+            .putString("userPhrases",pb.toString())
+            .putString("correctionLedger",engine.encodeLedger())
+            .putString("candPins",engine.encodePins())
+            .putString("candDemotes",engine.encodeDemotes()).apply();
     }
     // ---------- feedback ----------
     private Vibrator vibSvc; private AudioManager audioSvc;
@@ -953,6 +985,11 @@ public class ImeService extends InputMethodService{
                 emailSuffixMode=false; // suffix picked (or any candidate): done offering
                 if(reselectSeg!=null)applyReselect(c);
                 else if(handMode){cancelHwAuto();handCands=new ArrayList<>();commit(c.text);hw.clear();}else pick(c);
+            }
+            public void onCandidateLongPress(int i){
+                if(i<0||i>=currentCandObjs.size())return;
+                try{showCandidateMenu(currentCandObjs.get(i).text);}
+                catch(Throwable t){logError("candMenu",t);}
             }
             public void onTool(String act){try{ImeService.this.onTool(act);}catch(Throwable t){logError("onTool "+act,t);}}
             public void onExpand(){try{ImeService.this.onTool("EXPAND");}catch(Throwable t){logError("onExpand",t);}}
@@ -1145,7 +1182,7 @@ public class ImeService extends InputMethodService{
     // fields never feed. All local, nothing uploaded.
     private String phraseFedText=null;private long phraseFedAt=0;
     private void feedPhrase(String text,String[] syl){
-        if(passwordField||text==null)return;
+        if(passwordField||sensitiveField||text==null)return;
         if(syl!=null){engine.noteCommittedPhrase(text,syl,System.currentTimeMillis());
             phraseFedText=text;phraseFedAt=System.currentTimeMillis();}
     }
@@ -1166,11 +1203,11 @@ public class ImeService extends InputMethodService{
         // left column): offer email suffixes in the candidate row.
         // Callers refreshCandidates() right after; refresh honours
         // emailSuffixMode instead of overwriting with association.
-        if("@".equals(text)&&!passwordField){
+        if("@".equals(text)&&!passwordField&&!sensitiveField){
             emailSuffixMode=true;
             showEmailSuffixes();
         }
-        if(passwordField)return; // never learn/record in password fields
+        if(passwordField||sensitiveField)return; // never learn/record here
         // auto-punctuated candidate （我到家了。): learning counts
         // the BARE text, with/without punctuation is one phrase
         String core=Engine.stripSentencePunct(text);
@@ -1194,7 +1231,10 @@ public class ImeService extends InputMethodService{
         assocCleared=false;
         lastCommitted+=text;
         if(lastCommitted.length()>20)lastCommitted=lastCommitted.substring(lastCommitted.length()-20);
-        if(core.length()>=1&&core.charAt(0)>0x4e00){engine.learn(core);saveUser();}
+        if(core.length()>=1&&core.charAt(0)>0x4e00){
+            // auto-commit never creates a new personal word (v2.7.36)
+            if(!autoCommit||engine.hasUserCount(core)){engine.learn(core);saveUser();}
+        }
         else if(english){
             // English personal memory (local only): whole committed
             // words are learned, so a frequently used word rises to
@@ -1202,7 +1242,8 @@ public class ImeService extends InputMethodService{
             // Single letters (letter-by-letter mode) are not learned.
             boolean learned=false;
             for(String w:text.toLowerCase(Locale.ROOT).split("[^a-z']+"))
-                if(w.length()>=2){engine.learn(w);learned=true;}
+                if(w.length()>=2&&(!autoCommit||engine.hasUserCount(w)))
+                    {engine.learn(w);learned=true;}
             if(learned)saveUser();
         }
     }
@@ -1497,11 +1538,11 @@ public class ImeService extends InputMethodService{
             commit(t);setComp("");refreshCandidates();return;
         }
         if(composing.toString().equals(candForComposing)&&!currentCandObjs.isEmpty()){
-            pick(currentCandObjs.get(0),userSpace);return;
+            pickAuto(currentCandObjs.get(0),userSpace);return;
         }
         try{
             List<Engine.Cand> c=freshCands(5);
-            if(!c.isEmpty()){pick(c.get(0),userSpace);return;}
+            if(!c.isEmpty()){pickAuto(c.get(0),userSpace);return;}
         }catch(Throwable t){logError("pickFirstSync",t);}
         String raw=composing.toString();
         String disp=composingDisplay();
@@ -1545,6 +1586,14 @@ public class ImeService extends InputMethodService{
             commit(held);setComp("");clearSessionPick();
             refreshCandidates();
         }
+    }
+    private void pickAuto(Engine.Cand cand,boolean userSpace){
+        boolean old=autoCommit;autoCommit=true;
+        try{pick(cand,userSpace);}finally{autoCommit=old;}
+    }
+    private void commitAuto(String text){
+        boolean old=autoCommit;autoCommit=true;
+        try{commit(text);}finally{autoCommit=old;}
     }
     private void pick(Engine.Cand cand){pick(cand,true);}
     private void pick(Engine.Cand cand,boolean userSpace){
@@ -1673,7 +1722,9 @@ public class ImeService extends InputMethodService{
         // results when typing fast.
         final int gen=++candGen;
         final String comp=composing.toString(), last=prevContext();
-        final boolean isNine=nine,isEnglish=english,isAssoc=assocOn;final int kind=inputKind;
+        final boolean isNine=nine,isEnglish=english,
+            isAssoc=assocOn&&!sensitiveField&&!passwordField;
+        final int kind=inputKind;
         final Map<Integer,String> forced=forcedSnapshot();
         final String prevDisp=compText; // last bubble display (tie-break only)
         // Show the pinyin line IMMEDIATELY on every keystroke, both
@@ -2026,6 +2077,67 @@ public class ImeService extends InputMethodService{
         layoutDrop.addView(card,clp);
         frame.addView(layoutDrop,new FrameLayout.LayoutParams(-1,-1));
     }
+    /** Candidate long-press menu (v2.7.36): 置顶 / 减少推荐 /
+     *  删除学习记录. Only local learning data is touched; the
+     *  lexicon itself is never modified. */
+    private void showCandidateMenu(String raw){
+        if(passwordField||sensitiveField||raw==null)return;
+        final String word=Engine.stripSentencePunct(raw);
+        if(word.isEmpty())return;
+        hideLayoutDropdown();
+        if(kb==null||root==null||root.getParent()==null)return;
+        ViewGroup frame=(ViewGroup)root.getParent();
+        layoutDrop=new FrameLayout(this);
+        layoutDrop.setOnClickListener(v->hideLayoutDropdown());
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg=
+            new android.graphics.drawable.GradientDrawable();
+        bg.setColor(pal().panel);bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1),pal().panelStroke);
+        card.setBackground(bg);card.setElevation(dp(8));
+        card.setPadding(dp(14),dp(10),dp(14),dp(10));
+        card.setOnClickListener(v->{});
+        TextView title=sans(new TextView(this));
+        title.setText("「"+word+"」");title.setTextSize(17);
+        title.setIncludeFontPadding(false);title.setTextColor(pal().fg);
+        card.addView(title);
+        String[][] acts={{"置顶（以后优先出现）","pin"},
+                         {"减少推荐（不再靠前）","demote"},
+                         {"删除学习记录（忘掉这个词的习惯）","forget"}};
+        for(String[] a:acts){
+            TextView tv=sans(new TextView(this));
+            tv.setText(a[0]);tv.setTextSize(15);
+            tv.setIncludeFontPadding(false);
+            tv.setPadding(0,dp(10),0,dp(10));
+            tv.setTextColor(pal().fg);
+            final String act=a[1];
+            tv.setOnClickListener(v->{
+                hideLayoutDropdown();
+                switch(act){
+                    case "pin":engine.pinCandidate(word);
+                        Toast.makeText(this,"已置顶「"+word+"」",
+                            Toast.LENGTH_SHORT).show();break;
+                    case "demote":engine.demoteCandidate(word);
+                        Toast.makeText(this,"已减少推荐「"+word+"」",
+                            Toast.LENGTH_SHORT).show();break;
+                    default:engine.forgetLearning(word);
+                        Toast.makeText(this,"已删除「"+word+"」的学习记录",
+                            Toast.LENGTH_SHORT).show();break;
+                }
+                saveUser();
+                if("EXPAND".equals(openPanel))rebuildExpand();
+                else refreshCandidates();
+            });
+            card.addView(tv);
+        }
+        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(
+            getResources().getDisplayMetrics().widthPixels-dp(80),-2);
+        clp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+        clp.topMargin=dp(64);
+        layoutDrop.addView(card,clp);
+        frame.addView(layoutDrop,new FrameLayout.LayoutParams(-1,-1));
+    }
     private void showPanel(String name){
         if(openPanel.equals(name)){hidePanel();return;}
         openPanel=name;
@@ -2073,6 +2185,7 @@ public class ImeService extends InputMethodService{
     private int expandSylIdx=0;       // syllable position being filtered
     private String expandFilter=null; // tapped syllable / stroke digit
     private boolean expandSingle=false;
+    private int expandKind=0; // 0全部 1单字 2纠错 3短语 (v2.7.36)
     private void rebuildExpand(){openPanel="";showPanel("EXPAND");}
     /** After a pick on the candidate page: if pinyin remains, stay
      *  on the page rebuilt for the remainder (filter reset to the
@@ -2190,6 +2303,28 @@ public class ImeService extends InputMethodService{
         up.setOnClickListener(v->hidePanel());
         tabRow.addView(up,new LinearLayout.LayoutParams(dp(44),dp(40)));
         panelBox.addView(tabRow);
+        // kind filter chips (v2.7.36): 全部/单字/纠错/短语.
+        // 纠错 = reading does not spell the typed code exactly
+        // (tolerant/jianpin/completion candidates); 短语 = 3+ chars.
+        {
+            LinearLayout chips=new LinearLayout(this);
+            chips.setOrientation(LinearLayout.HORIZONTAL);
+            chips.setPadding(dp(10),0,dp(10),dp(4));
+            String[] kinds={"全部","单字","纠错","短语"};
+            for(int i=0;i<kinds.length;i++){
+                final int k=i;
+                TextView tv=expandChip(kinds[i],expandKind==k);
+                tv.setTextSize(13);tv.setGravity(Gravity.CENTER);
+                tv.setPadding(dp(14),dp(4),dp(14),dp(4));
+                tv.setOnClickListener(v->{
+                    expandKind=k;expandSingle=(k==1);rebuildExpand();});
+                LinearLayout.LayoutParams lp=
+                    new LinearLayout.LayoutParams(-2,-2);
+                lp.setMargins(0,0,dp(8),0);
+                chips.addView(tv,lp);
+            }
+            panelBox.addView(chips);
+        }
         // ---- middle: left pinyin column + 5-row candidate grid ----
         // Row height 46dp x 5 rows; left column 4 option rows +
         // 单字/全部 in the 5th row; delete cell bottom-right.
@@ -2240,14 +2375,14 @@ public class ImeService extends InputMethodService{
             TextView single=sans(new TextView(this));
             single.setText("单字");single.setTextSize(13);single.setIncludeFontPadding(false);
             single.setTextColor(expandSingle?fgCol:pal().muted);
-            single.setOnClickListener(v->{expandSingle=true;rebuildExpand();});
+            single.setOnClickListener(v->{expandSingle=true;expandKind=1;rebuildExpand();});
             TextView slash=sans(new TextView(this));
             slash.setText("/");slash.setTextSize(13);slash.setIncludeFontPadding(false);
             slash.setTextColor(pal().muted);
             TextView allBtn=sans(new TextView(this));
             allBtn.setText("全部");allBtn.setTextSize(15);allBtn.setIncludeFontPadding(false);
             allBtn.setTextColor(!expandSingle?fgCol:pal().muted);
-            allBtn.setOnClickListener(v->{expandSingle=false;expandFilter=null;rebuildExpand();});
+            allBtn.setOnClickListener(v->{expandSingle=false;expandKind=0;expandFilter=null;rebuildExpand();});
             singleAll.addView(single);singleAll.addView(slash);singleAll.addView(allBtn);
             leftBox.addView(singleAll,new LinearLayout.LayoutParams(-1,rowH));
         }
@@ -2289,8 +2424,29 @@ public class ImeService extends InputMethodService{
                 items.add(new Object[]{c.text,0,0,0,c});
             }
         }
-        if(expandSingle&&expandTab!=2)
+        if(expandTab!=2&&expandKind==1)
             items.removeIf(o->((String)o[0]).length()!=1);
+        else if(expandTab!=2&&expandKind==3)
+            items.removeIf(o->Engine.stripSentencePunct((String)o[0]).length()<3);
+        else if(expandTab!=2&&expandKind==2){
+            final String compF=comp,curF=curSyl,filF=expandFilter;
+            items.removeIf(o->{
+                String core=Engine.stripSentencePunct((String)o[0]);
+                int kind=(Integer)o[1];
+                if(kind==1||kind==3) // syllable-span pick
+                    return filF==null||filF.equals(curF);
+                String[] syl=engine.syllablesOf(core);
+                if(syl==null)return false; // unknown reading: keep
+                String full=String.join("",syl);
+                StringBuilder ini=new StringBuilder();
+                for(String sy:syl)ini.append(sy.charAt(0));
+                String typed=compF.replace("'","");
+                if(nine&&inputKind==0)
+                    return Engine.digitCode(full).equals(typed)
+                        ||Engine.digitCode(ini.toString()).equals(typed);
+                return full.equals(typed)||ini.toString().equals(typed);
+            });
+        }
         // right grid: exactly 5 rows visible, fixed row height,
         // brighter divider line between rows, scroll for more.
         // Order = whole sentence, front half, first words, then
@@ -2349,6 +2505,7 @@ public class ImeService extends InputMethodService{
                 }
                 else{pick(cand);afterExpandPick();}
             });
+            tv.setOnLongClickListener(v->{showCandidateMenu(text);return true;});
             tv.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),
                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
             int w=tv.getMeasuredWidth();
@@ -2715,7 +2872,7 @@ public class ImeService extends InputMethodService{
             case "LAYOUT": toggleLayoutDropdown();return;
             case "HEIGHT": showHeightOverlay();return;
             case "EXPAND":
-                if(!openPanel.equals("EXPAND")){expandTab=0;expandSylIdx=0;expandFilter=null;expandSingle=false;}
+                if(!openPanel.equals("EXPAND")){expandTab=0;expandSylIdx=0;expandFilter=null;expandSingle=false;expandKind=0;}
                 showPanel(act);return;
             case "CLIP": case "PHRASE": case "EMOJI": case "SETTINGS": showPanel(act);return;
             case "NUM": hidePanel();kb.mode=kb.mode==2?0:2;kb.requestLayout();kb.invalidate();return;
@@ -3001,7 +3158,7 @@ public class ImeService extends InputMethodService{
         }
         setComp("正在听…松开空格或再点一下结束");
         voice.start(new Voice.Callback(){
-            public void onText(String t){ui.post(()->{setComp("");String c=VoiceAudio.personalCorrect(t,engine.userWordPinyin(),engine::pinyinOf);if(!c.isEmpty()){if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commit(c);}refreshCandidates();});}
+            public void onText(String t){ui.post(()->{setComp("");String c=VoiceAudio.personalCorrect(t,engine.userWordPinyin(),engine::pinyinOf);if(!c.isEmpty()){if(composing.length()>0||!pickedSegs.isEmpty())commitAllComposing();commitAuto(c);}refreshCandidates();});}
             public void onError(String e){ui.post(()->setComp(e));}
         });
     }
@@ -3060,6 +3217,28 @@ public class ImeService extends InputMethodService{
             ||pkg.contains("firefox")||pkg.contains("opera")||pkg.contains("samsung")
             ||pkg.contains("webview")||pkg.contains("edge");
         lastEditorKey=editorKey;
+        // sensitive-field detection BEFORE the same-field early
+        // return (v2.7.36): a re-focused password/number field must
+        // never inherit a stale non-sensitive state
+        {
+            int variation0=info.inputType&InputType.TYPE_MASK_VARIATION;
+            int cls0=info.inputType&InputType.TYPE_MASK_CLASS;
+            passwordField=(cls0==InputType.TYPE_CLASS_TEXT
+                &&(variation0==InputType.TYPE_TEXT_VARIATION_PASSWORD
+                   ||variation0==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                   ||variation0==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
+                ||(cls0==InputType.TYPE_CLASS_NUMBER
+                   &&variation0==InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            sensitiveField=passwordField
+                ||cls0==InputType.TYPE_CLASS_NUMBER
+                ||cls0==InputType.TYPE_CLASS_PHONE
+                ||cls0==InputType.TYPE_CLASS_DATETIME
+                ||(info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0
+                ||(cls0==InputType.TYPE_CLASS_TEXT
+                   &&(info.inputType&InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)!=0);
+            if(passwordField){english=true;
+                if(kb!=null){kb.english=true;kb.mode=0;kb.invalidate();}}
+        }
         fbVib=Prefs.sp(this).getInt("vib",40);
         fbSound=Prefs.sp(this).getBoolean("sound",false);
         if(sameField&&composing.length()>0){
@@ -3076,12 +3255,7 @@ public class ImeService extends InputMethodService{
         imeAction=(info.imeOptions&EditorInfo.IME_FLAG_NO_ENTER_ACTION)!=0
             ?EditorInfo.IME_ACTION_NONE:(info.imeOptions&EditorInfo.IME_MASK_ACTION);
         if(kb!=null){kb.imeAction=imeAction;kb.invalidate();}
-        int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
-        int cls=info.inputType&InputType.TYPE_MASK_CLASS;
-        passwordField=(cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
-            ||(cls==InputType.TYPE_CLASS_NUMBER&&variation==InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        if(passwordField){english=true;if(kb!=null){kb.english=true;kb.mode=0;kb.invalidate();}}
-        if(!passwordField){
+        if(!passwordField&&!sensitiveField){
             // getTextBeforeCursor is a binder IPC into the host app;
             // slow hosts (WebView) blocked keyboard show on it.
             // Defer past first frame; context only feeds association.
